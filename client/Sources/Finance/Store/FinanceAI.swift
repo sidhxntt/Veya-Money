@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Finance AI for the prototype: it reads the store and answers common questions.
+/// Wren's answers on the phone: it reads the store and answers common questions.
 /// Swap `answer(_:)` for a real model call later; the Wren screen stays the same.
 /// Every answer carries the steps the screen ticks off while it "works", and the card it settles into.
 extension AppStore {

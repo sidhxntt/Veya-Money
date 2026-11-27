@@ -543,7 +543,7 @@ struct NotificationSettingsView: View {
                 RowDivider()
                 ToggleRow(label: "Weekly recap", subtitle: "Sunday evening", isOn: $store.settings.notifyWeekly)
                 RowDivider()
-                ToggleRow(label: "Veya AI tips", subtitle: "Now and then", isOn: $store.settings.notifyAI)
+                ToggleRow(label: "Wren tips", subtitle: "Now and then", isOn: $store.settings.notifyAI)
             }
         }
     }
@@ -573,13 +573,13 @@ struct PrivacySettingsView: View {
                     }
                 }
             }
-            FormCard(title: "Veya AI") {
+            FormCard(title: "Wren") {
                 InfoRow(label: "Reads", value: "This app only")
                 RowDivider()
                 InfoRow(label: "Messages", value: "\(max(0, store.chat.count - 1))")
                 RowDivider()
                 ActionRow(label: "Clear chat", color: Theme.red) {
-                    store.ask("Clear Veya AI chat?", "Your questions and its answers are removed. Nothing else changes.", action: "Clear chat") {
+                    store.ask("Clear your chat with Wren?", "Your questions and its answers are removed. Nothing else changes.", action: "Clear chat") {
                         store.resetChat()
                         store.showToast("Chat cleared")
                     }

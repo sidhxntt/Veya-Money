@@ -583,7 +583,7 @@ struct AppSettings: Codable, Hashable, Sendable {
     }
 }
 
-// MARK: - Finance AI
+// MARK: - Wren
 
 enum AIAction: Hashable, Sendable {
     case openGroups, openBudgets, openBills, openGoals, openPlan, addGoal, openRecurring, openInsights
@@ -610,7 +610,7 @@ struct AIBar: Identifiable, Hashable, Sendable {
     var color: Color
 }
 
-/// What an answer settles into on the Finance AI screen: a black tile (a short kicker over a big
+/// What an answer settles into on the Wren screen: a black tile (a short kicker over a big
 /// number), a title and one line of detail.
 struct AICard: Hashable, Sendable {
     var kicker: String

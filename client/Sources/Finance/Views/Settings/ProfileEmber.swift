@@ -719,7 +719,7 @@ struct EmberProfileScreen: View {
 
 }
 
-/// The Finance AI tile: the AI screen's black-glass drop, live and floating, over the word.
+/// The Wren tile: the AI screen's black-glass drop, live and floating, over the word.
 struct FinanceAITile: View {
     var action: () -> Void
     @State private var drop = WrenDrop()
@@ -747,7 +747,7 @@ struct FinanceAITile: View {
                     }
                 }
                 .frame(height: 88)
-                Text("Veya AI").font(.ember(20, .semibold)).tracking(-0.1)
+                Text("Wren").font(.ember(20, .semibold)).tracking(-0.1)
                     .padding(.top, -4)
             }
             .foregroundStyle(.white)
@@ -757,6 +757,6 @@ struct FinanceAITile: View {
         .buttonStyle(EmberTileStyle())
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .accessibilityLabel("Veya AI. Ask about your money")
+        .accessibilityLabel("Wren. Ask about your money")
     }
 }

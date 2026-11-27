@@ -1,7 +1,7 @@
 # Veya Money
 
 - Follow `DESIGN.md` for all UI. Each tab has its own look (Plan: Knead, Logger: Till, Groups: Almanac); reuse that tab's kit instead of inventing new styles.
-- The project, targets, bundle ID (`com.invytt.finance`) and `finance://` links stay "Finance"; the name people see is Veya Money, and the assistant is Veya AI.
+- The project, targets, bundle ID (`com.invytt.finance`) and `finance://` links stay "Finance"; the name people see is Veya Money, and the assistant is Wren.
 - Every piece of data comes from the backend (`server/`). There is no sample data in the app.
 - Setup, commands and project notes are in `README.md`; the app's history and the owner's rules are in `client/HANDOFF.md`.
 

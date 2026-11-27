@@ -35,7 +35,7 @@
 | **Groups** | Shared expenses with equal, exact, percent, share or item-by-item splits, several payers, guests and a group kitty. Trip mode with a budget, simplified debts and settle-ups |
 | **Group insights** | Who paid, who owes whom, where the money went, and a shareable trip wrap |
 | **Settle up** | Pay through your UPI app (GPay, PhonePe, Paytm, BHIM) or show your QR. The app never moves money itself |
-| **Veya AI** | Answers about your own spending, on the phone first, with harder questions sent to Claude through the backend |
+| **Wren** | Answers about your own spending, on the phone first, with harder questions sent to Claude through the backend |
 | **Shortcuts and widgets** | Siri and Shortcuts actions to log a bank alert, an Apple Pay payment or a screenshot, and home and lock screen widgets for a quick log |
 
 ## How it's built
@@ -45,7 +45,7 @@
 │  client/  iOS app            │  ──────────────────────────────────▶ │  server/  Express backend     │
 │  SwiftUI · Observation       │                                      │  Postgres 16 · Redis · BullMQ │
 │  SMS parsing, plans, goals,  │  ◀──────────────────────────────────  │  MinIO (receipts) · APNs      │
-│  insights: on device         │        records pulled by cursor      │  Claude for Veya AI           │
+│  insights: on device         │        records pulled by cursor      │  Claude for Wren              │
 └──────────────────────────────┘                                      └───────────────────────────────┘
 ```
 
@@ -141,4 +141,4 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 
 ## Status
 
-Veya Money is in active development. The app and backend are connected end to end and run against a seeded demo account. Still to come: real phone sign-in by SMS, Sign in with Apple and Google, push notifications, and the Anthropic key for Veya AI. The full list is in [`server/TODO.md`](server/TODO.md).
+Veya Money is in active development. The app and backend are connected end to end and run against a seeded demo account. Still to come: real phone sign-in by SMS, Sign in with Apple and Google, push notifications, and the Anthropic key for Wren. The full list is in [`server/TODO.md`](server/TODO.md).

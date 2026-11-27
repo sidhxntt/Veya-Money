@@ -6,7 +6,7 @@ Last updated: 15 Nov 2026. Read this before touching the code. It covers what th
 
 ## 1. What the app is
 
-- **Veya Money** (the name people see; the project, targets, bundle ID `com.invytt.finance` and the `finance://` links stay "Finance"; the assistant is **Veya AI**): an iOS-only personal finance + Splitwise-style app for India. **No money movement in the app**: UPI is only a deep-link handoff to GPay/PhonePe/Paytm/BHIM, then "Did the payment go through?".
+- **Veya Money** (the name people see; the project, targets, bundle ID `com.invytt.finance` and the `finance://` links stay "Finance"; the assistant is **Wren**): an iOS-only personal finance + Splitwise-style app for India. **No money movement in the app**: UPI is only a deep-link handoff to GPay/PhonePe/Paytm/BHIM, then "Did the payment go through?".
 - The moat is **auto-logging** (bank SMS, Apple Pay, screenshots → Logger).
 - Three tabs (floating tab bar): **Goals & plans** (Plan), **Logger** (home), **Groups**.
 - **All data comes from the backend** (`../server`, `make up` from the repo root). There is no data in the app and no local cache: `Sync/SyncEngine.swift` signs in, loads everything into `AppStore`, then saves each change back. Offline = empty app with a "Can't reach the server · Retry" banner.
@@ -22,7 +22,7 @@ Most of the product runs on the phone. The iOS app is about 30,000 lines of Swif
 - All money-plan maths: safe to spend, buckets, the 10 plan styles, goal schedules, debt payoff, sinking funds.
 - The Invest tab's risk profile and asset split.
 - Insights, statements, and how splits and balances are shown.
-- The everyday Finance AI answers, plus all the UI and animation.
+- The everyday Wren answers, plus all the UI and animation.
 
 **On the server:**
 - Accounts and sessions.

@@ -10,7 +10,7 @@ afterEach(() => {
 
 const ask = { messages: [{ role: 'user', content: 'Am I on track with my goals?' }], context: { goals: [{ name: 'Goa', saved: 20000, target: 50000 }] } };
 
-describe('Veya AI', () => {
+describe('Wren', () => {
   it('returns the reply and the screens Claude offered, dropping unknown ones', async () => {
     config.ANTHROPIC_API_KEY = 'test-key';
     let sent: Record<string, unknown> = {};

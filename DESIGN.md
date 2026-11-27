@@ -1,6 +1,6 @@
 # Veya Money Design
 
-The source of truth for how Veya Money (the Finance iOS app) looks, written from the shipped SwiftUI code. Shared tokens and components live in `client/Sources/Finance/Design/` (`Theme.swift`, `Components.swift`, `Blip.swift` and the Construct Design ports); each tab's world lives in its own kit: `Views/Plan/KneadKit.swift` (Plan, "Knead"), `Views/Logger/TillHome.swift` and `TillLedger.swift` (Logger, "Till" and "Ledger"), `Views/Groups/AlmanacKit.swift` (Groups, "Almanac"), `Views/Settings/ProfileEmber.swift` (Profile and Settings, "Ember") and `Views/AI/WrenKit.swift` (Finance AI, "Wren"). If the design changes, update this file and the tokens together.
+The source of truth for how Veya Money (the Finance iOS app) looks, written from the shipped SwiftUI code. Shared tokens and components live in `client/Sources/Finance/Design/` (`Theme.swift`, `Components.swift`, `Blip.swift` and the Construct Design ports); each tab's world lives in its own kit: `Views/Plan/KneadKit.swift` (Plan, "Knead"), `Views/Logger/TillHome.swift` and `TillLedger.swift` (Logger, "Till" and "Ledger"), `Views/Groups/AlmanacKit.swift` (Groups, "Almanac"), `Views/Settings/ProfileEmber.swift` (Profile and Settings, "Ember") and `Views/AI/WrenKit.swift` (Wren, "Wren"). If the design changes, update this file and the tokens together.
 
 ## The shape of the app
 
@@ -16,7 +16,7 @@ Every tab is a dark world of its own, ported from one Construct Design block (To
 | Till / Ledger | Logger (spending) | `.tillScreen(_:smoke:)` | `Till.ground` `#0A0A0C`, or Glyph Smoke (white, shade 0.7) | `TillHome.swift`, `TillLedger.swift` |
 | Almanac | Groups (shared expenses) | `.almanacScreen(_:)` | black with an 8pt dot grid (`Almanac.dotTile`) | `AlmanacKit.swift` |
 | Ember | Profile and Settings | `.emberScreen(_:)` | pure black, one drifting cobalt glow | `ProfileEmber.swift` |
-| Wren | Finance AI | (Till's ground and inks) | `Till.ground` | `WrenKit.swift` |
+| Wren | The assistant | (Till's ground and inks) | `Till.ground` | `WrenKit.swift` |
 
 Tab order is `Theme.tabOrder`: Plan, Logger, Groups.
 
@@ -84,7 +84,7 @@ All on-screen text is the **system face** (SF Pro), set through a world's helper
 | `Knead.font(_:_:)` (and `Knead.uiFont` for measuring) | Regular, Medium, Semibold, Bold | Regular | Plan |
 | `Almanac.font(_:_:)` | Medium, Semibold, Bold | Semibold | Groups |
 | `Font.ember(_:_:)` | as given | Medium | Profile, Settings |
-| `Wren.font(_:_:)` | as given | Medium | Finance AI |
+| `Wren.font(_:_:)` | as given | Medium | Wren |
 | `.system(size:weight:)` directly | as given | | Till and shared components |
 | `Till.money(_:)` | Red Hat Display ExtraBold | | Money figures in Till |
 
@@ -303,7 +303,7 @@ Haptics: light impact on each flight and when the ring starts loading.
 
 **Reduce Motion:** the glow doesn't float, the wallet doesn't tilt, and staged delays drop (260 ms → 0, 650 ms → 50 ms).
 
-## Wren (Finance AI)
+## Wren, the assistant
 
 `Views/AI/WrenKit.swift`. The assistant as something you watch at work: a drop of black ferrofluid that listens, works, writes and settles; under it what you said, the steps as they tick off, and an answer that types itself out and becomes a card you can keep. The motion is the design's own, tuned by hand: leave the physics.
 

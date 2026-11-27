@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Single source of truth for the app. SyncEngine fills it from the backend on launch and saves
-/// changes back, so a split in the Logger instantly updates group balances, budgets and Finance AI.
+/// changes back, so a split in the Logger instantly updates group balances, budgets and Wren.
 @Observable
 @MainActor
 final class AppStore {
@@ -50,7 +50,7 @@ final class AppStore {
     /// "Looks recurring" suggestions you said no to, by merchant.
     var dismissedRecurring: Set<String> = []
     var chat: [ChatMessage] = []
-    /// Answers you kept from Finance AI (the tray on its bottom bar).
+    /// Answers you kept from Wren (the tray on its bottom bar).
     var aiKept: [ChatMessage] = []
 
     // MARK: UI state
@@ -480,7 +480,7 @@ final class AppStore {
     }
 
     /// A month's spending, entry by entry. Every spending figure in the app (the Logger total, the
-    /// ledger, the plan's buckets, insights, stats and Finance AI) is added up from these, so they agree.
+    /// ledger, the plan's buckets, insights, stats and Wren) is added up from these, so they agree.
     func spendEntries(monthsAgo: Int) -> [SpendEntry] {
         var out: [SpendEntry] = []
         for t in txns where t.monthsAgo == monthsAgo {

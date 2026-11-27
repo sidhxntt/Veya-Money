@@ -89,7 +89,7 @@ extension AppSheet {
 
 extension RootView {
     /// Every tab is dark now, home screens, the screens they open, sheets and alerts: Till (Logger),
-    /// Knead (Goals & plans), Almanac (Groups), Ember (Profile), and Finance AI (Wren).
+    /// Knead (Goals & plans), Almanac (Groups), Ember (Profile), and Wren.
     var darkHome: Bool { true }
 
     /// Whole screens push sideways when switching tabs, in the direction of the tab bar.

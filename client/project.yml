@@ -36,8 +36,8 @@ targets:
         # ProMotion: let animations run at 120 fps on iPhone (without this, apps are held to 60).
         CADisableMinimumFrameDurationOnPhone: true
         NSCameraUsageDescription: Scan bills and receipts to fill in a payment.
-        NSMicrophoneUsageDescription: Hold to talk to Veya AI. It listens only while you hold.
-        NSSpeechRecognitionUsageDescription: Veya AI turns what you say into a question about your money.
+        NSMicrophoneUsageDescription: Hold to talk to Wren. It listens only while you hold.
+        NSSpeechRecognitionUsageDescription: Wren turns what you say into a question about your money.
         # Where the backend is. `make phone` points this at the Mac's LAN IP.
         FinanceAPIURL: $(FINANCE_API_URL)
         # The local backend is plain http: allow it on localhost and the LAN only.

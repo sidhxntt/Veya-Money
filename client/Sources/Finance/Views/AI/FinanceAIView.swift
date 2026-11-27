@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Finance AI, as Wren: one request carried out in front of you, not a chat list. Hold the drop or the
+/// Wren: one request carried out in front of you, not a chat list. Hold the drop or the
 /// pill and say what you need (or type it); it works through your data step by step, types the answer
 /// out, and the answer settles into a card you can keep (the tray) or act on. On the app's black. See
 /// WrenKit.swift for the drop and the request's timing.
@@ -98,7 +98,7 @@ struct FinanceAIView: View {
         .contentShape(Rectangle())
         .gesture(talk)
         .accessibilityElement()
-        .accessibilityLabel("Hold to talk to Veya AI")
+        .accessibilityLabel("Hold to talk to Wren")
         .accessibilityAddTraits(.isButton)
     }
 

@@ -122,7 +122,7 @@ struct LoggerHomeView: View {
             .buttonStyle(TillPress())
             .accessibilityLabel(live ? "Payments log themselves. Auto-logging settings" : "Auto-logging is off. Settings")
 
-            // Your memoji (or initials if you haven't picked one) opens Profile, where Finance AI lives.
+            // Your memoji (or initials if you haven't picked one) opens Profile, where Wren lives.
             Button {
                 store.push(.profile)
             } label: {

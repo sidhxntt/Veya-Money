@@ -39,7 +39,7 @@ describe('devices and uploads', () => {
     await api().get(`/v1/uploads/url?key=${encodeURIComponent(up.body.key)}`).set(b.auth).expect(403);
   });
 
-  it('Veya AI says it is not set up when there is no key', async () => {
+  it('Wren says it is not set up when there is no key', async () => {
     const a = await signIn();
     await api().post('/v1/ai/chat').set(a.auth).send({ messages: [{ role: 'user', content: 'How am I doing?' }] }).expect(503);
   });

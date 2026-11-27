@@ -52,9 +52,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Veya Money talks to your development server on this network.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Hold to talk to Veya AI. It listens only while you hold.</string>
+	<string>Hold to talk to Wren. It listens only while you hold.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Veya AI turns what you say into a question about your money.</string>
+	<string>Wren turns what you say into a question about your money.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>RedHatDisplay-ExtraBold.ttf</string>

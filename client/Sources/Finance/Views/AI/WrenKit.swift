@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - Tokens
 
-/// Wren: Finance AI as an assistant you watch at work, not a chat list. A drop of black ferrofluid
+/// Wren: the assistant you watch at work, not a chat list. A drop of black ferrofluid
 /// listens, works, writes and settles; under it sit what you said, the steps as they tick off, and the
 /// answer, which types itself out and becomes a card you can keep. The motion is the design's, tuned by
 /// hand: leave the physics. On the app's black (Till's ground and inks), so it sits with every other tab.
@@ -82,7 +82,7 @@ final class WrenModel {
     var reduced = false
 
     @ObservationIgnored let drop = WrenDrop()
-    /// Answers a question (the store's Finance AI); the screen sets it.
+    /// Answers a question (the store's on-phone answers); the screen sets it.
     @ObservationIgnored var answerer: @MainActor (String) -> ChatMessage = { ChatMessage(fromAI: true, text: $0) }
     /// Puts a kept answer in the tray; the screen sets it.
     @ObservationIgnored var onKeep: @MainActor (ChatMessage) -> Void = { _ in }

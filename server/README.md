@@ -1,6 +1,6 @@
 # Finance backend
 
-The API behind the Finance iOS app. It handles accounts (phone OTP and Sign in with Apple), sync of your personal data across devices, shared groups (expenses, splits, balances, settle-ups and invites), push notifications, receipt uploads and Finance AI.
+The API behind the Finance iOS app. It handles accounts (phone OTP and Sign in with Apple), sync of your personal data across devices, shared groups (expenses, splits, balances, settle-ups and invites), push notifications, receipt uploads and Wren.
 
 **What's left** (keys you need to add, the app wiring, going live) is all in [TODO.md](TODO.md).
 
@@ -15,7 +15,7 @@ Most of the product runs on the phone. The iOS app is about 30,000 lines of Swif
 - All money-plan maths: safe to spend, buckets, the 10 plan styles, goal schedules, debt payoff, sinking funds.
 - The Invest tab's risk profile and asset split.
 - Insights, statements, and how splits and balances are shown.
-- The everyday Finance AI answers, plus all the UI and animation.
+- The everyday Wren answers, plus all the UI and animation.
 
 **On the server:**
 - Accounts and sessions.

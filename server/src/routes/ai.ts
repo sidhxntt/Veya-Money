@@ -9,7 +9,7 @@ import { aiLimiter } from '../middleware/rateLimit.js';
 export const aiRouter = Router();
 
 /**
- * Screens Veya AI can offer a button for. The names match the app's `AIAction` cases;
+ * Screens Wren can offer a button for. The names match the app's `AIAction` cases;
  * the app ignores any it doesn't know yet.
  */
 export const AI_ACTIONS = [
@@ -17,7 +17,7 @@ export const AI_ACTIONS = [
 ] as const;
 export type AIActionName = (typeof AI_ACTIONS)[number];
 
-const SYSTEM = `You are Veya AI inside Veya Money, an Indian personal-finance app.
+const SYSTEM = `You are Wren, the assistant inside Veya Money, an Indian personal-finance app.
 Amounts are in Indian rupees; write them like ₹1,23,456 (Indian grouping).
 Be brief and warm: two or three short sentences, or a short list when comparing.
 Only use the numbers in the context you are given. If something isn't there, say you can't see it.
@@ -48,7 +48,7 @@ const chatInput = z.object({
 });
 
 function request(input: z.infer<typeof chatInput>, stream: boolean) {
-  if (!config.ANTHROPIC_API_KEY) throw unavailable('Veya AI is not set up on this server');
+  if (!config.ANTHROPIC_API_KEY) throw unavailable('Wren is not set up on this server');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
   const system = input.context ? `${SYSTEM}\n\nThe user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}` : SYSTEM;
   return fetch('https://api.anthropic.com/v1/messages', {
@@ -78,7 +78,7 @@ aiRouter.post('/chat', aiLimiter, async (req, res) => {
   const r = await request(body(req, chatInput), false);
   if (!r.ok) {
     logger.warn({ status: r.status, body: await r.text().catch(() => '') }, 'anthropic error');
-    throw unavailable('Veya AI is busy. Try again in a moment.');
+    throw unavailable('Wren is busy. Try again in a moment.');
   }
   const data = (await r.json()) as { content: { type: string; text?: string; name?: string; input?: unknown }[] };
   const reply = data.content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
@@ -95,7 +95,7 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   const r = await request(body(req, chatInput), true);
   if (!r.ok || !r.body) {
     logger.warn({ status: r.status, body: await r.text().catch(() => '') }, 'anthropic error');
-    throw unavailable('Veya AI is busy. Try again in a moment.');
+    throw unavailable('Wren is busy. Try again in a moment.');
   }
   res.status(200).set({ 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.flushHeaders();
@@ -124,7 +124,7 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
     send('done', { actions });
   } catch (err) {
     logger.warn({ err }, 'anthropic stream failed');
-    send('error', { message: 'Veya AI stopped mid-answer. Try again.' });
+    send('error', { message: 'Wren stopped mid-answer. Try again.' });
   } finally {
     res.end();
   }

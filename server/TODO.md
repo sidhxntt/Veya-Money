@@ -36,7 +36,7 @@ once the matching integration from section 1 is on.
 - [ ] `TODO(apple-nonce)`: set `APPLE_REQUIRE_NONCE=true` once the app sends a nonce with every Apple sign-in.
 - [ ] `TODO(upi-provider)`: return the account holder's name from `/v1/upi/verify`.
 - [ ] `TODO(app-store)`: set `APP_STORE_URL` so the invite page can link to the App Store.
-- [ ] **Finance AI usage cap** (with the Anthropic key): limit tokens per user per day, not just requests per hour, and log how many tokens each request uses.
+- [ ] **Wren usage cap** (with the Anthropic key): limit tokens per user per day, not just requests per hour, and log how many tokens each request uses.
 
 ## 3. iOS app: what's left to connect
 
@@ -67,7 +67,7 @@ there if the app wants to offer adding a number later (`/v1/me/phone/request` an
   - Open the `link` in the payload.
   - Add the `aps-environment` entitlement.
 - [ ] **Receipts:** `POST /v1/uploads` → PUT the photo to `uploadUrl` → save `key` on the expense. To view one, `GET /v1/uploads/url?key=`.
-- [ ] **Finance AI** (once the Anthropic key is in)
+- [ ] **Wren** (once the Anthropic key is in)
   - Send open-ended questions to `/v1/ai/chat/stream` with a compact `context` (this month by category, plan, goals, bills due; never raw SMS).
   - Show the `actions` as buttons. Add an `openInvest` case to `AIAction`.
   - Keep the on-device answers when offline or when the server returns 503.
