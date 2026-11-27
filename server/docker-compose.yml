@@ -1,5 +1,5 @@
 # Local dev: `make up` (or `docker compose up`), then the API is on http://localhost:3000.
-name: finance
+name: veya-money-server
 
 x-app: &app
   build: { context: ., target: dev }
