@@ -1,0 +1,5575 @@
+{
+  "user": {
+    "phone": "+919876543210",
+    "name": "Aarav Kapoor",
+    "upi": "aarav@okhdfc",
+    "gender": "male",
+    "birthYear": 2000
+  },
+  "records": [
+    {
+      "entity": "txn",
+      "id": "h26",
+      "data": {
+        "id": "h26",
+        "day": 30,
+        "kind": "received",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Arjun",
+        "total": 303600,
+        "minute": 1210,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Other",
+        "personID": "arjun",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "settlementID": "7f3ae485-cc27-4f8a-907c-beb7ac98d904"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h27",
+      "data": {
+        "id": "h27",
+        "day": 31,
+        "kind": "received",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Aman",
+        "total": 56000,
+        "minute": 1100,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Other",
+        "personID": "aman",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "settlementID": "fb65e11f-4a58-458b-9f00-f9646ab175d2"
+      }
+    },
+    {
+      "entity": "person",
+      "id": "sneha",
+      "data": {
+        "id": "sneha",
+        "upi": "snehad@paytm",
+        "name": "Sneha",
+        "gender": "female",
+        "isGuest": false,
+        "initials": "SD"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h36",
+      "data": {
+        "id": "h36",
+        "day": 20,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 449900,
+        "title": "Croma",
+        "total": 449900,
+        "minute": 1150,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Shopping",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h46",
+      "data": {
+        "id": "h46",
+        "day": 23,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 28000,
+        "title": "Uber",
+        "total": 28000,
+        "minute": 600,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Travel",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "fffe505f-ec18-45b4-adae-8786d5c391d2",
+      "data": {
+        "id": "fffe505f-ec18-45b4-adae-8786d5c391d2",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 90000,
+        "title": "Milk & newspaper",
+        "total": 90000,
+        "minute": 540,
+        "source": "Cash",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "recurringID": "rc3"
+      }
+    },
+    {
+      "entity": "rule",
+      "id": "ru3",
+      "data": {
+        "id": "ru3",
+        "match": "Uber",
+        "_order": 2,
+        "enabled": true,
+        "category": "Travel",
+        "autoConfirm": true
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t1",
+      "data": {
+        "id": "t1",
+        "day": 11,
+        "kind": "received",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Rahul",
+        "total": 395000,
+        "minute": 1170,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Other",
+        "personID": "rahul",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h22",
+      "data": {
+        "id": "h22",
+        "day": 26,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 34000,
+        "title": "Uber",
+        "total": 34000,
+        "minute": 620,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Travel",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m1",
+      "data": {
+        "id": "m1",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "ICICI interest",
+        "total": 31200,
+        "minute": 420,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "rawText": "Dear Customer, Rs 312.00 credited to your A/c XX0937 on 01-Nov-26 towards interest. Avl Bal Rs 23,722.00 -ICICI Bank",
+        "category": "Other",
+        "monthsAgo": 3,
+        "incomeType": "Interest",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h29",
+      "data": {
+        "id": "h29",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 172000,
+        "title": "Electricity – BESCOM",
+        "total": 172000,
+        "minute": 540,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "income",
+      "id": "in1",
+      "data": {
+        "id": "in1",
+        "day": 1,
+        "name": "Salary",
+        "_order": 0,
+        "amount": 11000000,
+        "sender": "ACME TECHNOLOGIES PVT LTD",
+        "frequency": "Monthly",
+        "receivedThisMonth": true
+      }
+    },
+    {
+      "entity": "person",
+      "id": "aman",
+      "data": {
+        "id": "aman",
+        "upi": "aman.m@okicici",
+        "name": "Aman",
+        "gender": "male",
+        "isGuest": false,
+        "initials": "AM"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "r1",
+      "data": {
+        "id": "r1",
+        "day": 12,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 240000,
+        "title": "Barbeque Nation",
+        "total": 240000,
+        "minute": 1302,
+        "source": "HDFC SMS",
+        "status": "review",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "suggestedGroupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h9",
+      "data": {
+        "id": "h9",
+        "day": 14,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 110000,
+        "title": "Team lunch",
+        "total": 330000,
+        "minute": 790,
+        "source": "Apple Pay",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "a705925c-a199-4a43-b189-e7185da48bea"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m3",
+      "data": {
+        "id": "m3",
+        "day": 6,
+        "kind": "atm",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "ATM withdrawal",
+        "total": 200000,
+        "minute": 1110,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "rawText": "Rs.2000.00 withdrawn at ATM HDFC KORAMANGALA from A/c XX4821 on 06-11-26. Avl bal Rs 96,220.00",
+        "category": "Other",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h12",
+      "data": {
+        "id": "h12",
+        "day": 17,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 60000,
+        "title": "Pizza Friday",
+        "total": 180000,
+        "minute": 1240,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "d98549e3-b885-495f-ba1f-29a409e889fd"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h11",
+      "data": {
+        "id": "h11",
+        "day": 16,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 28700,
+        "title": "Zepto",
+        "total": 86000,
+        "minute": 1150,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Groceries",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "0e5e3a25-f88c-4e7a-a4c7-be3dcea62dd5"
+      }
+    },
+    {
+      "entity": "bill",
+      "id": "b5",
+      "data": {
+        "id": "b5",
+        "due": 22,
+        "name": "LIC premium",
+        "paid": false,
+        "_order": 5,
+        "amount": 421000,
+        "source": "Found in SMS",
+        "repeats": "Quarterly",
+        "category": "Bills",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t19",
+      "data": {
+        "id": "t19",
+        "day": 4,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 13000,
+        "title": "Uber",
+        "total": 52000,
+        "minute": 1200,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "02e2f7b8-736a-43c8-822b-6db3387f460e"
+      }
+    },
+    {
+      "entity": "settings",
+      "id": "me",
+      "data": {
+        "upi": "aarav@okhdfc",
+        "name": "Aarav Kapoor",
+        "phone": "+91 98765 43210",
+        "faceID": true,
+        "gender": "male",
+        "balances": {
+          "hdfc": {
+            "day": 12,
+            "amount": 8432000,
+            "monthsAgo": 0
+          },
+          "icici": {
+            "day": 12,
+            "amount": 2341000,
+            "monthsAgo": 0
+          }
+        },
+        "notifyAI": true,
+        "reminded": [],
+        "birthYear": 2000,
+        "showPaise": false,
+        "groupOrder": [
+          "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+          "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+          "96373463-b270-4ced-9186-34081eca179b",
+          "20b902ca-3ea3-4bea-990e-c347aaf45805",
+          "c866f869-3e7a-482e-92ad-2b597d89a25e",
+          "40bce78f-ae99-4e43-bd12-fc452f314d9b",
+          "5db201b9-41e6-428c-9745-7bc4cfa1f351",
+          "4b023fc6-dbca-4ee7-8290-7eebe34975c8",
+          "f5172d3d-a044-42c4-997a-6b105dc9f40d",
+          "b6e9cdd4-1ec3-4c05-9279-0043f4426d4d"
+        ],
+        "notifyPlan": true,
+        "smsCapture": true,
+        "hideAmounts": false,
+        "notifyBills": true,
+        "notifyGoals": true,
+        "emailCapture": false,
+        "indianFormat": true,
+        "notifyGroups": true,
+        "notifyIncome": true,
+        "notifyReview": true,
+        "notifyWeekly": true,
+        "notifyBudgets": true,
+        "accountIncluded": {},
+        "applePayCapture": true,
+        "cashAtMonthStart": 150000,
+        "screenshotCapture": true,
+        "dismissedRecurring": []
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h14",
+      "data": {
+        "id": "h14",
+        "day": 18,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 200000,
+        "title": "Homestay",
+        "total": 800000,
+        "minute": 900,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
+        "category": "Stay",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "f6ea6e49-8e8a-4d7d-a43d-ba67f5d6340b"
+      }
+    },
+    {
+      "entity": "lent",
+      "id": "l2",
+      "data": {
+        "id": "l2",
+        "done": false,
+        "name": "Dad",
+        "note": "Borrowed 20 Oct · no due date",
+        "_order": 1,
+        "amount": 200000,
+        "reminded": false,
+        "direction": "borrowed"
+      }
+    },
+    {
+      "entity": "goal",
+      "id": "go2",
+      "data": {
+        "id": "go2",
+        "name": "Emergency fund",
+        "saved": 6000000,
+        "_order": 1,
+        "target": 15000000,
+        "members": [],
+        "equalShares": false,
+        "contributions": [
+          {
+            "who": "You",
+            "amount": 2000000
+          },
+          {
+            "who": "You",
+            "amount": 1500000
+          },
+          {
+            "who": "You",
+            "amount": 1000000
+          },
+          {
+            "who": "You",
+            "amount": 1000000
+          },
+          {
+            "who": "You",
+            "amount": 500000
+          }
+        ]
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "pi2",
+      "data": {
+        "id": "pi2",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Salary",
+        "total": 11000000,
+        "minute": 545,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 2,
+        "incomeType": "Salary",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t13",
+      "data": {
+        "id": "t13",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 40000,
+        "title": "Wi-Fi",
+        "total": 120000,
+        "minute": 600,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Bills",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "3ea8801f-3992-468e-adfc-0afb92cdd8c4"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h45",
+      "data": {
+        "id": "h45",
+        "day": 19,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 72000,
+        "title": "Blinkit",
+        "total": 72000,
+        "minute": 1130,
+        "source": "Screenshot",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "r2",
+      "data": {
+        "id": "r2",
+        "day": 12,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 21200,
+        "title": "Uber",
+        "total": 21200,
+        "minute": 1210,
+        "source": "Apple Pay",
+        "status": "review",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t22",
+      "data": {
+        "id": "t22",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 120000,
+        "title": "Tito's Lane",
+        "total": 480000,
+        "minute": 1380,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Drinks",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "fe597b83-5559-4418-a56a-b7c22d96f625"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h33",
+      "data": {
+        "id": "h33",
+        "day": 10,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 149900,
+        "title": "Cult.fit",
+        "total": 149900,
+        "minute": 420,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Health",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h34",
+      "data": {
+        "id": "h34",
+        "day": 13,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 180000,
+        "title": "Toit",
+        "total": 180000,
+        "minute": 1350,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Drinks",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t11",
+      "data": {
+        "id": "t11",
+        "day": 8,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 90000,
+        "title": "DMart groceries",
+        "total": 270000,
+        "minute": 1100,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Groceries",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "56112150-4705-4321-9350-6578c9fce9fd"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h50",
+      "data": {
+        "id": "h50",
+        "day": 15,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 118000,
+        "title": "ACT Fibernet",
+        "total": 118000,
+        "minute": 600,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 5,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m2",
+      "data": {
+        "id": "m2",
+        "day": 2,
+        "kind": "transfer",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "To ICICI ••0937",
+        "total": 1000000,
+        "minute": 655,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "rawText": "Rs.10000.00 debited from A/c XX4821 on 02-11-26 to A/c XX0937 (IMPS). Avl bal Rs 1,04,320.00 -HDFC Bank",
+        "category": "Other",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t16",
+      "data": {
+        "id": "t16",
+        "day": 2,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 16000,
+        "title": "Uber",
+        "total": 64000,
+        "minute": 700,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "bf3047ec-93c9-4d31-952b-85331b6a2b79"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h39",
+      "data": {
+        "id": "h39",
+        "day": 28,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 46000,
+        "title": "Swiggy",
+        "total": 46000,
+        "minute": 1290,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t23",
+      "data": {
+        "id": "t23",
+        "day": 6,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 22500,
+        "title": "Uber",
+        "total": 90000,
+        "minute": 610,
+        "source": "Apple Pay",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "2125eeaa-0404-4dd9-9f3a-67b7420fb108"
+      }
+    },
+    {
+      "entity": "person",
+      "id": "priya",
+      "data": {
+        "id": "priya",
+        "upi": "priya.m@ybl",
+        "name": "Priya",
+        "gender": "female",
+        "isGuest": false,
+        "initials": "PM"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t26",
+      "data": {
+        "id": "t26",
+        "day": 10,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 80000,
+        "title": "Team lunch",
+        "total": 240000,
+        "minute": 790,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "522a9708-37e7-485d-b8ac-ab49ff529970"
+      }
+    },
+    {
+      "entity": "budget",
+      "id": "Travel",
+      "data": {
+        "limit": 600000,
+        "category": "Travel"
+      }
+    },
+    {
+      "entity": "emi",
+      "id": "emi1",
+      "data": {
+        "id": "emi1",
+        "day": 15,
+        "name": "Bike loan",
+        "_order": 0,
+        "amount": 485000,
+        "monthsLeft": 14,
+        "paidThisMonth": false
+      }
+    },
+    {
+      "entity": "bill",
+      "id": "b1",
+      "data": {
+        "id": "b1",
+        "due": 14,
+        "name": "HDFC credit card",
+        "paid": false,
+        "_order": 1,
+        "amount": 1824000,
+        "source": "Found in SMS",
+        "repeats": "Monthly",
+        "category": "Bills",
+        "notSpending": true
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h41",
+      "data": {
+        "id": "h41",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 169000,
+        "title": "Electricity – BESCOM",
+        "total": 169000,
+        "minute": 540,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "subscription",
+      "id": "u1",
+      "data": {
+        "id": "u1",
+        "name": "Gym membership",
+        "_order": 0,
+        "amount": 150000,
+        "renews": "1 Dec"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h2",
+      "data": {
+        "id": "h2",
+        "day": 2,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 52000,
+        "title": "Swiggy",
+        "total": 52000,
+        "minute": 1250,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h7",
+      "data": {
+        "id": "h7",
+        "day": 11,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 90000,
+        "title": "PVR Cinemas",
+        "total": 90000,
+        "minute": 1230,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Fun",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "lent",
+      "id": "l1",
+      "data": {
+        "id": "l1",
+        "done": false,
+        "name": "Rohan",
+        "note": "Lent 2 Nov · due 30 Nov",
+        "_order": 0,
+        "amount": 500000,
+        "reminded": false,
+        "direction": "lent"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t5",
+      "data": {
+        "id": "t5",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 300000,
+        "title": "Villa booking",
+        "total": 1200000,
+        "minute": 972,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Stay",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "6ae670ee-c38c-40dc-9e79-48cc7bf42705"
+      }
+    },
+    {
+      "entity": "plan",
+      "id": "me",
+      "data": {
+        "plan": {
+          "name": "60/30/10",
+          "buckets": [
+            {
+              "id": "needs",
+              "name": "Needs",
+              "percent": 60,
+              "isSavings": false
+            },
+            {
+              "id": "wants",
+              "name": "Wants",
+              "percent": 30,
+              "isSavings": false
+            },
+            {
+              "id": "savings",
+              "name": "Savings",
+              "percent": 10,
+              "isSavings": true
+            }
+          ],
+          "mapping": {
+            "Fun": "wants",
+            "Food": "wants",
+            "Fuel": "needs",
+            "Stay": "wants",
+            "Bills": "needs",
+            "Gifts": "wants",
+            "Other": "wants",
+            "Drinks": "wants",
+            "Health": "needs",
+            "Travel": "needs",
+            "Shopping": "wants",
+            "Groceries": "needs"
+          }
+        },
+        "style": "percent",
+        "goalDates": {
+          "go1": "2026-12-14T18:30:00Z",
+          "go2": "2027-06-29T18:30:00Z"
+        },
+        "overrides": {},
+        "pendingIncome": [],
+        "styleSettings": {
+          "funds": [],
+          "rates": {},
+          "pillars": {},
+          "assigned": {},
+          "freeSave": 0,
+          "leftover": "Roll it over",
+          "potTotal": 0,
+          "debtExtra": 2000,
+          "envelopes": {},
+          "whenEmpty": "Stop me",
+          "baseIncome": 0,
+          "debtMethod": "Snowball",
+          "kakeiboSave": 0,
+          "bufferMonths": 2,
+          "clearBudgets": false,
+          "myPotPercent": 50,
+          "personalSave": 20,
+          "sharedPeople": [],
+          "reflectionDay": 30,
+          "makeBufferGoal": true,
+          "saveFirstGoals": [],
+          "shareWithGroup": true,
+          "assignedSavings": 0,
+          "saveFirstPercent": 20,
+          "sharedCategories": [
+            "Bills",
+            "Groceries"
+          ]
+        },
+        "investmentBills": [
+          "b3"
+        ],
+        "invest": {
+          "picks": {
+            "income": 0,
+            "dependents": 1,
+            "cushion": 1,
+            "costlyDebt": 0,
+            "health": 0,
+            "experience": 1,
+            "drop": 1,
+            "priority": 1,
+            "horizon": 1
+          }
+        }
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t28",
+      "data": {
+        "id": "t28",
+        "day": 11,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 15000,
+        "title": "Chai & snacks",
+        "total": 30000,
+        "minute": 1020,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "ce87319b-7ae7-49ca-90f6-e0ba1cb9ee30"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m6",
+      "data": {
+        "id": "m6",
+        "day": 10,
+        "kind": "refund",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Amazon refund",
+        "total": 49900,
+        "minute": 900,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "rawText": "Refund of Rs 499.00 from AMAZON PAY credited to A/c XX4821 on 10-11-26. Avl bal Rs 86,819.00 -HDFC Bank",
+        "category": "Shopping",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h10",
+      "data": {
+        "id": "h10",
+        "day": 15,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 64000,
+        "title": "Apollo Pharmacy",
+        "total": 64000,
+        "minute": 1090,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Health",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "subscription",
+      "id": "u2",
+      "data": {
+        "id": "u2",
+        "name": "Netflix",
+        "_order": 1,
+        "amount": 64900,
+        "renews": "18 Nov"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h6",
+      "data": {
+        "id": "h6",
+        "day": 9,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 110000,
+        "title": "DMart groceries",
+        "total": 330000,
+        "minute": 1100,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Groceries",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "9116bd20-c37e-4590-a0e4-7b7daa0dc08f"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h43",
+      "data": {
+        "id": "h43",
+        "day": 12,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 120000,
+        "title": "Shell petrol pump",
+        "total": 120000,
+        "minute": 520,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Fuel",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h49",
+      "data": {
+        "id": "h49",
+        "day": 14,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 41000,
+        "title": "Swiggy",
+        "total": 41000,
+        "minute": 1260,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 5,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h44",
+      "data": {
+        "id": "h44",
+        "day": 15,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 129900,
+        "title": "Amazon",
+        "total": 129900,
+        "minute": 710,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Shopping",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "goal",
+      "id": "go1",
+      "data": {
+        "id": "go1",
+        "name": "Manali trip fund",
+        "saved": 2850000,
+        "_order": 0,
+        "target": 4000000,
+        "groupID": "5db201b9-41e6-428c-9745-7bc4cfa1f351",
+        "members": [],
+        "equalShares": false,
+        "contributions": [
+          {
+            "who": "You",
+            "amount": 1000000
+          },
+          {
+            "who": "Rohan",
+            "amount": 1000000
+          },
+          {
+            "who": "Aman",
+            "amount": 850000
+          }
+        ]
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t9",
+      "data": {
+        "id": "t9",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 600000,
+        "title": "Rent – November",
+        "total": 1800000,
+        "minute": 630,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Bills",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "dd73e42d-c418-452f-ae78-0ec9308e34fc"
+      }
+    },
+    {
+      "entity": "subscription",
+      "id": "u4",
+      "data": {
+        "id": "u4",
+        "name": "iCloud+",
+        "_order": 3,
+        "amount": 7500,
+        "renews": "27 Nov"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t7",
+      "data": {
+        "id": "t7",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 249900,
+        "title": "Amazon",
+        "total": 249900,
+        "minute": 662,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Shopping",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "rule",
+      "id": "ru1",
+      "data": {
+        "id": "ru1",
+        "match": "Swiggy",
+        "_order": 0,
+        "enabled": true,
+        "category": "Food",
+        "autoConfirm": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t4",
+      "data": {
+        "id": "t4",
+        "day": 9,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 38000,
+        "title": "Third Wave Coffee",
+        "total": 38000,
+        "minute": 605,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t25",
+      "data": {
+        "id": "t25",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 100000,
+        "title": "Maid salary",
+        "total": 300000,
+        "minute": 560,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Other",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "b88915a3-4358-4bdf-933b-fbad67bddae5"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m5",
+      "data": {
+        "id": "m5",
+        "day": 10,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 26000,
+        "title": "Fruit vendor",
+        "total": 26000,
+        "minute": 1080,
+        "source": "Cash",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "budget",
+      "id": "Bills",
+      "data": {
+        "limit": 1600000,
+        "category": "Bills"
+      }
+    },
+    {
+      "entity": "person",
+      "id": "ishita",
+      "data": {
+        "id": "ishita",
+        "upi": "ishita@okaxis",
+        "name": "Ishita",
+        "gender": "female",
+        "isGuest": false,
+        "initials": "IR"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t3",
+      "data": {
+        "id": "t3",
+        "day": 11,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 48600,
+        "title": "Swiggy",
+        "total": 48600,
+        "minute": 800,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h35",
+      "data": {
+        "id": "h35",
+        "day": 15,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 118000,
+        "title": "ACT Fibernet",
+        "total": 118000,
+        "minute": 600,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h31",
+      "data": {
+        "id": "h31",
+        "day": 6,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 214000,
+        "title": "Big Basket",
+        "total": 214000,
+        "minute": 1020,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h5",
+      "data": {
+        "id": "h5",
+        "day": 8,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 189900,
+        "title": "Amazon",
+        "total": 189900,
+        "minute": 700,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Shopping",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h38",
+      "data": {
+        "id": "h38",
+        "day": 25,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 41000,
+        "title": "Uber",
+        "total": 41000,
+        "minute": 560,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Travel",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h24",
+      "data": {
+        "id": "h24",
+        "day": 28,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 90000,
+        "title": "Team lunch",
+        "total": 270000,
+        "minute": 780,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "d11a1389-1f1e-474f-9546-90f329d15232"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t12",
+      "data": {
+        "id": "t12",
+        "day": 6,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 120000,
+        "title": "Team lunch",
+        "total": 360000,
+        "minute": 780,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "9fc3b8c9-e3d1-4400-9c94-cd4c558feaa9"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h17",
+      "data": {
+        "id": "h17",
+        "day": 20,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 60000,
+        "title": "Fuel",
+        "total": 240000,
+        "minute": 480,
+        "source": "Apple Pay",
+        "status": "logged",
+        "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
+        "category": "Fuel",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "780c284a-4c9b-4545-9b74-85ccdf7a2ca0"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t18",
+      "data": {
+        "id": "t18",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 50000,
+        "title": "Fish thali",
+        "total": 150000,
+        "minute": 800,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "bbcf8062-2a17-4e3d-9c58-0eca608a3efb"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "pi1",
+      "data": {
+        "id": "pi1",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Salary",
+        "total": 11000000,
+        "minute": 545,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 1,
+        "incomeType": "Salary",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t20",
+      "data": {
+        "id": "t20",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 200000,
+        "title": "Water sports",
+        "total": 600000,
+        "minute": 690,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Fun",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "8b58abbe-ac1e-46b9-bbac-35e12da3676e"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t2",
+      "data": {
+        "id": "t2",
+        "day": 11,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 114000,
+        "title": "Blinkit",
+        "total": 114000,
+        "minute": 1135,
+        "source": "Screenshot",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h18",
+      "data": {
+        "id": "h18",
+        "day": 20,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 10000,
+        "title": "Raja's Seat entry",
+        "total": 20000,
+        "minute": 1050,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
+        "category": "Fun",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "b078a464-57d9-4ee3-a6f6-c5677a3655d9"
+      }
+    },
+    {
+      "entity": "budget",
+      "id": "Groceries",
+      "data": {
+        "limit": 300000,
+        "category": "Groceries"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h37",
+      "data": {
+        "id": "h37",
+        "day": 22,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 79900,
+        "title": "Archies",
+        "total": 79900,
+        "minute": 1080,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Gifts",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h23",
+      "data": {
+        "id": "h23",
+        "day": 27,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 32000,
+        "title": "Third Wave Coffee",
+        "total": 32000,
+        "minute": 600,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "person",
+      "id": "arjun",
+      "data": {
+        "id": "arjun",
+        "upi": "arjunv@ybl",
+        "name": "Arjun",
+        "gender": "male",
+        "isGuest": false,
+        "initials": "AV"
+      }
+    },
+    {
+      "entity": "budget",
+      "id": "Food",
+      "data": {
+        "limit": 750000,
+        "category": "Food"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h32",
+      "data": {
+        "id": "h32",
+        "day": 7,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 150000,
+        "title": "Shell petrol pump",
+        "total": 150000,
+        "minute": 560,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Fuel",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "person",
+      "id": "kabir",
+      "data": {
+        "id": "kabir",
+        "upi": "kabir@okaxis",
+        "name": "Kabir",
+        "gender": "male",
+        "isGuest": false,
+        "initials": "KB"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "r4",
+      "data": {
+        "id": "r4",
+        "day": 12,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 150000,
+        "title": "Shell petrol pump",
+        "total": 150000,
+        "minute": 675,
+        "source": "HDFC SMS",
+        "status": "review",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t6",
+      "data": {
+        "id": "t6",
+        "day": 7,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 50000,
+        "title": "Pizza Friday",
+        "total": 150000,
+        "minute": 1240,
+        "source": "Apple Pay",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "55ec7854-90c4-4863-8c01-a4dacac1c10c"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t21",
+      "data": {
+        "id": "t21",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 60000,
+        "title": "Britto's",
+        "total": 240000,
+        "minute": 820,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "c7c8ec36-c82e-486b-8ae9-9c8ac9a72024"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "pi3",
+      "data": {
+        "id": "pi3",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Salary",
+        "total": 11000000,
+        "minute": 545,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 3,
+        "incomeType": "Salary",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "emi",
+      "id": "emi2",
+      "data": {
+        "id": "emi2",
+        "day": 20,
+        "name": "iPhone",
+        "_order": 1,
+        "amount": 665800,
+        "monthsLeft": 7,
+        "paidThisMonth": false
+      }
+    },
+    {
+      "entity": "subscription",
+      "id": "u3",
+      "data": {
+        "id": "u3",
+        "name": "Spotify",
+        "_order": 2,
+        "amount": 11900,
+        "renews": "22 Nov"
+      }
+    },
+    {
+      "entity": "bill",
+      "id": "b3",
+      "data": {
+        "id": "b3",
+        "due": 17,
+        "name": "Mutual fund SIP",
+        "paid": false,
+        "_order": 3,
+        "amount": 100000,
+        "source": "Found in SMS",
+        "repeats": "Monthly",
+        "category": "Other",
+        "notSpending": true
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "r3",
+      "data": {
+        "id": "r3",
+        "day": 12,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 48600,
+        "title": "Zepto",
+        "total": 48600,
+        "minute": 1082,
+        "source": "ICICI SMS",
+        "status": "review",
+        "category": "Groceries",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "suggestedGroupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h13",
+      "data": {
+        "id": "h13",
+        "day": 18,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 29900,
+        "title": "Mobile recharge",
+        "total": 29900,
+        "minute": 540,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h21",
+      "data": {
+        "id": "h21",
+        "day": 24,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 229900,
+        "title": "Myntra",
+        "total": 229900,
+        "minute": 1310,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Shopping",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "person",
+      "id": "neha",
+      "data": {
+        "id": "neha",
+        "upi": "nehaj@okhdfc",
+        "name": "Neha",
+        "gender": "female",
+        "isGuest": false,
+        "initials": "NJ"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h20",
+      "data": {
+        "id": "h20",
+        "day": 22,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 14000,
+        "title": "Chai & snacks",
+        "total": 42000,
+        "minute": 1000,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "b62f958b-497a-42b4-92f6-b07fda33f4c7"
+      }
+    },
+    {
+      "entity": "rule",
+      "id": "ru2",
+      "data": {
+        "id": "ru2",
+        "match": "Zepto",
+        "_order": 1,
+        "enabled": true,
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Groceries",
+        "autoConfirm": false
+      }
+    },
+    {
+      "entity": "budget",
+      "id": "Shopping",
+      "data": {
+        "limit": 200000,
+        "category": "Shopping"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "pf2",
+      "data": {
+        "id": "pf2",
+        "day": 15,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Freelance",
+        "total": 1500000,
+        "minute": 600,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 2,
+        "incomeType": "Freelance",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t17",
+      "data": {
+        "id": "t17",
+        "day": 2,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 70000,
+        "title": "Britto's",
+        "total": 280000,
+        "minute": 1290,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "f1aacdb5-ac45-4842-8034-3196e8ebfb61"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "pf1",
+      "data": {
+        "id": "pf1",
+        "day": 15,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Freelance",
+        "total": 1500000,
+        "minute": 600,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 1,
+        "incomeType": "Freelance",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h25",
+      "data": {
+        "id": "h25",
+        "day": 30,
+        "kind": "received",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Neha",
+        "total": 727700,
+        "minute": 1180,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Other",
+        "personID": "neha",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "settlementID": "a6d29d74-5fa0-4b56-9729-2de09903ca57"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h42",
+      "data": {
+        "id": "h42",
+        "day": 9,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 64000,
+        "title": "Zomato",
+        "total": 64000,
+        "minute": 1300,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h4",
+      "data": {
+        "id": "h4",
+        "day": 5,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 40000,
+        "title": "Wi-Fi",
+        "total": 120000,
+        "minute": 600,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Bills",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "4bffbc1d-38bf-4f68-9ed6-f9371ae10283"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h1",
+      "data": {
+        "id": "h1",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 600000,
+        "title": "Rent – October",
+        "total": 1800000,
+        "minute": 630,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Bills",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "3df6ddf7-e8f0-4c30-b652-c50840709cf0"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m8",
+      "data": {
+        "id": "m8",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Salary",
+        "total": 11000000,
+        "minute": 545,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "rawText": "Rs 1,10,000.00 credited to A/c XX4821 on 01-11-26 by NEFT from ACME TECHNOLOGIES PVT LTD SALARY NOV. Avl bal Rs 1,14,320.00 -HDFC Bank",
+        "category": "Other",
+        "monthsAgo": 0,
+        "incomeType": "Salary",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "bill",
+      "id": "b4",
+      "data": {
+        "id": "b4",
+        "due": 18,
+        "name": "Mobile recharge",
+        "paid": false,
+        "_order": 4,
+        "amount": 29900,
+        "source": "Added by you",
+        "repeats": "Monthly",
+        "category": "Bills",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "savings",
+      "id": "sv1",
+      "data": {
+        "id": "sv1",
+        "day": 2,
+        "title": "Emergency fund",
+        "_order": 0,
+        "amount": 500000,
+        "goalID": "go2"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "m4",
+      "data": {
+        "id": "m4",
+        "day": 9,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 12000,
+        "title": "Auto rickshaw",
+        "total": 12000,
+        "minute": 540,
+        "source": "Cash",
+        "status": "logged",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "bill",
+      "id": "b2",
+      "data": {
+        "id": "b2",
+        "due": 15,
+        "name": "ACT Fibernet",
+        "paid": false,
+        "_order": 2,
+        "amount": 118000,
+        "source": "Found in SMS",
+        "repeats": "Monthly",
+        "category": "Bills",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t27",
+      "data": {
+        "id": "t27",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 12000,
+        "title": "Chai & snacks",
+        "total": 36000,
+        "minute": 990,
+        "source": "Apple Pay",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "c7802684-ba32-4584-a3ad-7420e9a69def"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h30",
+      "data": {
+        "id": "h30",
+        "day": 4,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 78000,
+        "title": "Zomato",
+        "total": 78000,
+        "minute": 1270,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "bill",
+      "id": "b0",
+      "data": {
+        "id": "b0",
+        "due": 3,
+        "name": "Electricity – BESCOM",
+        "paid": true,
+        "_order": 0,
+        "amount": 184000,
+        "source": "Found in SMS",
+        "repeats": "Monthly",
+        "category": "Bills",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h15",
+      "data": {
+        "id": "h15",
+        "day": 19,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 40000,
+        "title": "Coffee estate tour",
+        "total": 160000,
+        "minute": 660,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
+        "category": "Travel",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "292421dd-759e-4e17-9662-42a82de87c18"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h16",
+      "data": {
+        "id": "h16",
+        "day": 19,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 16000,
+        "title": "Coffee & pakoras",
+        "total": 64000,
+        "minute": 1000,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
+        "category": "Food",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "c2355766-7919-43a2-a112-7132843a4897"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t8",
+      "data": {
+        "id": "t8",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 184000,
+        "title": "Electricity – BESCOM",
+        "total": 184000,
+        "billID": "b0",
+        "minute": 540,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 0,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t14",
+      "data": {
+        "id": "t14",
+        "day": 4,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 80000,
+        "title": "Beach shack dinner",
+        "total": 320000,
+        "minute": 1260,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "c8f03d7a-ede0-4e62-9100-53fae7a8dfcc"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "pi5",
+      "data": {
+        "id": "pi5",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Salary",
+        "total": 11000000,
+        "minute": 545,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 5,
+        "incomeType": "Salary",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "person",
+      "id": "rohan",
+      "data": {
+        "id": "rohan",
+        "upi": "rohan.i@ybl",
+        "name": "Rohan",
+        "gender": "male",
+        "isGuest": false,
+        "initials": "RI"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h28",
+      "data": {
+        "id": "h28",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 600000,
+        "title": "Rent – September",
+        "total": 600000,
+        "minute": 630,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 2,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h3",
+      "data": {
+        "id": "h3",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 100000,
+        "title": "Maid salary",
+        "total": 300000,
+        "minute": 560,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Other",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "8335b943-e7b5-4650-8169-367839b03a31"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h48",
+      "data": {
+        "id": "h48",
+        "day": 8,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 540000,
+        "title": "IndiGo",
+        "total": 540000,
+        "minute": 820,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Travel",
+        "monthsAgo": 5,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t15",
+      "data": {
+        "id": "t15",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 60000,
+        "title": "Scooter rentals",
+        "total": 240000,
+        "minute": 600,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "afd2928d-f8c3-418e-b374-0f4cd19ef8e2"
+      }
+    },
+    {
+      "entity": "income",
+      "id": "in2",
+      "data": {
+        "id": "in2",
+        "day": 10,
+        "name": "Freelance",
+        "_order": 1,
+        "amount": 1500000,
+        "frequency": "Monthly",
+        "receivedThisMonth": true
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "r5",
+      "data": {
+        "id": "r5",
+        "day": 12,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Kabir",
+        "total": 150000,
+        "minute": 1150,
+        "source": "ICICI SMS",
+        "status": "review",
+        "rawText": "Rs 1,500.00 credited to A/c XX0937 from VPA kabir.r@okaxis (UPI Ref 431298776512). Avl Bal Rs 23,410.00 -ICICI",
+        "category": "Other",
+        "personID": "kabir",
+        "monthsAgo": 0,
+        "incomeType": "Other",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t24",
+      "data": {
+        "id": "t24",
+        "day": 10,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 18000,
+        "title": "Zepto",
+        "total": 54000,
+        "minute": 1150,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Groceries",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "acfb4fa0-554b-47a3-849d-34a5a58b091c"
+      }
+    },
+    {
+      "entity": "person",
+      "id": "rahul",
+      "data": {
+        "id": "rahul",
+        "upi": "rahul.s@okicici",
+        "name": "Rahul",
+        "gender": "male",
+        "isGuest": false,
+        "initials": "RS"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h19",
+      "data": {
+        "id": "h19",
+        "day": 20,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 55000,
+        "title": "Electricity",
+        "total": 165000,
+        "minute": 610,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+        "category": "Bills",
+        "monthsAgo": 1,
+        "notSpending": false,
+        "groupExpenseID": "e7951ca4-eb6e-470f-8f56-a8659040a5f8"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h40",
+      "data": {
+        "id": "h40",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 600000,
+        "title": "Rent – August",
+        "total": 600000,
+        "minute": 630,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 3,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h8",
+      "data": {
+        "id": "h8",
+        "day": 12,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 96000,
+        "title": "Blinkit",
+        "total": 96000,
+        "minute": 1140,
+        "source": "Screenshot",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 1,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "h47",
+      "data": {
+        "id": "h47",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 600000,
+        "title": "Rent – June",
+        "total": 600000,
+        "minute": 630,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 5,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "t10",
+      "data": {
+        "id": "t10",
+        "day": 9,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 15000,
+        "title": "Chai & snacks",
+        "total": 45000,
+        "minute": 1000,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "96373463-b270-4ced-9186-34081eca179b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "67febcff-d225-4397-ba97-1d582bfd3339"
+      }
+    },
+    {
+      "entity": "recurring",
+      "id": "rc3",
+      "data": {
+        "id": "rc3",
+        "day": 5,
+        "kind": "expense",
+        "title": "Milk & newspaper",
+        "_order": 0,
+        "amount": 90000,
+        "source": "Cash",
+        "enabled": true,
+        "skipped": false,
+        "category": "Groceries"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx1",
+      "data": {
+        "id": "gx1",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 50000,
+        "title": "Lights & rangoli",
+        "total": 200000,
+        "minute": 637,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "40bce78f-ae99-4e43-bd12-fc452f314d9b",
+        "category": "Shopping",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "5e0cf75f-61e5-44bc-9cd5-776734173761"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx2",
+      "data": {
+        "id": "gx2",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 45000,
+        "title": "Mithai box",
+        "total": 180000,
+        "minute": 674,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "40bce78f-ae99-4e43-bd12-fc452f314d9b",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "5e928933-97be-4e97-bb01-72b6ce86be43"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx3",
+      "data": {
+        "id": "gx3",
+        "day": 8,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 30000,
+        "title": "Café meetup",
+        "total": 90000,
+        "minute": 711,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "4b023fc6-dbca-4ee7-8290-7eebe34975c8",
+        "category": "Food",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "c3b719d7-67cc-4b1e-a3d0-644d1b4e6ca7"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx4",
+      "data": {
+        "id": "gx4",
+        "day": 10,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 150000,
+        "title": "Volvo tickets",
+        "total": 450000,
+        "minute": 748,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "5db201b9-41e6-428c-9745-7bc4cfa1f351",
+        "category": "Travel",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "3199950d-754a-4fac-996d-a46c6075a689"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx5",
+      "data": {
+        "id": "gx5",
+        "day": 9,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 150000,
+        "title": "Smartwatch",
+        "total": 600000,
+        "minute": 785,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "b6e9cdd4-1ec3-4c05-9279-0043f4426d4d",
+        "category": "Gifts",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "9c62e65d-7a88-4ebc-b4e5-f44e2990c27e"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx6",
+      "data": {
+        "id": "gx6",
+        "day": 4,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 80000,
+        "title": "Court – 4 weeks",
+        "total": 240000,
+        "minute": 822,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "groupID": "c866f869-3e7a-482e-92ad-2b597d89a25e",
+        "category": "Other",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "499893f7-5dee-4395-829f-c33691ea2c50"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "gx7",
+      "data": {
+        "id": "gx7",
+        "day": 6,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 100000,
+        "title": "Whey protein",
+        "total": 300000,
+        "minute": 859,
+        "source": "Group",
+        "status": "logged",
+        "groupID": "f5172d3d-a044-42c4-997a-6b105dc9f40d",
+        "category": "Health",
+        "monthsAgo": 0,
+        "notSpending": false,
+        "groupExpenseID": "6df927a4-9897-46c2-8675-a1ef039a39a3"
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "fl0",
+      "data": {
+        "id": "fl0",
+        "day": 10,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Freelance",
+        "total": 1500000,
+        "minute": 655,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 0,
+        "incomeType": "Freelance",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl1",
+      "data": {
+        "id": "jl1",
+        "day": 23,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 24900,
+        "title": "Uber",
+        "total": 24900,
+        "minute": 600,
+        "source": "Apple Pay",
+        "status": "logged",
+        "category": "Travel",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl3",
+      "data": {
+        "id": "jl3",
+        "day": 18,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 74200,
+        "title": "Blinkit",
+        "total": 74200,
+        "minute": 1130,
+        "source": "Screenshot",
+        "status": "logged",
+        "category": "Groceries",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl4",
+      "data": {
+        "id": "jl4",
+        "day": 3,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 185900,
+        "title": "Electricity – BESCOM",
+        "total": 185900,
+        "minute": 540,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl5",
+      "data": {
+        "id": "jl5",
+        "day": 13,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 98400,
+        "title": "Shell petrol pump",
+        "total": 98400,
+        "minute": 520,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Fuel",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl6",
+      "data": {
+        "id": "jl6",
+        "day": 14,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 115600,
+        "title": "Amazon",
+        "total": 115600,
+        "minute": 710,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Shopping",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl7",
+      "data": {
+        "id": "jl7",
+        "day": 1,
+        "kind": "income",
+        "note": "",
+        "parts": [],
+        "share": 0,
+        "title": "Salary",
+        "total": 11000000,
+        "minute": 545,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Other",
+        "monthsAgo": 4,
+        "incomeType": "Salary",
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl8",
+      "data": {
+        "id": "jl8",
+        "day": 10,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 65900,
+        "title": "Zomato",
+        "total": 65900,
+        "minute": 1300,
+        "source": "ICICI SMS",
+        "status": "logged",
+        "category": "Food",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    },
+    {
+      "entity": "txn",
+      "id": "jl9",
+      "data": {
+        "id": "jl9",
+        "day": 1,
+        "kind": "expense",
+        "note": "",
+        "parts": [],
+        "share": 600000,
+        "title": "Rent – July",
+        "total": 600000,
+        "minute": 630,
+        "source": "HDFC SMS",
+        "status": "logged",
+        "category": "Bills",
+        "monthsAgo": 4,
+        "notSpending": false
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": "20b902ca-3ea3-4bea-990e-c347aaf45805",
+      "name": "Coorg Weekend",
+      "colorIndex": 3,
+      "tripMode": true,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Oct 18–20",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "rohan",
+          "ishita",
+          "rahul"
+        ]
+      },
+      "members": [
+        {
+          "id": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+          "isMe": false,
+          "name": "Rahul",
+          "phone": null,
+          "upi": "rahul.s@okicici",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "RS",
+            "personId": "rahul"
+          },
+          "left": false
+        },
+        {
+          "id": "a70aa99a-087e-4686-8a30-75804d3317f8",
+          "isMe": false,
+          "name": "Ishita",
+          "phone": null,
+          "upi": "ishita@okaxis",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "IR",
+            "personId": "ishita"
+          },
+          "left": false
+        },
+        {
+          "id": "8c1714a8-c6ed-4eee-9323-84e8369557be",
+          "isMe": false,
+          "name": "Rohan",
+          "phone": null,
+          "upi": "rohan.i@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "RI",
+            "personId": "rohan"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "f6ea6e49-8e8a-4d7d-a43d-ba67f5d6340b",
+          "title": "Homestay",
+          "amount": 800000,
+          "category": "Stay",
+          "spentOn": "2026-10-18",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "rohan",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "8c1714a8-c6ed-4eee-9323-84e8369557be",
+              "amount": 800000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "a70aa99a-087e-4686-8a30-75804d3317f8",
+              "amount": 200000
+            },
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 200000
+            },
+            {
+              "memberId": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+              "amount": 200000
+            },
+            {
+              "memberId": "8c1714a8-c6ed-4eee-9323-84e8369557be",
+              "amount": 200000
+            }
+          ]
+        },
+        {
+          "id": "292421dd-759e-4e17-9662-42a82de87c18",
+          "title": "Coffee estate tour",
+          "amount": 160000,
+          "category": "Travel",
+          "spentOn": "2026-10-19",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 160000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "a70aa99a-087e-4686-8a30-75804d3317f8",
+              "amount": 40000
+            },
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 40000
+            },
+            {
+              "memberId": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+              "amount": 40000
+            },
+            {
+              "memberId": "8c1714a8-c6ed-4eee-9323-84e8369557be",
+              "amount": 40000
+            }
+          ]
+        },
+        {
+          "id": "c2355766-7919-43a2-a112-7132843a4897",
+          "title": "Coffee & pakoras",
+          "amount": 64000,
+          "category": "Food",
+          "spentOn": "2026-10-19",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "ishita",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "a70aa99a-087e-4686-8a30-75804d3317f8",
+              "amount": 64000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "a70aa99a-087e-4686-8a30-75804d3317f8",
+              "amount": 16000
+            },
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 16000
+            },
+            {
+              "memberId": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+              "amount": 16000
+            },
+            {
+              "memberId": "8c1714a8-c6ed-4eee-9323-84e8369557be",
+              "amount": 16000
+            }
+          ]
+        },
+        {
+          "id": "780c284a-4c9b-4545-9b74-85ccdf7a2ca0",
+          "title": "Fuel",
+          "amount": 240000,
+          "category": "Fuel",
+          "spentOn": "2026-10-20",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 240000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "a70aa99a-087e-4686-8a30-75804d3317f8",
+              "amount": 60000
+            },
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 60000
+            },
+            {
+              "memberId": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+              "amount": 60000
+            },
+            {
+              "memberId": "8c1714a8-c6ed-4eee-9323-84e8369557be",
+              "amount": 60000
+            }
+          ]
+        },
+        {
+          "id": "b078a464-57d9-4ee3-a6f6-c5677a3655d9",
+          "title": "Raja's Seat entry",
+          "amount": 20000,
+          "category": "Fun",
+          "spentOn": "2026-10-20",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "rahul",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+              "amount": 20000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "39974e42-fe70-4eda-ba3d-26e1b32379cf",
+              "amount": 10000
+            },
+            {
+              "memberId": "6fc5a60b-baa2-4f63-a921-9fd5756d5706",
+              "amount": 10000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    },
+    {
+      "id": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
+      "name": "Flat 302",
+      "colorIndex": 1,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Rent, Wi-Fi, groceries",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "neha",
+          "arjun"
+        ]
+      },
+      "members": [
+        {
+          "id": "9861aab0-b6cf-453a-9df3-6867118063bc",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "14427a3a-9288-4f9e-857f-98188f5d461d",
+          "isMe": false,
+          "name": "Arjun",
+          "phone": null,
+          "upi": "arjunv@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "AV",
+            "personId": "arjun"
+          },
+          "left": false
+        },
+        {
+          "id": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+          "isMe": false,
+          "name": "Neha",
+          "phone": null,
+          "upi": "nehaj@okhdfc",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "NJ",
+            "personId": "neha"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "3df6ddf7-e8f0-4c30-b652-c50840709cf0",
+          "title": "Rent – October",
+          "amount": 1800000,
+          "category": "Bills",
+          "spentOn": "2026-10-01",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 1800000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 600000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 600000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 600000
+            }
+          ]
+        },
+        {
+          "id": "8335b943-e7b5-4650-8169-367839b03a31",
+          "title": "Maid salary",
+          "amount": 300000,
+          "category": "Other",
+          "spentOn": "2026-10-03",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "arjun",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 300000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 100000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 100000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 100000
+            }
+          ]
+        },
+        {
+          "id": "4bffbc1d-38bf-4f68-9ed6-f9371ae10283",
+          "title": "Wi-Fi",
+          "amount": 120000,
+          "category": "Bills",
+          "spentOn": "2026-10-05",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "neha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 120000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 40000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 40000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 40000
+            }
+          ]
+        },
+        {
+          "id": "9116bd20-c37e-4590-a0e4-7b7daa0dc08f",
+          "title": "DMart groceries",
+          "amount": 330000,
+          "category": "Groceries",
+          "spentOn": "2026-10-09",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "arjun",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 330000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 110000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 110000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 110000
+            }
+          ]
+        },
+        {
+          "id": "0e5e3a25-f88c-4e7a-a4c7-be3dcea62dd5",
+          "title": "Zepto",
+          "amount": 86000,
+          "category": "Groceries",
+          "spentOn": "2026-10-16",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "neha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 86000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 28600
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 28700
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 28700
+            }
+          ]
+        },
+        {
+          "id": "e7951ca4-eb6e-470f-8f56-a8659040a5f8",
+          "title": "Electricity",
+          "amount": 165000,
+          "category": "Bills",
+          "spentOn": "2026-10-20",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 165000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 55000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 55000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 55000
+            }
+          ]
+        },
+        {
+          "id": "dd73e42d-c418-452f-ae78-0ec9308e34fc",
+          "title": "Rent – November",
+          "amount": 1800000,
+          "category": "Bills",
+          "spentOn": "2026-11-01",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 1800000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 600000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 600000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 600000
+            }
+          ]
+        },
+        {
+          "id": "b88915a3-4358-4bdf-933b-fbad67bddae5",
+          "title": "Maid salary",
+          "amount": 300000,
+          "category": "Other",
+          "spentOn": "2026-11-03",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "arjun",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 300000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 100000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 100000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 100000
+            }
+          ]
+        },
+        {
+          "id": "3ea8801f-3992-468e-adfc-0afb92cdd8c4",
+          "title": "Wi-Fi",
+          "amount": 120000,
+          "category": "Bills",
+          "spentOn": "2026-11-05",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "neha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 120000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 40000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 40000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 40000
+            }
+          ]
+        },
+        {
+          "id": "56112150-4705-4321-9350-6578c9fce9fd",
+          "title": "DMart groceries",
+          "amount": 270000,
+          "category": "Groceries",
+          "spentOn": "2026-11-08",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "arjun",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 270000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 90000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 90000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 90000
+            }
+          ]
+        },
+        {
+          "id": "acfb4fa0-554b-47a3-849d-34a5a58b091c",
+          "title": "Zepto",
+          "amount": 54000,
+          "category": "Groceries",
+          "spentOn": "2026-11-10",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "neha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 54000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "14427a3a-9288-4f9e-857f-98188f5d461d",
+              "amount": 18000
+            },
+            {
+              "memberId": "9861aab0-b6cf-453a-9df3-6867118063bc",
+              "amount": 18000
+            },
+            {
+              "memberId": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+              "amount": 18000
+            }
+          ]
+        }
+      ],
+      "settlements": [
+        {
+          "id": "7f3ae485-cc27-4f8a-907c-beb7ac98d904",
+          "fromMember": "14427a3a-9288-4f9e-857f-98188f5d461d",
+          "toMember": "9861aab0-b6cf-453a-9df3-6867118063bc",
+          "amount": 303600,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 30,
+            "kind": "settle",
+            "monthsAgo": 1
+          }
+        },
+        {
+          "id": "957ed5a7-2054-4da9-8d31-7080e1340204",
+          "fromMember": "14427a3a-9288-4f9e-857f-98188f5d461d",
+          "toMember": "9861aab0-b6cf-453a-9df3-6867118063bc",
+          "amount": 400000,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 2,
+            "kind": "settle",
+            "monthsAgo": 0
+          }
+        },
+        {
+          "id": "a6d29d74-5fa0-4b56-9729-2de09903ca57",
+          "fromMember": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+          "toMember": "9861aab0-b6cf-453a-9df3-6867118063bc",
+          "amount": 727700,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 30,
+            "kind": "settle",
+            "monthsAgo": 1
+          }
+        },
+        {
+          "id": "f6f1434d-4809-4278-8350-4ab4aea9917b",
+          "fromMember": "93d144a0-47c6-4d5d-8b63-fbf45fab508f",
+          "toMember": "9861aab0-b6cf-453a-9df3-6867118063bc",
+          "amount": 550000,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 2,
+            "kind": "settle",
+            "monthsAgo": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "40bce78f-ae99-4e43-bd12-fc452f314d9b",
+      "name": "Diwali Party",
+      "colorIndex": 0,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Decor, food, sweets",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "priya",
+          "neha",
+          "sneha"
+        ]
+      },
+      "members": [
+        {
+          "id": "a39845cd-1193-41ec-ad28-b1dd8fd24e15",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "1954dd79-1d4f-4f83-8490-f09ef5fc2771",
+          "isMe": false,
+          "name": "Priya",
+          "phone": null,
+          "upi": "priya.m@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "PM",
+            "personId": "priya"
+          },
+          "left": false
+        },
+        {
+          "id": "d90ec63a-7d07-4426-92cd-791a4384bbf2",
+          "isMe": false,
+          "name": "Sneha",
+          "phone": null,
+          "upi": "snehad@paytm",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "SD",
+            "personId": "sneha"
+          },
+          "left": false
+        },
+        {
+          "id": "80dc08f0-bcc9-498a-8a62-9b80a982aef6",
+          "isMe": false,
+          "name": "Neha",
+          "phone": null,
+          "upi": "nehaj@okhdfc",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "NJ",
+            "personId": "neha"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "5e0cf75f-61e5-44bc-9cd5-776734173761",
+          "title": "Lights & rangoli",
+          "amount": 200000,
+          "category": "Shopping",
+          "spentOn": "2026-11-01",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "priya",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "1954dd79-1d4f-4f83-8490-f09ef5fc2771",
+              "amount": 200000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "a39845cd-1193-41ec-ad28-b1dd8fd24e15",
+              "amount": 50000
+            },
+            {
+              "memberId": "80dc08f0-bcc9-498a-8a62-9b80a982aef6",
+              "amount": 50000
+            },
+            {
+              "memberId": "1954dd79-1d4f-4f83-8490-f09ef5fc2771",
+              "amount": 50000
+            },
+            {
+              "memberId": "d90ec63a-7d07-4426-92cd-791a4384bbf2",
+              "amount": 50000
+            }
+          ]
+        },
+        {
+          "id": "5e928933-97be-4e97-bb01-72b6ce86be43",
+          "title": "Mithai box",
+          "amount": 180000,
+          "category": "Food",
+          "spentOn": "2026-11-01",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "a39845cd-1193-41ec-ad28-b1dd8fd24e15",
+              "amount": 180000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "a39845cd-1193-41ec-ad28-b1dd8fd24e15",
+              "amount": 45000
+            },
+            {
+              "memberId": "80dc08f0-bcc9-498a-8a62-9b80a982aef6",
+              "amount": 45000
+            },
+            {
+              "memberId": "1954dd79-1d4f-4f83-8490-f09ef5fc2771",
+              "amount": 45000
+            },
+            {
+              "memberId": "d90ec63a-7d07-4426-92cd-791a4384bbf2",
+              "amount": 45000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    },
+    {
+      "id": "4b023fc6-dbca-4ee7-8290-7eebe34975c8",
+      "name": "Book Club",
+      "colorIndex": 2,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Monthly meetups",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "ishita",
+          "priya"
+        ]
+      },
+      "members": [
+        {
+          "id": "e42b1d84-f5ec-4259-a9cd-3513e00fbc55",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "908618a6-5a19-44e7-9073-33593cdd038c",
+          "isMe": false,
+          "name": "Priya",
+          "phone": null,
+          "upi": "priya.m@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "PM",
+            "personId": "priya"
+          },
+          "left": false
+        },
+        {
+          "id": "dade1a48-4c8a-4f8a-bad9-c85d3baff9ef",
+          "isMe": false,
+          "name": "Ishita",
+          "phone": null,
+          "upi": "ishita@okaxis",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "IR",
+            "personId": "ishita"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "c3b719d7-67cc-4b1e-a3d0-644d1b4e6ca7",
+          "title": "Café meetup",
+          "amount": 90000,
+          "category": "Food",
+          "spentOn": "2026-11-08",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "ishita",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "dade1a48-4c8a-4f8a-bad9-c85d3baff9ef",
+              "amount": 90000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "dade1a48-4c8a-4f8a-bad9-c85d3baff9ef",
+              "amount": 30000
+            },
+            {
+              "memberId": "e42b1d84-f5ec-4259-a9cd-3513e00fbc55",
+              "amount": 30000
+            },
+            {
+              "memberId": "908618a6-5a19-44e7-9073-33593cdd038c",
+              "amount": 30000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    },
+    {
+      "id": "5db201b9-41e6-428c-9745-7bc4cfa1f351",
+      "name": "Manali Trip",
+      "colorIndex": 1,
+      "tripMode": true,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": 3000000,
+      "extra": {
+        "meta": "Dec 20–26",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "rohan",
+          "aman"
+        ]
+      },
+      "members": [
+        {
+          "id": "f6e2dd73-2ab7-48c0-ad19-f21d9ac0a8b7",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "8439b11e-a9ae-4899-b436-0dbbe6634844",
+          "isMe": false,
+          "name": "Rohan",
+          "phone": null,
+          "upi": "rohan.i@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "RI",
+            "personId": "rohan"
+          },
+          "left": false
+        },
+        {
+          "id": "108e3ea9-faff-4f66-a226-baee764e4ae3",
+          "isMe": false,
+          "name": "Aman",
+          "phone": null,
+          "upi": "aman.m@okicici",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "AM",
+            "personId": "aman"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "3199950d-754a-4fac-996d-a46c6075a689",
+          "title": "Volvo tickets",
+          "amount": 450000,
+          "category": "Travel",
+          "spentOn": "2026-11-10",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "f6e2dd73-2ab7-48c0-ad19-f21d9ac0a8b7",
+              "amount": 450000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "108e3ea9-faff-4f66-a226-baee764e4ae3",
+              "amount": 150000
+            },
+            {
+              "memberId": "f6e2dd73-2ab7-48c0-ad19-f21d9ac0a8b7",
+              "amount": 150000
+            },
+            {
+              "memberId": "8439b11e-a9ae-4899-b436-0dbbe6634844",
+              "amount": 150000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    },
+    {
+      "id": "96373463-b270-4ced-9186-34081eca179b",
+      "name": "Office Lunch",
+      "colorIndex": 2,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Weekday lunches",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "aman",
+          "sneha"
+        ]
+      },
+      "members": [
+        {
+          "id": "892ddca3-350d-40cb-b662-a9f595c9f141",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+          "isMe": false,
+          "name": "Sneha",
+          "phone": null,
+          "upi": "snehad@paytm",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "SD",
+            "personId": "sneha"
+          },
+          "left": false
+        },
+        {
+          "id": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+          "isMe": false,
+          "name": "Aman",
+          "phone": null,
+          "upi": "aman.m@okicici",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "AM",
+            "personId": "aman"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "a705925c-a199-4a43-b189-e7185da48bea",
+          "title": "Team lunch",
+          "amount": 330000,
+          "category": "Food",
+          "spentOn": "2026-10-14",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 330000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 110000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 110000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 110000
+            }
+          ]
+        },
+        {
+          "id": "d98549e3-b885-495f-ba1f-29a409e889fd",
+          "title": "Pizza Friday",
+          "amount": 180000,
+          "category": "Food",
+          "spentOn": "2026-10-17",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "aman",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 180000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 60000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 60000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 60000
+            }
+          ]
+        },
+        {
+          "id": "b62f958b-497a-42b4-92f6-b07fda33f4c7",
+          "title": "Chai & snacks",
+          "amount": 42000,
+          "category": "Food",
+          "spentOn": "2026-10-22",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "sneha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 42000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 14000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 14000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 14000
+            }
+          ]
+        },
+        {
+          "id": "d11a1389-1f1e-474f-9546-90f329d15232",
+          "title": "Team lunch",
+          "amount": 270000,
+          "category": "Food",
+          "spentOn": "2026-10-28",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "sneha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 270000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 90000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 90000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 90000
+            }
+          ]
+        },
+        {
+          "id": "c7802684-ba32-4584-a3ad-7420e9a69def",
+          "title": "Chai & snacks",
+          "amount": 36000,
+          "category": "Food",
+          "spentOn": "2026-11-03",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 36000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 12000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 12000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 12000
+            }
+          ]
+        },
+        {
+          "id": "9fc3b8c9-e3d1-4400-9c94-cd4c558feaa9",
+          "title": "Team lunch",
+          "amount": 360000,
+          "category": "Food",
+          "spentOn": "2026-11-06",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "aman",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 360000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 120000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 120000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 120000
+            }
+          ]
+        },
+        {
+          "id": "55ec7854-90c4-4863-8c01-a4dacac1c10c",
+          "title": "Pizza Friday",
+          "amount": 150000,
+          "category": "Food",
+          "spentOn": "2026-11-07",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 150000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 50000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 50000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 50000
+            }
+          ]
+        },
+        {
+          "id": "67febcff-d225-4397-ba97-1d582bfd3339",
+          "title": "Chai & snacks",
+          "amount": 45000,
+          "category": "Food",
+          "spentOn": "2026-11-09",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "sneha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 45000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 15000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 15000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 15000
+            }
+          ]
+        },
+        {
+          "id": "522a9708-37e7-485d-b8ac-ab49ff529970",
+          "title": "Team lunch",
+          "amount": 240000,
+          "category": "Food",
+          "spentOn": "2026-11-10",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "sneha",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 240000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 80000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 80000
+            },
+            {
+              "memberId": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+              "amount": 80000
+            }
+          ]
+        },
+        {
+          "id": "ce87319b-7ae7-49ca-90f6-e0ba1cb9ee30",
+          "title": "Chai & snacks",
+          "amount": 30000,
+          "category": "Food",
+          "spentOn": "2026-11-11",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "aman",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 30000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+              "amount": 15000
+            },
+            {
+              "memberId": "892ddca3-350d-40cb-b662-a9f595c9f141",
+              "amount": 15000
+            }
+          ]
+        }
+      ],
+      "settlements": [
+        {
+          "id": "cc426e5d-9348-46a6-aa00-da3ab486365b",
+          "fromMember": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+          "toMember": "1dc642c1-8c54-4acb-b538-a5ed017fdf03",
+          "amount": 38000,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 31,
+            "kind": "settle",
+            "monthsAgo": 1
+          }
+        },
+        {
+          "id": "fb65e11f-4a58-458b-9f00-f9646ab175d2",
+          "fromMember": "68959f5b-88fc-4d7a-870d-0a8facef4e2e",
+          "toMember": "892ddca3-350d-40cb-b662-a9f595c9f141",
+          "amount": 56000,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 31,
+            "kind": "settle",
+            "monthsAgo": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
+      "name": "Goa Trip",
+      "colorIndex": 0,
+      "tripMode": true,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": 4000000,
+      "extra": {
+        "meta": "Nov 2–6",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "rahul",
+          "priya",
+          "kabir"
+        ]
+      },
+      "members": [
+        {
+          "id": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "6a13829f-2b55-481e-a5e1-8725c612f661",
+          "isMe": false,
+          "name": "Rahul",
+          "phone": null,
+          "upi": "rahul.s@okicici",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "RS",
+            "personId": "rahul"
+          },
+          "left": false
+        },
+        {
+          "id": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+          "isMe": false,
+          "name": "Kabir",
+          "phone": null,
+          "upi": "kabir@okaxis",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "KB",
+            "personId": "kabir"
+          },
+          "left": false
+        },
+        {
+          "id": "c34ee073-a99e-4518-a17a-195729f115fa",
+          "isMe": false,
+          "name": "Priya",
+          "phone": null,
+          "upi": "priya.m@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "PM",
+            "personId": "priya"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "6ae670ee-c38c-40dc-9e79-48cc7bf42705",
+          "title": "Villa booking",
+          "amount": 1200000,
+          "category": "Stay",
+          "spentOn": "2026-11-01",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 1200000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 300000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 300000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 300000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 300000
+            }
+          ]
+        },
+        {
+          "id": "bf3047ec-93c9-4d31-952b-85331b6a2b79",
+          "title": "Uber",
+          "amount": 64000,
+          "category": "Travel",
+          "spentOn": "2026-11-02",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "rahul",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 64000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 16000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 16000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 16000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 16000
+            }
+          ]
+        },
+        {
+          "id": "f1aacdb5-ac45-4842-8034-3196e8ebfb61",
+          "title": "Britto's",
+          "amount": 280000,
+          "category": "Food",
+          "spentOn": "2026-11-02",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 280000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 70000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 70000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 70000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 70000
+            }
+          ]
+        },
+        {
+          "id": "afd2928d-f8c3-418e-b374-0f4cd19ef8e2",
+          "title": "Scooter rentals",
+          "amount": 240000,
+          "category": "Travel",
+          "spentOn": "2026-11-03",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "kabir",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 240000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 60000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 60000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 60000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 60000
+            }
+          ]
+        },
+        {
+          "id": "bbcf8062-2a17-4e3d-9c58-0eca608a3efb",
+          "title": "Fish thali",
+          "amount": 150000,
+          "category": "Food",
+          "spentOn": "2026-11-03",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "rahul",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 150000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 50000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 50000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 50000
+            }
+          ]
+        },
+        {
+          "id": "02e2f7b8-736a-43c8-822b-6db3387f460e",
+          "title": "Uber",
+          "amount": 52000,
+          "category": "Travel",
+          "spentOn": "2026-11-04",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "priya",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 52000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 13000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 13000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 13000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 13000
+            }
+          ]
+        },
+        {
+          "id": "c8f03d7a-ede0-4e62-9100-53fae7a8dfcc",
+          "title": "Beach shack dinner",
+          "amount": 320000,
+          "category": "Food",
+          "spentOn": "2026-11-04",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "priya",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 320000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 80000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 80000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 80000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 80000
+            }
+          ]
+        },
+        {
+          "id": "8b58abbe-ac1e-46b9-bbac-35e12da3676e",
+          "title": "Water sports",
+          "amount": 600000,
+          "category": "Fun",
+          "spentOn": "2026-11-05",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "kabir",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 600000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 200000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 200000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 200000
+            }
+          ]
+        },
+        {
+          "id": "c7c8ec36-c82e-486b-8ae9-9c8ac9a72024",
+          "title": "Britto's",
+          "amount": 240000,
+          "category": "Food",
+          "spentOn": "2026-11-05",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "kabir",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 240000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 60000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 60000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 60000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 60000
+            }
+          ]
+        },
+        {
+          "id": "fe597b83-5559-4418-a56a-b7c22d96f625",
+          "title": "Tito's Lane",
+          "amount": 480000,
+          "category": "Drinks",
+          "spentOn": "2026-11-05",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "rahul",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 480000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 120000
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 120000
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 120000
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 120000
+            }
+          ]
+        },
+        {
+          "id": "2125eeaa-0404-4dd9-9f3a-67b7420fb108",
+          "title": "Uber",
+          "amount": 90000,
+          "category": "Travel",
+          "spentOn": "2026-11-06",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 90000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "fd944dd1-a635-485d-a20c-3beaad6f3911",
+              "amount": 22500
+            },
+            {
+              "memberId": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+              "amount": 22500
+            },
+            {
+              "memberId": "c34ee073-a99e-4518-a17a-195729f115fa",
+              "amount": 22500
+            },
+            {
+              "memberId": "6a13829f-2b55-481e-a5e1-8725c612f661",
+              "amount": 22500
+            }
+          ]
+        }
+      ],
+      "settlements": [
+        {
+          "id": "9ed132b3-e7a1-487a-8232-9c46c9e3d72d",
+          "fromMember": "6a13829f-2b55-481e-a5e1-8725c612f661",
+          "toMember": "fb27a5fa-bc76-4fe1-81ab-d9cdb3376126",
+          "amount": 395000,
+          "method": null,
+          "note": "",
+          "extra": {
+            "day": 11,
+            "kind": "settle",
+            "monthsAgo": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "b6e9cdd4-1ec3-4c05-9279-0043f4426d4d",
+      "name": "Gift for Neha",
+      "colorIndex": 4,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Birthday surprise",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "priya",
+          "kabir",
+          "sneha"
+        ]
+      },
+      "members": [
+        {
+          "id": "b90c2071-a5a7-471d-8e52-a2e5dc49d88c",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "f955afba-0acc-41b4-bef3-794a50af0db8",
+          "isMe": false,
+          "name": "Priya",
+          "phone": null,
+          "upi": "priya.m@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "PM",
+            "personId": "priya"
+          },
+          "left": false
+        },
+        {
+          "id": "a33096bb-541c-4a8d-ad86-74cd69b76455",
+          "isMe": false,
+          "name": "Sneha",
+          "phone": null,
+          "upi": "snehad@paytm",
+          "role": "member",
+          "extra": {
+            "gender": "female",
+            "initials": "SD",
+            "personId": "sneha"
+          },
+          "left": false
+        },
+        {
+          "id": "60b5f283-ca1d-4d96-8a3e-5d221b5c91aa",
+          "isMe": false,
+          "name": "Kabir",
+          "phone": null,
+          "upi": "kabir@okaxis",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "KB",
+            "personId": "kabir"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "9c62e65d-7a88-4ebc-b4e5-f44e2990c27e",
+          "title": "Smartwatch",
+          "amount": 600000,
+          "category": "Gifts",
+          "spentOn": "2026-11-09",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "b90c2071-a5a7-471d-8e52-a2e5dc49d88c",
+              "amount": 600000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "60b5f283-ca1d-4d96-8a3e-5d221b5c91aa",
+              "amount": 150000
+            },
+            {
+              "memberId": "b90c2071-a5a7-471d-8e52-a2e5dc49d88c",
+              "amount": 150000
+            },
+            {
+              "memberId": "f955afba-0acc-41b4-bef3-794a50af0db8",
+              "amount": 150000
+            },
+            {
+              "memberId": "a33096bb-541c-4a8d-ad86-74cd69b76455",
+              "amount": 150000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    },
+    {
+      "id": "c866f869-3e7a-482e-92ad-2b597d89a25e",
+      "name": "Badminton Club",
+      "colorIndex": 4,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Court bookings",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "kabir",
+          "arjun"
+        ]
+      },
+      "members": [
+        {
+          "id": "ef0540fb-d3d3-485c-8781-b2cd3b92791b",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "64b7eba2-3f7c-4c64-af16-5df68acf27ad",
+          "isMe": false,
+          "name": "Arjun",
+          "phone": null,
+          "upi": "arjunv@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "AV",
+            "personId": "arjun"
+          },
+          "left": false
+        },
+        {
+          "id": "ad63c0f4-bb83-4724-a599-c9eb7adb1a7c",
+          "isMe": false,
+          "name": "Kabir",
+          "phone": null,
+          "upi": "kabir@okaxis",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "KB",
+            "personId": "kabir"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "499893f7-5dee-4395-829f-c33691ea2c50",
+          "title": "Court – 4 weeks",
+          "amount": 240000,
+          "category": "Other",
+          "spentOn": "2026-11-04",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "me",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "ef0540fb-d3d3-485c-8781-b2cd3b92791b",
+              "amount": 240000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "64b7eba2-3f7c-4c64-af16-5df68acf27ad",
+              "amount": 80000
+            },
+            {
+              "memberId": "ad63c0f4-bb83-4724-a599-c9eb7adb1a7c",
+              "amount": 80000
+            },
+            {
+              "memberId": "ef0540fb-d3d3-485c-8781-b2cd3b92791b",
+              "amount": 80000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    },
+    {
+      "id": "f5172d3d-a044-42c4-997a-6b105dc9f40d",
+      "name": "Gym Buddies",
+      "colorIndex": 3,
+      "tripMode": false,
+      "simplifyDebts": true,
+      "defaultSplit": "Equally",
+      "countInSpending": true,
+      "hasKitty": false,
+      "budget": null,
+      "extra": {
+        "meta": "Protein & passes",
+        "presence": {},
+        "memberOrder": [
+          "me",
+          "arjun",
+          "rohan"
+        ]
+      },
+      "members": [
+        {
+          "id": "bf688667-a377-4e6c-a77d-abc729201edf",
+          "isMe": true,
+          "name": "Aarav Kapoor",
+          "phone": "+919876543210",
+          "upi": "aarav@okhdfc",
+          "role": "owner",
+          "extra": {
+            "personId": "me"
+          },
+          "left": false
+        },
+        {
+          "id": "de89a207-7776-45de-aad1-b9902a1e1b5f",
+          "isMe": false,
+          "name": "Rohan",
+          "phone": null,
+          "upi": "rohan.i@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "RI",
+            "personId": "rohan"
+          },
+          "left": false
+        },
+        {
+          "id": "89cdfcf7-b437-4125-b0a9-9bb2b6d8adc4",
+          "isMe": false,
+          "name": "Arjun",
+          "phone": null,
+          "upi": "arjunv@ybl",
+          "role": "member",
+          "extra": {
+            "gender": "male",
+            "initials": "AV",
+            "personId": "arjun"
+          },
+          "left": false
+        }
+      ],
+      "expenses": [
+        {
+          "id": "6df927a4-9897-46c2-8675-a1ef039a39a3",
+          "title": "Whey protein",
+          "amount": 300000,
+          "category": "Health",
+          "spentOn": "2026-11-06",
+          "method": null,
+          "note": "",
+          "items": [],
+          "extra": {
+            "extras": 0,
+            "paidBy": "arjun",
+            "discount": 0,
+            "payments": [],
+            "refunded": 0,
+            "reimbursed": false
+          },
+          "payers": [
+            {
+              "memberId": "89cdfcf7-b437-4125-b0a9-9bb2b6d8adc4",
+              "amount": 300000
+            }
+          ],
+          "splits": [
+            {
+              "memberId": "89cdfcf7-b437-4125-b0a9-9bb2b6d8adc4",
+              "amount": 100000
+            },
+            {
+              "memberId": "bf688667-a377-4e6c-a77d-abc729201edf",
+              "amount": 100000
+            },
+            {
+              "memberId": "de89a207-7776-45de-aad1-b9902a1e1b5f",
+              "amount": 100000
+            }
+          ]
+        }
+      ],
+      "settlements": []
+    }
+  ]
+}

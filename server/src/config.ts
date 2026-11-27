@@ -1,0 +1,77 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().default(3000),
+  LOG_LEVEL: z.string().default('info'),
+  CORS_ORIGIN: z.string().default('*'),
+
+  DATABASE_URL: z.string().url(),
+  /** Optional: without Redis, push and reminders are skipped (fine for tests). */
+  REDIS_URL: z.string().url().optional(),
+
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().default(15 * 60),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(60),
+
+  /** console = print codes to the log (local dev); msg91 = send real SMS. */
+  OTP_PROVIDER: z.enum(['console', 'msg91']).default('console'),
+  /** A fixed code accepted outside production, so the simulator can sign in without SMS. */
+  OTP_DEV_CODE: z.string().regex(/^\d{6}$/).optional(),
+  MSG91_AUTH_KEY: z.string().optional(),
+  MSG91_TEMPLATE_ID: z.string().optional(),
+
+  APPLE_BUNDLE_ID: z.string().default('com.invytt.finance'),
+  /** Your Apple Developer team id. Used for Sign in with Apple's client secret and the app-links file. */
+  APPLE_TEAM_ID: z.string().optional(),
+  /** A "Sign in with Apple" key (.p8): lets the server swap Apple's one-time code and revoke on delete. */
+  APPLE_SIGNIN_KEY_ID: z.string().optional(),
+  APPLE_SIGNIN_KEY: z.string().optional(),
+  APPLE_SIGNIN_KEY_PATH: z.string().optional(),
+  /** Require the hashed nonce on Apple sign-in. TODO(apple-nonce): turn on once the app sends one. */
+  APPLE_REQUIRE_NONCE: bool.default('false'),
+
+  /** Google OAuth client ids allowed to sign in (the iOS client id), comma-separated. */
+  GOOGLE_CLIENT_IDS: z.string().optional(),
+
+  /** The https domain invite links live on, e.g. finance.invytt.com. Needs the AASA file served there. */
+  APP_LINK_DOMAIN: z.string().optional(),
+  /** Where the invite page sends people who don't have the app yet. */
+  APP_STORE_URL: z.string().url().optional(),
+
+  /** Checks a UPI ID with a payment provider. "none" only checks the format. */
+  UPI_PROVIDER: z.enum(['none']).default('none'),
+
+  APNS_KEY_ID: z.string().optional(),
+  APNS_TEAM_ID: z.string().optional(),
+  /** Contents of the .p8 key (newlines as \n), or use APNS_KEY_PATH. */
+  APNS_KEY: z.string().optional(),
+  APNS_KEY_PATH: z.string().optional(),
+  APNS_PRODUCTION: bool.default('false'),
+
+  S3_ENDPOINT: z.string().url().optional(),
+  /** What the phone uses to reach storage (differs from S3_ENDPOINT inside Docker). */
+  S3_PUBLIC_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().default('ap-south-1'),
+  S3_BUCKET: z.string().default('finance-receipts'),
+  S3_ACCESS_KEY: z.string().optional(),
+  S3_SECRET_KEY: z.string().optional(),
+
+  ANTHROPIC_API_KEY: z.string().optional(),
+  AI_MODEL: z.string().default('claude-sonnet-5-5'),
+});
+
+// Treat `FOO=` as unset, so an empty line in .env or compose doesn't fail validation.
+const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== ''));
+const parsed = schema.safeParse(env);
+if (!parsed.success) {
+  console.error('Invalid environment:', parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+export const config = parsed.data;
+export const isProd = config.NODE_ENV === 'production';
+export const isTest = config.NODE_ENV === 'test';

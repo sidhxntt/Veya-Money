@@ -1,0 +1,535 @@
+import { randomUUID } from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma, type Tx } from '../lib/db.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
+import { body, day, paise, query, uuid } from '../lib/validate.js';
+import { me } from '../middleware/auth.js';
+import { groupBalances, groupEvent, inr, memberOf, passOwnership } from '../services/groups.js';
+import { inviteUrl } from './links.js';
+
+export const groupsRouter = Router();
+
+type Table = 'groups' | 'group_members' | 'expenses' | 'settlements';
+/** Moves a row to the end of the group change feed. */
+const bump = (db: Tx | typeof prisma, table: Table, id: string) =>
+  db.$executeRawUnsafe(`UPDATE ${table} SET seq = nextval('group_seq'), updated_at = now() WHERE id = $1::uuid`, id);
+
+const memberShape = (m: { id: string; name: string; userId: string | null; phone: string | null; upi: string | null; role: string; extra: unknown; leftAt: Date | null }) => ({
+  id: m.id, name: m.name, userId: m.userId, phone: m.phone, upi: m.upi, role: m.role, extra: m.extra, leftAt: m.leftAt, hasApp: m.userId !== null,
+});
+
+/** Details only the app reads. Kept small so nobody can park megabytes in a group. */
+const extra = z.record(z.unknown()).refine((v) => JSON.stringify(v).length <= 20_000, 'Too much extra data');
+/** Payment method as the app shows it: UPI, Cash, Card, Bank, or an app name like GPay. */
+const method = z.string().trim().max(30).nullable().optional();
+/**
+ * Plain members, guests (one-off, outside your contacts) and the group kitty. The server sets the
+ * other two roles: `owner`, and `deleted` for someone who deleted their account (kept for the balances).
+ */
+const memberRole = z.enum(['member', 'guest', 'kitty']).default('member');
+const memberInput = z.object({
+  id: uuid, name: z.string().trim().min(1).max(60), phone: z.string().optional(), upi: z.string().optional(),
+  role: memberRole, extra: extra.default({}),
+});
+
+const expenseInclude = { payers: true, splits: true } as const;
+type ExpenseRow = Awaited<ReturnType<typeof prisma.expense.findFirstOrThrow<{ where: { id: string }; include: typeof expenseInclude }>>>;
+const expenseShape = (e: ExpenseRow) => ({
+  id: e.id, groupId: e.groupId, title: e.title, amount: Number(e.amount), category: e.category, spentOn: e.spentOn,
+  method: e.method, note: e.note, items: e.items, extra: e.extra, receiptKey: e.receiptKey, createdBy: e.createdBy, deleted: e.deleted,
+  version: e.version, createdAt: e.createdAt, updatedAt: e.updatedAt,
+  payers: e.payers.map((p) => ({ memberId: p.memberId, amount: Number(p.amount) })),
+  splits: e.splits.map((s) => ({ memberId: s.memberId, amount: Number(s.amount) })),
+});
+
+const settings = {
+  name: z.string().trim().min(1).max(60),
+  colorIndex: z.number().int().min(0).max(50),
+  tripMode: z.boolean(),
+  simplifyDebts: z.boolean(),
+  defaultSplit: z.string().max(30),
+  countInSpending: z.boolean(),
+  hasKitty: z.boolean(),
+  budget: paise.nullable(),
+  extra,
+};
+
+// ---------------------------------------------------------------- groups
+
+groupsRouter.get('/', async (req, res) => {
+  const userId = me(req);
+  const mine = await prisma.groupMember.findMany({
+    where: { userId, leftAt: null, group: { deleted: false } },
+    include: { group: { include: { members: { where: { leftAt: null } } } } },
+    orderBy: { group: { updatedAt: 'desc' } },
+  });
+  const groups = await Promise.all(mine.map(async (m) => {
+    const b = await groupBalances(m.groupId, m.group.simplifyDebts);
+    return {
+      id: m.group.id, name: m.group.name, colorIndex: m.group.colorIndex, tripMode: m.group.tripMode,
+      memberCount: m.group.members.length, myMemberId: m.id,
+      myNet: b.members.find((x) => x.memberId === m.id)?.net ?? 0,
+      total: b.total, updatedAt: m.group.updatedAt,
+    };
+  }));
+  res.json({ groups });
+});
+
+groupsRouter.post('/', async (req, res) => {
+  const userId = me(req);
+  const input = body(req, z.object({
+    id: uuid,
+    /** Your own member row's id (client-made, so the phone can reference it offline). */
+    myMemberId: uuid,
+    ...settings,
+    colorIndex: settings.colorIndex.default(0),
+    tripMode: settings.tripMode.default(false),
+    simplifyDebts: settings.simplifyDebts.default(true),
+    defaultSplit: settings.defaultSplit.default('equal'),
+    countInSpending: settings.countInSpending.default(true),
+    hasKitty: settings.hasKitty.default(false),
+    budget: settings.budget.optional(),
+    extra: extra.default({}),
+    /** App-owned details for your own member row. */
+    myExtra: extra.default({}),
+    members: z.array(memberInput).max(50).default([]),
+  }));
+
+  const existing = await prisma.group.findUnique({ where: { id: input.id } });
+  if (existing) {
+    // Same create sent twice: return what's there if it's yours.
+    await memberOf(input.id, userId);
+    return res.status(200).json(await groupDetail(input.id, userId));
+  }
+
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  await prisma.$transaction(async (tx) => {
+    await tx.group.create({
+      data: {
+        id: input.id, name: input.name, colorIndex: input.colorIndex, tripMode: input.tripMode, simplifyDebts: input.simplifyDebts,
+        defaultSplit: input.defaultSplit, countInSpending: input.countInSpending, hasKitty: input.hasKitty,
+        budget: input.budget ?? null, extra: input.extra as object, createdBy: userId,
+      },
+    });
+    await tx.groupMember.create({
+      data: { id: input.myMemberId, groupId: input.id, userId, name: user.name || 'You', phone: user.phone, upi: user.upi, role: 'owner', extra: input.myExtra as object },
+    });
+    for (const m of input.members) {
+      await tx.groupMember.create({
+        data: { id: m.id, groupId: input.id, name: m.name, phone: m.phone ?? null, upi: m.upi ?? null, role: m.role, extra: m.extra as object },
+      });
+    }
+    await groupEvent(tx, input.id, userId, 'group.created', { name: input.name });
+  });
+  res.status(201).json(await groupDetail(input.id, userId));
+});
+
+async function groupDetail(groupId: string, userId: string) {
+  const { group, member } = await memberOf(groupId, userId);
+  const [members, balances] = await Promise.all([
+    prisma.groupMember.findMany({ where: { groupId }, orderBy: { createdAt: 'asc' } }),
+    groupBalances(groupId, group.simplifyDebts),
+  ]);
+  return {
+    group: {
+      id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts,
+      defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty,
+      budget: group.budget === null ? null : Number(group.budget), extra: group.extra, createdBy: group.createdBy, createdAt: group.createdAt, updatedAt: group.updatedAt,
+    },
+    myMemberId: member.id,
+    members: members.map(memberShape),
+    balances,
+  };
+}
+
+groupsRouter.get('/:groupId', async (req, res) => {
+  res.json(await groupDetail(req.params.groupId!, me(req)));
+});
+
+groupsRouter.patch('/:groupId', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  await memberOf(groupId, userId);
+  const input = body(req, z.object(settings).partial());
+  await prisma.$transaction(async (tx) => {
+    await tx.group.update({ where: { id: groupId }, data: { ...input, extra: input.extra as object | undefined } });
+    await bump(tx, 'groups', groupId);
+    await groupEvent(tx, groupId, userId, 'group.updated', input);
+  });
+  res.json(await groupDetail(groupId, userId));
+});
+
+groupsRouter.delete('/:groupId', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  const { member } = await memberOf(groupId, userId);
+  if (member.role !== 'owner') throw forbidden('Only the person who made the group can delete it');
+  await prisma.$transaction(async (tx) => {
+    await tx.group.update({ where: { id: groupId }, data: { deleted: true } });
+    await bump(tx, 'groups', groupId);
+    await groupEvent(tx, groupId, userId, 'group.deleted', {}, { title: 'Group deleted', body: 'A group you were in was deleted' });
+  });
+  res.json({ deleted: true });
+});
+
+// ---------------------------------------------------------------- members
+
+groupsRouter.post('/:groupId/members', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  const { group } = await memberOf(groupId, userId);
+  const input = body(req, memberInput);
+  const existing = await prisma.groupMember.findUnique({ where: { id: input.id } });
+  if (!existing) {
+    await prisma.$transaction(async (tx) => {
+      await tx.groupMember.create({
+        data: { id: input.id, groupId, name: input.name, phone: input.phone ?? null, upi: input.upi ?? null, role: input.role, extra: input.extra as object },
+      });
+      await groupEvent(tx, groupId, userId, 'member.added', { memberId: input.id, name: input.name },
+        { title: group.name, body: `${input.name} was added` });
+    });
+  } else if (existing.groupId !== groupId) {
+    throw conflict('That member id belongs to another group');
+  }
+  res.status(existing ? 200 : 201).json({ member: memberShape(await prisma.groupMember.findUniqueOrThrow({ where: { id: input.id } })) });
+});
+
+groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
+  const userId = me(req);
+  const { groupId, memberId } = req.params as { groupId: string; memberId: string };
+  await memberOf(groupId, userId);
+  const input = body(req, z.object({ name: z.string().trim().min(1).max(60), phone: z.string().nullable(), upi: z.string().nullable(), extra }).partial());
+  const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId } });
+  if (!target) throw notFound('Member not found');
+  if (target.userId && target.userId !== userId) throw forbidden('People with the app edit their own details');
+  const member = await prisma.groupMember.update({ where: { id: memberId }, data: { ...input, extra: input.extra as object | undefined } });
+  await bump(prisma, 'group_members', memberId);
+  res.json({ member: memberShape(member) });
+});
+
+/**
+ * Removes someone (or yourself, via /leave). Their balance has to be settled first. Only the owner
+ * can leave as the owner; when they do, the longest-standing member with the app takes over.
+ */
+async function removeMember(groupId: string, memberId: string, actorId: string) {
+  const { group, member: actor } = await memberOf(groupId, actorId);
+  const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
+  if (!target) throw notFound('Member not found');
+  if (target.role === 'owner' && target.id !== actor.id) throw forbidden("You can't remove the person who made the group");
+  const balances = await groupBalances(groupId, group.simplifyDebts);
+  const net = balances.members.find((m) => m.memberId === memberId)?.net ?? 0;
+  if (net !== 0) throw conflict(`Settle up first: ${net > 0 ? 'they are owed' : 'they owe'} ${inr(Math.abs(net))}`, { net });
+  await prisma.$transaction(async (tx) => {
+    await tx.groupMember.update({ where: { id: memberId }, data: { leftAt: new Date() } });
+    await bump(tx, 'group_members', memberId);
+    if (target.role === 'owner') await passOwnership(tx, groupId, memberId);
+    await groupEvent(tx, groupId, actorId, 'member.left', { memberId });
+  });
+}
+
+groupsRouter.delete('/:groupId/members/:memberId', async (req, res) => {
+  const { groupId, memberId } = req.params as { groupId: string; memberId: string };
+  await removeMember(groupId, memberId, me(req));
+  res.json({ removed: true });
+});
+
+groupsRouter.post('/:groupId/leave', async (req, res) => {
+  const groupId = req.params.groupId!;
+  const { member } = await memberOf(groupId, me(req));
+  await removeMember(groupId, member.id, me(req));
+  res.json({ left: true });
+});
+
+// ---------------------------------------------------------------- expenses
+
+const flows = z.array(z.object({ memberId: uuid, amount: paise })).min(1).max(100);
+const expenseInput = z.object({
+  title: z.string().trim().min(1).max(120),
+  amount: paise.refine((v) => v > 0, 'Amount must be more than ₹0'),
+  category: z.string().max(30).default('other'),
+  spentOn: day,
+  method,
+  note: z.string().max(500).default(''),
+  items: z.array(z.unknown()).max(200).default([]),
+  extra: extra.default({}),
+  receiptKey: z.string().max(300).nullable().optional(),
+  payers: flows,
+  splits: flows,
+});
+
+/**
+ * Payers and splits must each add up to the amount, and only use current members of the group.
+ * When editing, people already on the expense still count even if they've left since.
+ */
+async function checkFlows(groupId: string, e: z.infer<typeof expenseInput>, alreadyOn: string[] = []) {
+  const sum = (f: { amount: number }[]) => f.reduce((s, x) => s + x.amount, 0);
+  if (sum(e.payers) !== e.amount) throw badRequest(`Who paid adds up to ${inr(sum(e.payers))}, not ${inr(e.amount)}`);
+  if (sum(e.splits) !== e.amount) throw badRequest(`The split adds up to ${inr(sum(e.splits))}, not ${inr(e.amount)}`);
+  const ids = [...new Set([...e.payers, ...e.splits].map((f) => f.memberId))];
+  const found = await prisma.groupMember.count({
+    where: { groupId, id: { in: ids }, OR: [{ leftAt: null }, { id: { in: alreadyOn } }] },
+  });
+  if (found !== ids.length) throw badRequest('Someone in this expense is not in the group');
+  if (new Set(e.payers.map((p) => p.memberId)).size !== e.payers.length) throw badRequest('Someone is listed twice in who paid');
+  if (new Set(e.splits.map((p) => p.memberId)).size !== e.splits.length) throw badRequest('Someone is listed twice in the split');
+}
+
+groupsRouter.get('/:groupId/expenses', async (req, res) => {
+  const groupId = req.params.groupId!;
+  await memberOf(groupId, me(req));
+  const { limit, before } = query(req, z.object({
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    /** Pass the last page's oldest spentOn to page back. */
+    before: day.optional(),
+  }));
+  const rows = await prisma.expense.findMany({
+    where: { groupId, deleted: false, ...(before ? { spentOn: { lt: before } } : {}) },
+    include: expenseInclude,
+    orderBy: [{ spentOn: 'desc' }, { createdAt: 'desc' }],
+    take: limit,
+  });
+  res.json({ expenses: rows.map(expenseShape) });
+});
+
+groupsRouter.post('/:groupId/expenses', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  const { group, member } = await memberOf(groupId, userId);
+  const input = body(req, expenseInput.extend({ id: uuid }));
+
+  const existing = await prisma.expense.findUnique({ where: { id: input.id }, include: expenseInclude });
+  if (existing) {
+    if (existing.groupId !== groupId) throw conflict('That expense id belongs to another group');
+    return res.status(200).json({ expense: expenseShape(existing) });
+  }
+  await checkFlows(groupId, input);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.expense.create({
+      data: {
+        id: input.id, groupId, title: input.title, amount: input.amount, category: input.category, spentOn: input.spentOn,
+        method: input.method ?? null, note: input.note, items: input.items as object[], extra: input.extra as object, receiptKey: input.receiptKey ?? null, createdBy: userId,
+        payers: { create: input.payers.map((p) => ({ memberId: p.memberId, amount: p.amount })) },
+        splits: { create: input.splits.map((s) => ({ memberId: s.memberId, amount: s.amount })) },
+      },
+    });
+    await tx.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } });
+    await groupEvent(tx, groupId, userId, 'expense.added', { expenseId: input.id, title: input.title, amount: input.amount },
+      { title: group.name, body: `${member.name} added ${input.title} · ${inr(input.amount)}` });
+  });
+  const created = await prisma.expense.findUniqueOrThrow({ where: { id: input.id }, include: expenseInclude });
+  res.status(201).json({ expense: expenseShape(created) });
+});
+
+groupsRouter.patch('/:groupId/expenses/:expenseId', async (req, res) => {
+  const userId = me(req);
+  const { groupId, expenseId } = req.params as { groupId: string; expenseId: string };
+  const { group, member } = await memberOf(groupId, userId);
+  const input = body(req, expenseInput.extend({ baseVersion: z.number().int().min(1).optional() }));
+  const current = await prisma.expense.findFirst({ where: { id: expenseId, groupId }, include: expenseInclude });
+  if (!current || current.deleted) throw notFound('Expense not found');
+  if (input.baseVersion !== undefined && input.baseVersion !== current.version) {
+    throw conflict('Someone else changed this expense', { server: expenseShape(current) });
+  }
+  await checkFlows(groupId, input, [...current.payers, ...current.splits].map((f) => f.memberId));
+
+  await prisma.$transaction(async (tx) => {
+    await tx.expensePayer.deleteMany({ where: { expenseId } });
+    await tx.expenseSplit.deleteMany({ where: { expenseId } });
+    await tx.expense.update({
+      where: { id: expenseId },
+      data: {
+        title: input.title, amount: input.amount, category: input.category, spentOn: input.spentOn, method: input.method ?? null,
+        note: input.note, items: input.items as object[], extra: input.extra as object, receiptKey: input.receiptKey ?? null, version: { increment: 1 },
+        payers: { create: input.payers.map((p) => ({ memberId: p.memberId, amount: p.amount })) },
+        splits: { create: input.splits.map((s) => ({ memberId: s.memberId, amount: s.amount })) },
+      },
+    });
+    await bump(tx, 'expenses', expenseId);
+    await groupEvent(tx, groupId, userId, 'expense.edited', { expenseId, title: input.title, amount: input.amount },
+      { title: group.name, body: `${member.name} edited ${input.title}` });
+  });
+  const updated = await prisma.expense.findUniqueOrThrow({ where: { id: expenseId }, include: expenseInclude });
+  res.json({ expense: expenseShape(updated) });
+});
+
+groupsRouter.delete('/:groupId/expenses/:expenseId', async (req, res) => {
+  const userId = me(req);
+  const { groupId, expenseId } = req.params as { groupId: string; expenseId: string };
+  const { group, member } = await memberOf(groupId, userId);
+  const current = await prisma.expense.findFirst({ where: { id: expenseId, groupId } });
+  if (!current) throw notFound('Expense not found');
+  if (!current.deleted) {
+    await prisma.$transaction(async (tx) => {
+      await tx.expense.update({ where: { id: expenseId }, data: { deleted: true, version: { increment: 1 } } });
+      await bump(tx, 'expenses', expenseId);
+      await groupEvent(tx, groupId, userId, 'expense.deleted', { expenseId, title: current.title },
+        { title: group.name, body: `${member.name} deleted ${current.title}` });
+    });
+  }
+  res.json({ deleted: true });
+});
+
+// ---------------------------------------------------------------- settlements
+
+groupsRouter.post('/:groupId/settlements', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  const { group, member } = await memberOf(groupId, userId);
+  const input = body(req, z.object({
+    id: uuid, fromMember: uuid, toMember: uuid,
+    amount: paise.refine((v) => v > 0, 'Amount must be more than ₹0'),
+    method,
+    note: z.string().max(300).default(''),
+    extra: extra.default({}),
+  }));
+  if (input.fromMember === input.toMember) throw badRequest("Can't settle with yourself");
+  const existing = await prisma.settlement.findUnique({ where: { id: input.id } });
+  if (existing) {
+    if (existing.groupId !== groupId) throw conflict('That settlement id belongs to another group');
+    return res.status(200).json({ settlement: { ...existing, amount: Number(existing.amount) } });
+  }
+  const people = await prisma.groupMember.findMany({ where: { groupId, id: { in: [input.fromMember, input.toMember] }, leftAt: null } });
+  if (people.length !== 2) throw badRequest('Both people must be in the group');
+  const from = people.find((p) => p.id === input.fromMember)!; const to = people.find((p) => p.id === input.toMember)!;
+
+  const settlement = await prisma.$transaction(async (tx) => {
+    const s = await tx.settlement.create({
+      data: {
+        id: input.id, groupId, fromMember: input.fromMember, toMember: input.toMember, amount: input.amount,
+        method: input.method ?? null, note: input.note, extra: input.extra as object, createdBy: userId,
+      },
+    });
+    await tx.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } });
+    await groupEvent(tx, groupId, userId, 'settlement.added', { settlementId: s.id, from: from.name, to: to.name, amount: input.amount },
+      { title: group.name, body: `${from.name} paid ${to.name} ${inr(input.amount)}${member.id === from.id || member.id === to.id ? '' : ` (added by ${member.name})`}` });
+    return s;
+  });
+  res.status(201).json({ settlement: { ...settlement, amount: Number(settlement.amount) } });
+});
+
+groupsRouter.delete('/:groupId/settlements/:settlementId', async (req, res) => {
+  const userId = me(req);
+  const { groupId, settlementId } = req.params as { groupId: string; settlementId: string };
+  await memberOf(groupId, userId);
+  const s = await prisma.settlement.findFirst({ where: { id: settlementId, groupId } });
+  if (!s) throw notFound('Settlement not found');
+  if (!s.deleted) {
+    await prisma.$transaction(async (tx) => {
+      await tx.settlement.update({ where: { id: settlementId }, data: { deleted: true } });
+      await bump(tx, 'settlements', settlementId);
+      await groupEvent(tx, groupId, userId, 'settlement.deleted', { settlementId });
+    });
+  }
+  res.json({ deleted: true });
+});
+
+// ---------------------------------------------------------------- balances, changes, activity
+
+groupsRouter.get('/:groupId/balances', async (req, res) => {
+  const { group } = await memberOf(req.params.groupId!, me(req));
+  res.json(await groupBalances(group.id, group.simplifyDebts));
+});
+
+/**
+ * Everything in the group that changed after `since` (0 = everything): the group itself, members,
+ * expenses (deleted ones flagged) and settlements. Keep the returned cursor for next time.
+ */
+groupsRouter.get('/:groupId/changes', async (req, res) => {
+  const groupId = req.params.groupId!;
+  const { group } = await memberOf(groupId, me(req));
+  const { since } = query(req, z.object({ since: z.coerce.number().int().min(0).default(0) }));
+  const after = { gt: BigInt(since) };
+  const [members, expenses, settles] = await Promise.all([
+    prisma.groupMember.findMany({ where: { groupId, seq: after } }),
+    prisma.expense.findMany({ where: { groupId, seq: after }, include: expenseInclude }),
+    prisma.settlement.findMany({ where: { groupId, seq: after } }),
+  ]);
+  const seqs = [group.seq, ...members.map((m) => m.seq), ...expenses.map((e) => e.seq), ...settles.map((s) => s.seq)].map(Number);
+  res.json({
+    group: Number(group.seq) > since ? { id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts, defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty, budget: group.budget === null ? null : Number(group.budget), extra: group.extra, deleted: group.deleted } : null,
+    members: members.map(memberShape),
+    expenses: expenses.map(expenseShape),
+    settlements: settles.map((s) => ({ id: s.id, fromMember: s.fromMember, toMember: s.toMember, amount: Number(s.amount), method: s.method, note: s.note, extra: s.extra, deleted: s.deleted, createdAt: s.createdAt })),
+    cursor: Math.max(since, ...seqs),
+  });
+});
+
+groupsRouter.get('/:groupId/activity', async (req, res) => {
+  const groupId = req.params.groupId!;
+  await memberOf(groupId, me(req));
+  const { limit } = query(req, z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }));
+  const events = await prisma.groupEvent.findMany({ where: { groupId }, orderBy: { createdAt: 'desc' }, take: limit });
+  res.json({ events });
+});
+
+// ---------------------------------------------------------------- invites
+
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const inviteCode = () => Array.from({ length: 8 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join('');
+
+groupsRouter.post('/:groupId/invites', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  await memberOf(groupId, userId);
+  const invite = await prisma.invite.create({
+    data: { code: inviteCode(), groupId, createdBy: userId, expiresAt: new Date(Date.now() + 14 * 24 * 3600_000) },
+  });
+  // `url` is the one to share (opens the app, or a web page without it); null until APP_LINK_DOMAIN is set.
+  res.status(201).json({ code: invite.code, link: `finance://invite/${invite.code}`, url: inviteUrl(invite.code), expiresAt: invite.expiresAt });
+});
+
+export const invitesRouter = Router();
+
+/** Member rows nobody can join as: the group's pot, and people who deleted their account. */
+const UNCLAIMABLE = ['kitty', 'deleted'];
+
+async function liveInvite(code: string) {
+  const invite = await prisma.invite.findUnique({ where: { code: code.toUpperCase() }, include: { group: true } });
+  if (!invite || invite.group.deleted) throw notFound('This invite link is not valid');
+  if (invite.expiresAt < new Date()) throw notFound('This invite has expired. Ask for a new one.');
+  return invite;
+}
+
+/** What the invite is for, and which unclaimed member you might be. */
+invitesRouter.get('/:code', async (req, res) => {
+  const invite = await liveInvite(req.params.code!);
+  const members = await prisma.groupMember.findMany({ where: { groupId: invite.groupId, leftAt: null, role: { notIn: UNCLAIMABLE } } });
+  res.json({
+    group: { id: invite.group.id, name: invite.group.name, colorIndex: invite.group.colorIndex },
+    members: members.map((m) => ({ id: m.id, name: m.name, claimed: m.userId !== null })),
+    alreadyMember: members.some((m) => m.userId === me(req)),
+  });
+});
+
+/** Join the group: claim an existing member ("I'm Rohan") or join as someone new. */
+invitesRouter.post('/:code/accept', async (req, res) => {
+  const userId = me(req);
+  const invite = await liveInvite(req.params.code!);
+  const { memberId } = body(req, z.object({ memberId: uuid.optional() }).default({}));
+  const groupId = invite.groupId;
+  const already = await prisma.groupMember.findFirst({ where: { groupId, userId, leftAt: null } });
+  if (already) return res.json({ groupId, memberId: already.id, joined: false });
+
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  const joined = await prisma.$transaction(async (tx) => {
+    let id: string;
+    if (memberId) {
+      const target = await tx.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
+      if (!target || UNCLAIMABLE.includes(target.role)) throw notFound('That person is not in this group');
+      if (target.userId) throw conflict('Someone has already joined as that person');
+      await tx.groupMember.update({ where: { id: memberId }, data: { userId, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role: target.role === 'guest' ? 'member' : target.role } });
+      await bump(tx, 'group_members', memberId);
+      id = memberId;
+    } else {
+      id = randomUUID();
+      await tx.groupMember.create({ data: { id, groupId, userId, name: user.name || 'New member', phone: user.phone, upi: user.upi } });
+    }
+    const name = (await tx.groupMember.findUniqueOrThrow({ where: { id } })).name;
+    await groupEvent(tx, groupId, userId, 'member.joined', { memberId: id, name },
+      { title: invite.group.name, body: `${name} joined the group` });
+    return id;
+  });
+  res.status(201).json({ groupId, memberId: joined, joined: true });
+});

@@ -1,0 +1,93 @@
+name: Finance
+options:
+  bundleIdPrefix: com.invytt
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # Same team as Invytt. Automatic signing lets `make phone` create the
+    # provisioning profiles for the app and widgets on first run.
+    DEVELOPMENT_TEAM: NQ55M2U74M
+    CODE_SIGN_STYLE: Automatic
+packages:
+  Inject:
+    url: https://github.com/krzysztofzablocki/Inject.git
+    from: "1.5.2"
+  Lottie:
+    url: https://github.com/airbnb/lottie-spm.git
+    from: "4.5.0"
+targets:
+  Finance:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/Finance
+    dependencies:
+      - package: Inject
+      - package: Lottie
+      - target: FinanceWidgets
+    info:
+      path: Sources/Finance/Resources/Info.plist
+      properties:
+        # The name under the icon. The project, target and bundle ID stay "Finance".
+        CFBundleDisplayName: Veya Money
+        UILaunchScreen: {}
+        # ProMotion: let animations run at 120 fps on iPhone (without this, apps are held to 60).
+        CADisableMinimumFrameDurationOnPhone: true
+        NSCameraUsageDescription: Scan bills and receipts to fill in a payment.
+        NSMicrophoneUsageDescription: Hold to talk to Veya AI. It listens only while you hold.
+        NSSpeechRecognitionUsageDescription: Veya AI turns what you say into a question about your money.
+        # Where the backend is. `make phone` points this at the Mac's LAN IP.
+        FinanceAPIURL: $(FINANCE_API_URL)
+        # The local backend is plain http: allow it on localhost and the LAN only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Veya Money talks to your development server on this network.
+        # finance://add, finance://income, finance://review — used by the widgets.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.invytt.finance
+            CFBundleURLSchemes:
+              - finance
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        LSApplicationQueriesSchemes:
+          - gpay
+          - phonepe
+          - paytmmp
+          - upi
+        # Red Hat Display, for money figures in the Logger (SIL OFL).
+        UIAppFonts:
+          - RedHatDisplay-ExtraBold.ttf
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.invytt.finance
+        TARGETED_DEVICE_FAMILY: "1"
+        FINANCE_API_URL: http://localhost:3000
+        # xcodegen defaults to the legacy "iPhone Developer" identity, which does
+        # not exist here. The mismatch makes xcodebuild skip signing the bundle on
+        # incremental builds once a framework is embedded, and the simulator then
+        # refuses to launch it. Sign ad-hoc for the simulator; leave device builds alone.
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+      configs:
+        # Lets InjectionIII swap method implementations at runtime. Debug only.
+        debug:
+          OTHER_LDFLAGS: -Xlinker -interposable
+
+  # Home Screen and Lock Screen "Quick log" widgets. They only open finance:// links.
+  FinanceWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Sources/FinanceWidgets
+    info:
+      path: Sources/FinanceWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Veya Money
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.invytt.finance.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"

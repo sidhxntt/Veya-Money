@@ -1,0 +1,722 @@
+import SwiftUI
+
+// MARK: - Categories & accounts
+
+enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
+    case food = "Food"
+    case drinks = "Drinks"
+    case groceries = "Groceries"
+    case travel = "Travel"
+    case fuel = "Fuel"
+    case stay = "Stay"
+    case bills = "Bills"
+    case shopping = "Shopping"
+    case fun = "Fun"
+    case health = "Health"
+    case gifts = "Gifts"
+    case other = "Other"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+
+    /// SF Symbol for category tiles and pickers.
+    var symbol: String {
+        switch self {
+        case .food: return "fork.knife"
+        case .drinks: return "wineglass.fill"
+        case .groceries: return "cart.fill"
+        case .travel: return "car.fill"
+        case .fuel: return "fuelpump.fill"
+        case .stay: return "bed.double.fill"
+        case .bills: return "bolt.fill"
+        case .shopping: return "bag.fill"
+        case .fun: return "ticket.fill"
+        case .health: return "cross.case.fill"
+        case .gifts: return "gift.fill"
+        case .other: return "square.grid.2x2.fill"
+        }
+    }
+
+    /// Strong colour used in bars and legends.
+    var color: Color {
+        switch self {
+        case .food: return Color(hex: 0xFFB547)
+        case .drinks: return Color(hex: 0xF472B6)
+        case .groceries: return Color(hex: 0x3DDC97)
+        case .travel: return Color(hex: 0x6FA3FF)
+        case .fuel: return Color(hex: 0xFB923C)
+        case .stay: return Color(hex: 0x38BDF8)
+        case .bills: return Color(hex: 0xB9A1FF)
+        case .shopping: return Color(hex: 0xFF8A8A)
+        case .fun: return Color(hex: 0xC8F169)
+        case .health: return Color(hex: 0x2DD4BF)
+        case .gifts: return Color(hex: 0xE879F9)
+        case .other: return Color(hex: 0x9AA0A9)
+        }
+    }
+
+    /// Soft tint + readable ink for avatars and chips.
+    var swatch: Swatch {
+        switch self {
+        case .food: return Swatch(bg: Color(hex: 0xFFE9C7), fg: Color(hex: 0x7A4300))
+        case .drinks: return Swatch(bg: Color(hex: 0xFCE1EF), fg: Color(hex: 0x8A1452))
+        case .groceries: return Swatch(bg: Color(hex: 0xD7F7E8), fg: Color(hex: 0x0B5A37))
+        case .travel: return Swatch(bg: Color(hex: 0xDCE6FF), fg: Color(hex: 0x1E3A8A))
+        case .fuel: return Swatch(bg: Color(hex: 0xFFE6D2), fg: Color(hex: 0x7C2D12))
+        case .stay: return Swatch(bg: Color(hex: 0xD8F1FD), fg: Color(hex: 0x0C4A6E))
+        case .bills: return Swatch(bg: Color(hex: 0xEDE5FF), fg: Color(hex: 0x4B2A99))
+        case .shopping: return Swatch(bg: Color(hex: 0xFFDCDC), fg: Color(hex: 0x8A1C1C))
+        case .fun: return Swatch(bg: Color(hex: 0xEEF9D6), fg: Color(hex: 0x3F6212))
+        case .health: return Swatch(bg: Color(hex: 0xD5F6F1), fg: Color(hex: 0x115E59))
+        case .gifts: return Swatch(bg: Color(hex: 0xF9E1FD), fg: Color(hex: 0x701A75))
+        case .other: return Swatch(bg: Color(hex: 0xE4E6EA), fg: Color(hex: 0x22252B))
+        }
+    }
+
+    var next: Category {
+        let all = Category.allCases
+        let index = all.firstIndex(of: self) ?? 0
+        return all[(index + 1) % all.count]
+    }
+}
+
+/// Where payments come from. Each one can be excluded from spending totals.
+enum AccountKey: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
+    case hdfc, icici, applePay, screenshots, cash
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .hdfc: return "HDFC Bank"
+        case .icici: return "ICICI Bank"
+        case .applePay: return "Apple Pay"
+        case .screenshots: return "Screenshots"
+        case .cash: return "Cash, UPI & manual entries"
+        }
+    }
+
+    var sources: [String] {
+        switch self {
+        case .hdfc: return ["HDFC SMS", "HDFC Email"]
+        case .icici: return ["ICICI SMS", "ICICI Email"]
+        case .applePay: return ["Apple Pay"]
+        case .screenshots: return ["Screenshot"]
+        case .cash: return ["Cash", "Manual", "UPI", "Card", "Bank", "Bill scan", "GPay", "PhonePe", "Paytm", "BHIM", "Bank SMS", "Email", "Recurring"]
+        }
+    }
+
+    /// Short name for balances and alerts.
+    var shortName: String {
+        switch self {
+        case .hdfc: return "HDFC"
+        case .icici: return "ICICI"
+        case .applePay: return "Apple Pay"
+        case .screenshots: return "Screenshots"
+        case .cash: return "Cash"
+        }
+    }
+
+    /// Group shares (source "Group") always count, so they map to nil.
+    static func forSource(_ source: String) -> AccountKey? {
+        if source == "Group" { return nil }
+        return AccountKey.allCases.first { $0.sources.contains(source) } ?? .cash
+    }
+}
+
+// MARK: - People & groups
+
+enum Gender: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case female, male, nonbinary, unspecified
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .female: return "Female"
+        case .male: return "Male"
+        case .nonbinary: return "Non-binary"
+        case .unspecified: return "Prefer not to say"
+        }
+    }
+
+    /// Name of the avatar image in the asset catalog, or nil to fall back to initials.
+    var avatarAsset: String? {
+        switch self {
+        case .female: return "AvatarFemale"
+        case .male: return "AvatarMale"
+        case .nonbinary, .unspecified: return nil
+        }
+    }
+}
+
+/// Where you are in life, money-wise. Age is a big factor in what a good plan looks like:
+/// how much cushion you need, how long your money has to grow, and what to protect.
+enum LifeStage: String, CaseIterable, Hashable, Sendable {
+    case startingOut, earlyCareer, building, peakEarning, preRetirement, retired
+
+    /// Ages people can pick.
+    static let ages = 16...90
+
+    init(age: Int) {
+        switch age {
+        case ..<22: self = .startingOut
+        case 22..<30: self = .earlyCareer
+        case 30..<40: self = .building
+        case 40..<50: self = .peakEarning
+        case 50..<60: self = .preRetirement
+        default: self = .retired
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .startingOut: return "Starting out"
+        case .earlyCareer: return "Early career"
+        case .building: return "Building years"
+        case .peakEarning: return "Peak earning"
+        case .preRetirement: return "Nearing retirement"
+        case .retired: return "Retirement"
+        }
+    }
+
+    /// What matters most with money at this stage, in a line.
+    var focus: String {
+        switch self {
+        case .startingOut: return "Build the habit: track spends and keep a small cushion."
+        case .earlyCareer: return "Time is on your side, so saving early counts the most."
+        case .building: return "Home, family and EMIs: keep 6 months of costs aside."
+        case .peakEarning: return "Your best saving years. Health cover matters more now."
+        case .preRetirement: return "Clear loans and keep more of your money safe."
+        case .retired: return "Make savings last, with a steady monthly income."
+        }
+    }
+
+    /// A few words for small spaces, like the profile card.
+    var tagline: String {
+        switch self {
+        case .startingOut: return "Build the habit first."
+        case .earlyCareer: return "Time is on your side."
+        case .building: return "Keep six months aside."
+        case .peakEarning: return "Your best saving years."
+        case .preRetirement: return "Make your money safer."
+        case .retired: return "Make your savings last."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .startingOut: return "leaf.fill"
+        case .earlyCareer: return "bolt.fill"
+        case .building: return "house.fill"
+        case .peakEarning: return "chart.line.uptrend.xyaxis"
+        case .preRetirement: return "shield.fill"
+        case .retired: return "sun.max.fill"
+        }
+    }
+}
+
+struct Person: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var initials: String
+    var upi: String
+    var gender: Gender = .unspecified
+    /// Someone outside your contacts added for one expense (a friend's friend, a parent who paid).
+    var isGuest: Bool = false
+}
+
+struct FinGroup: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var colorIndex: Int
+    var members: [String]
+    var tripMode: Bool
+    var simplifyDebts: Bool
+    var meta: String
+    /// Spending cap for a trip, in ₹. Nil when no budget is set.
+    var budget: Int? = nil
+    /// How new expenses are split unless changed.
+    var defaultSplit: SplitDefault = .equal
+    /// Whether your share counts towards Logger totals and budgets (off for reimbursed costs).
+    var countInSpending: Bool = true
+    /// A shared pot people put money into and pay from. Shows up as "Kitty" in the group.
+    var hasKitty: Bool = false
+    /// On trips: the days each member was there, as ordinals (see `AppStore.ordinal`). Missing = whole trip.
+    var presence: [String: DayRange] = [:]
+}
+
+/// First and last day someone was around. Either end can be open.
+struct DayRange: Codable, Hashable, Sendable {
+    var from: Int?
+    var to: Int?
+
+    func contains(_ day: Int) -> Bool { (from.map { day >= $0 } ?? true) && (to.map { day <= $0 } ?? true) }
+}
+
+/// One payment towards an expense. Several of these cover bills paid by more than one person,
+/// or one person paying part in cash and part on UPI, or a deposit now and the rest later.
+struct ExpensePayment: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var person: String
+    var amount: Int
+    var method: String
+    /// Optional label, like "Deposit" or "Balance".
+    var label: String = ""
+}
+
+/// A line on an itemised bill and who had it.
+struct ExpenseItem: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var name: String
+    var price: Int
+    var people: [String]
+}
+
+/// Starting split mode for new group expenses.
+enum SplitDefault: String, Codable, CaseIterable, Hashable, Sendable {
+    case equal = "Equally"
+    case exact = "Exact ₹"
+    case percent = "%"
+    case shares = "Shares"
+}
+
+struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var groupID: String
+    var title: String
+    var amount: Int
+    var paidBy: String
+    var splits: [String: Int]
+    var day: Int
+    var category: Category
+    /// 0 = this month, 1 = last month, and so on.
+    var monthsAgo: Int = 0
+    /// Optional free-text note.
+    var note: String = ""
+    /// How it was paid: UPI, Cash, Card or Bank. Nil for older entries.
+    var method: String? = nil
+    /// Photo of the receipt, when one was scanned or picked.
+    var receipt: Data? = nil
+    /// Who paid what. Empty means `paidBy` paid the whole amount.
+    var payments: [ExpensePayment] = []
+    /// Itemised lines, when the bill was split item by item.
+    var items: [ExpenseItem] = []
+    /// Tax, service charge and tip added to the items, and any discount taken off.
+    var extras: Int = 0
+    var discount: Int = 0
+    /// Paid in another currency: the code and the original amount. `amount` is always in ₹.
+    var currency: String? = nil
+    var foreignAmount: Double? = nil
+    /// Your share gets paid back by work, so it doesn't count as your spending.
+    var reimbursed: Bool = false
+    /// How much has been refunded so far (already taken off `amount` and the splits).
+    var refunded: Int = 0
+
+    /// What each person paid towards this expense.
+    var paidAmounts: [String: Int] {
+        if payments.isEmpty { return [paidBy: amount] }
+        var out: [String: Int] = [:]
+        for payment in payments { out[payment.person, default: 0] += payment.amount }
+        return out
+    }
+
+    /// Everyone who paid something, biggest first.
+    var payers: [String] { paidAmounts.sorted { $0.value > $1.value }.map(\.key) }
+}
+
+struct Settlement: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var groupID: String
+    var from: String
+    var to: String
+    var amount: Int
+    var day: Int
+    /// 0 = this month, 1 = last month, and so on.
+    var monthsAgo: Int = 0
+    var kind: SettlementKind = .settle
+    var note: String = ""
+}
+
+/// What a money movement between two people was.
+enum SettlementKind: String, Codable, Hashable, Sendable {
+    /// Paying back what you owe.
+    case settle
+    /// Lending money, not spending it.
+    case loan
+    /// Putting money into the group kitty.
+    case kitty
+    /// Paying someone what a third person owed them.
+    case onBehalf
+}
+
+/// "from owes to amount".
+struct Debt: Hashable, Sendable {
+    let from: String
+    let to: String
+    let amount: Int
+}
+
+// MARK: - Personal ledger
+
+enum TxnStatus: String, Codable, Hashable, Sendable { case review, logged }
+/// What a Logger row is. Only `.expense` counts as spending; refunds take money off it.
+enum TxnKind: String, Codable, Hashable, Sendable {
+    /// Money you spent (or your share of a group bill).
+    case expense
+    /// Someone paid you back (a settle-up).
+    case received
+    /// You paid someone back (a settle-up).
+    case paidBack
+    /// Salary, freelance, rent received, interest, gifts, cashback.
+    case income
+    /// Money back from a shop; comes off that category's spending.
+    case refund
+    /// Between your own accounts. Never counted.
+    case transfer
+    /// Cash taken out. Counted when you log what the cash was spent on.
+    case atm
+
+    var isMoneyIn: Bool { self == .received || self == .income || self == .refund }
+}
+
+/// Kinds of money coming in, for the income picker.
+enum IncomeType: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case salary = "Salary"
+    case freelance = "Freelance"
+    case rent = "Rent"
+    case interest = "Interest"
+    case gift = "Gift"
+    case cashback = "Cashback"
+    case other = "Other"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .salary: return "briefcase.fill"
+        case .freelance: return "laptopcomputer"
+        case .rent: return "house.fill"
+        case .interest: return "percent"
+        case .gift: return "gift.fill"
+        case .cashback: return "arrow.uturn.backward.circle.fill"
+        case .other: return "plus.circle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .salary: return Color(hex: 0x3DDC97)
+        case .freelance: return Color(hex: 0x6FA3FF)
+        case .rent: return Color(hex: 0xFFB547)
+        case .interest: return Color(hex: 0xB9A1FF)
+        case .gift: return Color(hex: 0xFF8A8A)
+        case .cashback: return Color(hex: 0xC8F169)
+        case .other: return Color(hex: 0xB4B9C2)
+        }
+    }
+}
+
+/// One slice of a payment that covered several categories (a big Amazon order, say).
+struct TxnPart: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var category: Category
+    var amount: Int
+}
+
+/// Something that happens every month, like salary or a gym fee. Logged automatically on its day.
+struct Recurring: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var title: String
+    var amount: Int
+    /// `.expense` or `.income`.
+    var kind: TxnKind
+    var category: Category
+    var incomeType: IncomeType? = nil
+    var source: String
+    var day: Int
+    var enabled: Bool = true
+    /// Skipped for this month only; it comes back next month.
+    var skipped: Bool = false
+}
+
+/// The balance a bank alert last reported.
+struct AccountBalance: Codable, Hashable, Sendable {
+    var amount: Int
+    var day: Int
+    var monthsAgo: Int = 0
+}
+
+struct Txn: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var title: String
+    var total: Int
+    var share: Int
+    var category: Category
+    var source: String
+    var day: Int
+    var minute: Int
+    var groupID: String? = nil
+    var status: TxnStatus = .logged
+    var kind: TxnKind = .expense
+    var suggestedGroupID: String? = nil
+    var groupExpenseID: String? = nil
+    var billID: String? = nil
+    var notSpending: Bool = false
+    /// Set on settle-ups so the row can show that person's avatar.
+    var personID: String? = nil
+    /// The settle-up this row records, so undoing it removes the row too.
+    var settlementID: String? = nil
+    /// 0 for this month, 1 for last month, and so on. The Logger home shows only this month;
+    /// earlier months live in Past months.
+    var monthsAgo: Int = 0
+    var note: String = ""
+    var receipt: Data? = nil
+    /// When set, spending is counted against these categories instead of `category`.
+    var parts: [TxnPart] = []
+    /// Why `notSpending` is on, shown under the row ("Reimbursed by work", "Card bill").
+    var excludeReason: String? = nil
+    var incomeType: IncomeType? = nil
+    var recurringID: String? = nil
+    /// The alert this was read from, so you can check what the app saw.
+    var rawText: String? = nil
+
+    var sortKey: Int { day * 10_000 + minute }
+}
+
+// MARK: - Plans
+
+struct Bill: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var amount: Int
+    var due: Int
+    var paid: Bool
+    var source: String
+    var repeats: String
+    var category: Category
+    var notSpending: Bool = false
+}
+
+struct Subscription: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var amount: Int
+    var renews: String
+    var groupID: String?
+}
+
+enum LentDirection: String, Codable, Hashable, Sendable { case lent, borrowed }
+
+struct LentItem: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var amount: Int
+    var direction: LentDirection
+    var note: String
+    var done: Bool = false
+    var reminded: Bool = false
+}
+
+struct Contribution: Codable, Hashable, Sendable {
+    var who: String
+    var amount: Int
+}
+
+struct Goal: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var target: Int
+    var saved: Int
+    var groupID: String?
+    var contributions: [Contribution]
+    /// For a group goal: who's in on it (empty means everyone in the group).
+    var members: [String] = []
+    /// Each person aims for an equal part of the target, instead of everyone pooling freely.
+    var equalShares: Bool = false
+
+    var progress: Double { target > 0 ? Double(saved) / Double(target) : 0 }
+}
+
+struct Rule: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    var match: String
+    var category: Category
+    var groupID: String?
+    var enabled: Bool
+    /// Log matching payments straight away instead of asking in To review.
+    var autoConfirm: Bool = false
+}
+
+// MARK: - Settings
+
+struct AppSettings: Codable, Hashable, Sendable {
+    var name = ""
+    var upi = ""
+    var phone = ""
+    var gender: Gender = .unspecified
+    /// The year you were born, so your age stays right as the years pass. Nil if you'd rather not say.
+    var birthYear: Int? = nil
+    var smsCapture = true
+    var applePayCapture = true
+    var screenshotCapture = true
+    var emailCapture = false
+    var faceID = true
+    var hideAmounts = false
+    var indianFormat = true
+    var showPaise = false
+    var notifyReview = true
+    var notifyBills = true
+    var notifyGroups = true
+    var notifyWeekly = true
+    var notifyAI = true
+    var notifyBudgets = true
+    var notifyGoals = true
+    var notifyIncome = true
+    var notifyPlan = true
+
+    var initials: String {
+        let letters = name.split(separator: " ").compactMap { $0.first }.map { String($0).uppercased() }
+        let joined = letters.prefix(2).joined()
+        return joined.isEmpty ? "?" : joined
+    }
+}
+
+// MARK: - Finance AI
+
+enum AIAction: Hashable, Sendable {
+    case openGroups, openBudgets, openBills, openGoals, openPlan, addGoal, openRecurring, openInsights
+
+    var label: String {
+        switch self {
+        case .openGroups: return "Open Groups"
+        case .openBudgets: return "Edit budgets"
+        case .openBills: return "Open bills"
+        case .openGoals: return "Open goals"
+        case .openPlan: return "See my plan"
+        case .addGoal: return "Add a goal"
+        case .openRecurring: return "See repeats"
+        case .openInsights: return "Month insights"
+        }
+    }
+}
+
+struct AIBar: Identifiable, Hashable, Sendable {
+    let id = UUID()
+    var label: String
+    var value: String
+    var fraction: Double
+    var color: Color
+}
+
+/// What an answer settles into on the Finance AI screen: a black tile (a short kicker over a big
+/// number), a title and one line of detail.
+struct AICard: Hashable, Sendable {
+    var kicker: String
+    var big: String
+    var title: String
+    var meta: String
+}
+
+struct ChatMessage: Identifiable, Hashable, Sendable {
+    let id = UUID()
+    var fromAI: Bool
+    var text: String
+    var bars: [AIBar] = []
+    var action: AIAction? = nil
+    /// What the AI looked at, ticked off one by one while it works.
+    var steps: [String] = []
+    var card: AICard? = nil
+}
+
+// MARK: - UPI apps
+
+enum UPIApp: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case gpay = "GPay", phonepe = "PhonePe", paytm = "Paytm", bhim = "BHIM"
+
+    var id: String { rawValue }
+
+    var initials: String {
+        switch self {
+        case .gpay: return "G"
+        case .phonepe: return "Pe"
+        case .paytm: return "Pt"
+        case .bhim: return "B"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .gpay: return Color(hex: 0x1F6FEB)
+        case .phonepe: return Color(hex: 0x5F259F)
+        case .paytm: return Color(hex: 0x0B4F9E)
+        case .bhim: return Color(hex: 0xE8561F)
+        }
+    }
+
+    /// Deep link that opens the app with payee and amount filled in.
+    func paymentURL(payee: String, name: String, amount: Int, note: String) -> URL? {
+        var components = URLComponents()
+        switch self {
+        case .gpay:
+            components.scheme = "gpay"; components.host = "upi"; components.path = "/pay"
+        case .phonepe:
+            components.scheme = "phonepe"; components.host = "pay"
+        case .paytm:
+            components.scheme = "paytmmp"; components.host = "pay"
+        case .bhim:
+            components.scheme = "upi"; components.host = "pay"
+        }
+        components.queryItems = [
+            URLQueryItem(name: "pa", value: payee),
+            URLQueryItem(name: "pn", value: name),
+            URLQueryItem(name: "am", value: String(amount)),
+            URLQueryItem(name: "cu", value: "INR"),
+            URLQueryItem(name: "tn", value: note),
+        ]
+        return components.url
+    }
+}
+
+struct UPIHandoff: Hashable, Sendable {
+    var app: UPIApp
+    var groupID: String
+    var from: String
+    var to: String
+    var amount: Int
+}
+
+// MARK: - Currencies
+
+/// Currencies a group expense can be entered in, with rough ₹ rates that can be changed per expense.
+enum Currency {
+    struct Option: Hashable, Sendable {
+        let code: String
+        let symbol: String
+        let rate: Double
+    }
+
+    static let all: [Option] = [
+        Option(code: "INR", symbol: "₹", rate: 1),
+        Option(code: "USD", symbol: "$", rate: 84),
+        Option(code: "EUR", symbol: "€", rate: 90),
+        Option(code: "GBP", symbol: "£", rate: 107),
+        Option(code: "AED", symbol: "AED ", rate: 22.9),
+        Option(code: "THB", symbol: "฿", rate: 2.4),
+        Option(code: "SGD", symbol: "S$", rate: 63),
+        Option(code: "IDR", symbol: "Rp ", rate: 0.0053),
+        Option(code: "JPY", symbol: "¥", rate: 0.55),
+        Option(code: "VND", symbol: "₫", rate: 0.0033),
+        Option(code: "LKR", symbol: "LKR ", rate: 0.28),
+        Option(code: "NPR", symbol: "NPR ", rate: 0.63),
+    ]
+
+    static func symbol(_ code: String) -> String { all.first { $0.code == code }?.symbol ?? code + " " }
+
+    static func number(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    static func format(_ value: Double, code: String) -> String { symbol(code) + number(value) }
+}

@@ -1,0 +1,35 @@
+import { z } from 'zod';
+import { paise } from '../lib/validate.js';
+
+/**
+ * The personal data the app syncs. Each entity checks the fields the server relies on (money in
+ * paise, days, ids) and lets everything else through, so the app can add fields without a deploy.
+ */
+const money = paise;
+const optMoney = paise.optional();
+const dayOfMonth = z.number().int().min(1).max(31);
+
+export const ENTITIES = {
+  /** A payment or money in, from SMS / Apple Pay / screenshot / by hand. */
+  txn: z.object({ total: money, share: optMoney, kind: z.string(), category: z.string().optional() }).passthrough(),
+  bill: z.object({ name: z.string().min(1), amount: money, due: dayOfMonth, paid: z.boolean().optional() }).passthrough(),
+  subscription: z.object({ name: z.string().min(1), amount: money }).passthrough(),
+  emi: z.object({ name: z.string().min(1), amount: money, day: dayOfMonth, monthsLeft: z.number().int().min(0) }).passthrough(),
+  income: z.object({ name: z.string().min(1), amount: money, day: dayOfMonth, frequency: z.string() }).passthrough(),
+  budget: z.object({ category: z.string(), limit: money }).passthrough(),
+  goal: z.object({ name: z.string().min(1), target: money, saved: money }).passthrough(),
+  rule: z.object({ match: z.string().min(1), category: z.string() }).passthrough(),
+  recurring: z.object({ title: z.string().min(1), amount: money, day: dayOfMonth }).passthrough(),
+  lent: z.object({ name: z.string().min(1), amount: money, direction: z.enum(['lent', 'borrowed']) }).passthrough(),
+  savings: z.object({ title: z.string(), amount: money }).passthrough(),
+  /** Someone in your contacts. Group members point at one through their `extra.personId`. */
+  person: z.object({ name: z.string().min(1) }).passthrough(),
+  /** Singletons: one per user, id "me". */
+  plan: z.object({}).passthrough(),
+  /** The Invest tab's answers: question id → picked option index. */
+  invest: z.object({ picks: z.record(z.number().int().min(0).max(9)) }).passthrough(),
+  settings: z.object({}).passthrough(),
+} as const;
+
+export type Entity = keyof typeof ENTITIES;
+export const entityNames = Object.keys(ENTITIES) as Entity[];

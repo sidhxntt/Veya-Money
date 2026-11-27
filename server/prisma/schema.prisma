@@ -1,0 +1,299 @@
+// Finance API database.
+//
+// Money is always whole paise (BigInt). Every row a phone can create has a client-generated UUID,
+// so retrying a request can't make a duplicate.
+//
+// `seq` columns come from two Postgres sequences (created in the first migration) and give cheap
+// "what changed since X" cursors: records_seq for personal data, group_seq for shared group data.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- accounts
+
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  phone     String?  @unique
+  appleSub  String?  @unique @map("apple_sub")
+  googleSub String?  @unique @map("google_sub")
+  /// From Apple or Google sign-in, when they share it.
+  email     String?
+  /// Apple's refresh token (sealed), kept only so it can be revoked when the account is deleted.
+  appleRefreshToken String? @map("apple_refresh_token")
+  name      String   @default("")
+  upi       String?
+  gender    String   @default("unspecified")
+  /// Stored as a year so the age keeps up with the calendar. Private to the user.
+  birthYear Int?     @map("birth_year")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  sessions        Session[]
+  devices         Device[]
+  records         Record[]
+  memberships     GroupMember[]
+  idempotencyKeys IdempotencyKey[]
+
+  @@map("users")
+}
+
+/// One row per signed-in device. The refresh token is stored hashed and rotated on every use.
+model Session {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  refreshHash String    @unique @map("refresh_hash")
+  deviceName  String?   @map("device_name")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+/// Phone sign-in codes, stored hashed.
+model OtpCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  phone     String
+  codeHash  String    @map("code_hash")
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  usedAt    DateTime? @map("used_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([phone])
+  @@map("otp_codes")
+}
+
+/// APNs tokens for push.
+model Device {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  token       String   @unique
+  platform    String   @default("ios")
+  environment String   @default("sandbox")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("devices")
+}
+
+// ---------------------------------------------------------------- personal data (synced)
+
+/// Everything personal the app keeps (payments, bills, EMIs, income, budgets, goals, rules, repeats,
+/// money lent, the money plan, settings…) syncs as JSON documents. The app owns the shapes; the server
+/// checks the money fields and orders history by `seq`.
+model Record {
+  userId    String   @map("user_id") @db.Uuid
+  entity    String
+  id        String
+  data      Json     @default("{}")
+  deleted   Boolean  @default(false)
+  version   Int      @default(1)
+  seq       BigInt   @default(dbgenerated("nextval('records_seq'::regclass)"))
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, entity, id])
+  @@index([userId, seq])
+  @@map("records")
+}
+
+// ---------------------------------------------------------------- groups (shared)
+
+model Group {
+  id              String   @id @db.Uuid
+  name            String
+  colorIndex      Int      @default(0) @map("color_index")
+  tripMode        Boolean  @default(false) @map("trip_mode")
+  simplifyDebts   Boolean  @default(true) @map("simplify_debts")
+  defaultSplit    String   @default("equal") @map("default_split")
+  countInSpending Boolean  @default(true) @map("count_in_spending")
+  hasKitty        Boolean  @default(false) @map("has_kitty")
+  budget          BigInt?
+  /// Fields only the app reads (the card subtitle, who was there on which day…). Shape owned by the app.
+  extra           Json     @default("{}")
+  createdBy       String?  @map("created_by") @db.Uuid
+  deleted         Boolean  @default(false)
+  seq             BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  members     GroupMember[]
+  expenses    Expense[]
+  settlements Settlement[]
+  events      GroupEvent[]
+  invites     Invite[]
+
+  @@map("groups")
+}
+
+/// People in a group. A member doesn't need an account: add "Rohan" by name or phone, and when Rohan
+/// signs up and opens the invite he claims that member (userId gets filled in).
+model GroupMember {
+  id        String    @id @db.Uuid
+  groupId   String    @map("group_id") @db.Uuid
+  userId    String?   @map("user_id") @db.Uuid
+  name      String
+  phone     String?
+  upi       String?
+  /// owner, member, guest, kitty, or deleted (their account is gone; the row stays for the balances).
+  role      String    @default("member")
+  /// App-owned details: the contact this member is, avatar, initials.
+  extra     Json      @default("{}")
+  leftAt    DateTime? @map("left_at") @db.Timestamptz
+  seq       BigInt    @default(dbgenerated("nextval('group_seq'::regclass)"))
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+
+  group           Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user            User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  paid            ExpensePayer[]
+  owes            ExpenseSplit[]
+  settlementsFrom Settlement[]   @relation("SettlementFrom")
+  settlementsTo   Settlement[]   @relation("SettlementTo")
+
+  @@index([groupId])
+  @@index([userId])
+  @@map("group_members")
+}
+
+model Expense {
+  id         String   @id @db.Uuid
+  groupId    String   @map("group_id") @db.Uuid
+  title      String
+  amount     BigInt
+  category   String   @default("other")
+  spentOn    String   @map("spent_on") /// YYYY-MM-DD
+  method     String?
+  note       String   @default("")
+  /// Itemised lines and extras when split item by item (shape owned by the app).
+  items      Json     @default("[]")
+  receiptKey String?  @map("receipt_key")
+  /// App-owned details: payments by method, extras and discount, foreign currency, refunds.
+  extra      Json     @default("{}")
+  createdBy  String?  @map("created_by") @db.Uuid
+  deleted    Boolean  @default(false)
+  version    Int      @default(1)
+  seq        BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  group  Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  payers ExpensePayer[]
+  splits ExpenseSplit[]
+
+  @@index([groupId, seq])
+  @@map("expenses")
+}
+
+/// Who paid how much of an expense. Sums to the expense amount.
+model ExpensePayer {
+  expenseId String @map("expense_id") @db.Uuid
+  memberId  String @map("member_id") @db.Uuid
+  amount    BigInt
+
+  expense Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  member  GroupMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([expenseId, memberId])
+  @@map("expense_payers")
+}
+
+/// Who owes how much of an expense. Sums to the expense amount.
+model ExpenseSplit {
+  expenseId String @map("expense_id") @db.Uuid
+  memberId  String @map("member_id") @db.Uuid
+  amount    BigInt
+
+  expense Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  member  GroupMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([expenseId, memberId])
+  @@map("expense_splits")
+}
+
+/// Money that moved between two members to settle up.
+model Settlement {
+  id         String   @id @db.Uuid
+  groupId    String   @map("group_id") @db.Uuid
+  fromMember String   @map("from_member") @db.Uuid
+  toMember   String   @map("to_member") @db.Uuid
+  amount     BigInt
+  method     String?
+  note       String   @default("")
+  /// App-owned details: what kind of payment it was (settle-up, loan, kitty top-up) and on which day.
+  extra      Json     @default("{}")
+  createdBy  String?  @map("created_by") @db.Uuid
+  deleted    Boolean  @default(false)
+  seq        BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  group Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  from  GroupMember @relation("SettlementFrom", fields: [fromMember], references: [id], onDelete: Cascade)
+  to    GroupMember @relation("SettlementTo", fields: [toMember], references: [id], onDelete: Cascade)
+
+  @@index([groupId, seq])
+  @@map("settlements")
+}
+
+/// What happened in a group, for the activity feed and push.
+model GroupEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  groupId   String   @map("group_id") @db.Uuid
+  actorId   String?  @map("actor_id") @db.Uuid
+  kind      String
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+  @@map("group_events")
+}
+
+model Invite {
+  code      String   @id
+  groupId   String   @map("group_id") @db.Uuid
+  createdBy String?  @map("created_by") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@map("invites")
+}
+
+// ---------------------------------------------------------------- plumbing
+
+/// Replays the first response for a repeated Idempotency-Key.
+model IdempotencyKey {
+  userId    String   @map("user_id") @db.Uuid
+  key       String
+  method    String
+  path      String
+  status    Int
+  body      Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
+  @@map("idempotency_keys")
+}

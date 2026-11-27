@@ -1,0 +1,31 @@
+import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
+import { config } from '../config.js';
+import { logger } from './logger.js';
+
+export interface PushJob {
+  userIds: string[];
+  title: string;
+  body: string;
+  /** Deep link the app opens, e.g. finance://group/<id>. */
+  link?: string;
+  /** Collapses repeats of the same notification on the device. */
+  collapseId?: string;
+  /** Which switch in the app's notification settings governs this push (e.g. "Groups" → notifyGroups). */
+  topic?: 'Groups' | 'Bills';
+}
+
+export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup' } as const;
+
+export const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: null }) : null;
+const pushQueue = redis ? new Queue<PushJob>(QUEUES.push, { connection: redis }) : null;
+
+/** Queue a push to some users. Without Redis (tests), it's logged and skipped. */
+export async function enqueuePush(job: PushJob): Promise<void> {
+  if (job.userIds.length === 0) return;
+  if (!pushQueue) {
+    logger.debug({ job }, 'push skipped (no Redis)');
+    return;
+  }
+  await pushQueue.add('send', job, { removeOnComplete: 1000, removeOnFail: 1000, attempts: 3, backoff: { type: 'exponential', delay: 5000 } });
+}
