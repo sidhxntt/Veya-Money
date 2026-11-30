@@ -1,0 +1,9 @@
+# The website lives in web/ (Vite + React). Netlify must build it and publish
+# the built dist/, not the source index.html.
+[build]
+  base = "web"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
