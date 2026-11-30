@@ -52,8 +52,8 @@ struct OnboardingView: View {
 
     // MARK: - Sign in
 
-    /// Sign in, the first screen: the app's black under the glyph smoke, a dot board travelling through
-    /// a few amounts, then the words and the two ways in, Apple on the black pill.
+    /// Sign in, the first screen: the app's black under the glyph smoke, a glass chain arched over a dot
+    /// board travelling through a few amounts, then the words and the two ways in, Apple on the black pill.
     private var signInScreen: some View {
         let ground = Till.ground
         return ZStack(alignment: .top) {
@@ -61,6 +61,10 @@ struct OnboardingView: View {
                 Color.clear
             }
             .ignoresSafeArea()
+
+            // the glass chain, every payment a link, arched over the dot board
+            GlassChain()
+                .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -78,8 +82,10 @@ struct OnboardingView: View {
                                      .init(label: "Owed to you", text: "₹2,450"),
                                      .init(label: "Spent in November", text: "₹37,750")],
                           index: boardAt, tone: .white, caption: "",
-                          showsGrid: false, showsPips: false, showsCount: false)
+                          showsGrid: false, showsPips: false, showsCount: false, labelUnder: true)
                     .allowsHitTesting(false)
+                    // a little lower, clear of the chain arched over it
+                    .offset(y: 32)
 
                 Spacer(minLength: 12)
 

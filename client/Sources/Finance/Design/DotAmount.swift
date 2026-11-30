@@ -25,6 +25,8 @@ struct DotAmount: View {
     var showsGrid = true
     var showsPips = true
     var showsCount = true
+    /// The label sits under the amount, centred, instead of over the board on the left (the pips go with it).
+    var labelUnder = false
 
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -38,25 +40,27 @@ struct DotAmount: View {
         GeometryReader { geo in
             let pitch = min(9, geo.size.width / CGFloat(board))
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text(now.label)
-                        .id(i)
-                        .transition(reduce ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
-                        .foregroundStyle(tone.opacity(0.92))
-                    Spacer()
-                    if showsPips {
-                        HStack(spacing: 5) {
-                            ForEach(0..<list.count, id: \.self) { k in
-                                Circle()
-                                    .fill(k == i ? tone : tone.opacity(0.2))
-                                    .frame(width: 5, height: 5)
-                                    .scaleEffect(k == i ? 1.3 : 1)
+                if !labelUnder {
+                    HStack {
+                        Text(now.label)
+                            .id(i)
+                            .transition(reduce ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+                            .foregroundStyle(tone.opacity(0.92))
+                        Spacer()
+                        if showsPips {
+                            HStack(spacing: 5) {
+                                ForEach(0..<list.count, id: \.self) { k in
+                                    Circle()
+                                        .fill(k == i ? tone : tone.opacity(0.2))
+                                        .frame(width: 5, height: 5)
+                                        .scaleEffect(k == i ? 1.3 : 1)
+                                }
                             }
+                            .animation(reduce ? nil : .timingCurve(0.3, 1.35, 0.5, 1, duration: 0.42), value: i)
                         }
-                        .animation(reduce ? nil : .timingCurve(0.3, 1.35, 0.5, 1, duration: 0.42), value: i)
                     }
+                    .padding(.horizontal, pitch * 0.2)
                 }
-                .padding(.horizontal, pitch * 0.2)
 
                 Button { onTap?() } label: {
                     DotText(text: now.text, pitch: pitch, shift: shift, tone: tone, board: showsGrid ? (board, 11) : nil, litTop: 2)
@@ -65,6 +69,16 @@ struct DotAmount: View {
                 .buttonStyle(BoardPress(still: reduce))
                 .disabled(onTap == nil)
                 .accessibilityLabel("\(caption), \(now.label): \(now.text)")
+
+                if labelUnder {
+                    // under the amount, centred; up into the board's two empty rows of dots
+                    Text(now.label)
+                        .id(i)
+                        .transition(reduce ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+                        .foregroundStyle(tone.opacity(0.92))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, -pitch * 1.2)
+                }
 
                 // the line under the board (none when there's no caption and no count)
                 if !caption.isEmpty || showsCount {

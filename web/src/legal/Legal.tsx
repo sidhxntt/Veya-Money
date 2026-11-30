@@ -1,0 +1,165 @@
+// The legal pages (/legal/privacy, /legal/terms, /legal/disclaimer, /legal/help), in the site's style: the splash's
+// black with its glyph smoke faint at the top, the system face, white pills, the app's orange for the one accent.
+// Every line is what the app does today (its code, its in-app Privacy Policy and Terms); keep them in step with it.
+import { useEffect, type ReactNode } from "react";
+import GlyphSmoke from "../components/GlyphSmoke";
+import { BRAND, SUPPORT_EMAIL } from "../site";
+
+export type LegalKey = "privacy" | "terms" | "disclaimer" | "help";
+
+type Doc = { tab: string; title: string; lead: string; sections: [string, ReactNode][] };
+
+const UPDATED = "30 November 2026";
+
+const DOCS: Record<LegalKey, Doc> = {
+  privacy: {
+    tab: "Privacy Policy",
+    title: "Privacy Policy",
+    lead: "What Veya Money collects, where it lives, and what you control.",
+    sections: [
+      ["What we collect", "Your name and how you sign in (Apple, Google or your phone number), your UPI ID if you add it, the payments you log, your plans and goals, and the groups you share."],
+      ["Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, an Apple Pay tap, a screenshot you share or an alert you paste. They are read on your iPhone. The message text isn't uploaded; only the payment it describes is kept: the amount, the name, the category and the day."],
+      ["No bank login", "Veya Money never asks for your net banking password, card details or UPI PIN, and it never moves money. Settling up opens your own UPI app."],
+      ["Where it's kept", "What you log is saved to your account on Veya Money's servers, so it is there when you sign in on another iPhone. Receipt photos you add to a group expense are kept with it."],
+      ["Wren", "When you ask Wren something, your phone sends the question with a short summary it puts together: this month's spending by category, your plan, goals and bills due. Never your messages or statements. Wren's answers are written by Claude, an AI model made by Anthropic, through our server."],
+      ["Who can see it", "People in a group see the expenses in that group and your share of them. Nobody sees your personal payments."],
+      ["Never sold", "We never sell your data, and we never share it with advertisers."],
+      ["Your choices", "Turn any auto-logging source off, lock the app with Face ID, hide amounts, download any month as a CSV statement, or delete your account. Deleting it removes your personal data, sessions, devices and receipt photos. In groups your name, phone and UPI ID are wiped; the amounts stay, so everyone else's balances still add up."],
+    ],
+  },
+  terms: {
+    tab: "Terms of Service",
+    title: "Terms of Service",
+    lead: "The rules for using Veya Money, in plain words.",
+    sections: [
+      ["Using Veya Money", "Veya Money helps you track spending, plan your money and split costs with people you choose. You are responsible for the accuracy of what you record, and for keeping your iPhone and your account secure."],
+      ["Not a bank", "Veya Money is not a bank or a payment app. It never holds or moves your money. Settling up hands you over to your own UPI app, and Veya Money only records that the settlement happened."],
+      ["Groups", "You are responsible for settling balances with the people you share groups with. Balances are worked out from what the group's members record."],
+      ["Your content", "What you log belongs to you. You let Veya Money store and process it to provide the app's features, including sync between your devices, groups and Wren."],
+      ["It reads, it can misread", "Alerts are read automatically and can be read wrong; anything Veya Money isn't sure about waits in To review for you. Wren's answers can be wrong too. Check before you rely on them."],
+      ["Fair use", "Don't misuse the app, try to break it, or add anyone else's details without their permission."],
+      ["Availability", "Veya Money is an iPhone app, for iOS 18 and later. Some features depend on iOS, on Shortcuts and on the alerts your bank sends."],
+      ["Ending the agreement", "You can stop using Veya Money and delete your account at any time. We may suspend accounts that break these terms or use the app to harm other people."],
+    ],
+  },
+  disclaimer: {
+    tab: "Disclaimer",
+    title: "Not financial advice",
+    lead: "What Veya Money's plans, numbers and Wren are, and what they aren't.",
+    sections: [
+      ["General information", "Money plans, budgets, insights, the investment split and Wren's answers are general information to help you see your own money. They are not financial, investment, tax or legal advice."],
+      ["The investment split", "The Invest guide is worked out from your plan and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions."],
+      ["Your numbers", "Figures come from the alerts you send and what you enter, and can be incomplete or misread. Check them against your bank before you act on them."],
+      ["Your decisions", "What you do with your money is your decision. Veya Money is not a bank, an adviser or a party to any payment."],
+    ],
+  },
+  help: {
+    tab: "Help & Support",
+    title: "Help & Support",
+    lead: "Getting set up, fixing a payment, and your data.",
+    sections: [
+      ["Bank SMS", "In the app, tap Live at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself."],
+      ["Apple Pay", "Add a Wallet automation in Shortcuts with Veya Money's Log Apple Pay action. Every tap at a counter logs itself."],
+      ["Screenshots and alert emails", "Share a UPI payment screenshot to Veya Money from the share sheet. Forwarding alert emails is coming soon; for now, copy an alert email and paste it in To review."],
+      ["A payment looks wrong", "Open it to change the name, the amount or the category. Anything Veya Money wasn't sure about waits in To review, and Rules can sort payments like it for you next time."],
+      ["Log faster", "Say “Log an expense in Veya Money” to Siri, or add a widget to your home or lock screen to log in one tap."],
+      ["Privacy settings", "In Settings, Privacy: lock the app with Face ID, hide amounts (they show as ₹ ••••), or clear Wren's chat."],
+      ["Your data", "Download any month as a CSV statement from its page in Past months. Delete your account from Profile; it can't be undone."],
+    ],
+  },
+};
+
+const ORDER: LegalKey[] = ["privacy", "terms", "disclaimer", "help"];
+
+const Chevron = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+);
+
+export default function Legal({ page }: { page: LegalKey }) {
+  const doc = DOCS[page];
+  useEffect(() => { document.title = `${doc.title} · ${BRAND}`; window.scrollTo(0, 0); }, [doc.title]);
+  const sections: [string, ReactNode][] = SUPPORT_EMAIL && (page === "help" || page === "privacy")
+    ? [...doc.sections, ["Contact", <>Write to us at <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>]]
+    : doc.sections;
+  return (
+    <div className="lgl">
+      <style>{css}</style>
+      <div className="lgl-smoke" aria-hidden="true"><GlyphSmoke /></div>
+      <div className="lgl-in">
+        <header className="lgl-top">
+          <a className="lgl-brand" href="/">{BRAND}</a>
+          <a className="lgl-back" href="/"><Chevron />Back to the site</a>
+        </header>
+        <nav className="lgl-tabs" aria-label="Legal">
+          {ORDER.map((k) => (
+            <a key={k} href={`/legal/${k}`} aria-current={k === page ? "page" : undefined}>{DOCS[k].tab}</a>
+          ))}
+        </nav>
+        <main>
+          <p className="lgl-kick">Updated {UPDATED}</p>
+          <h1>{doc.title}</h1>
+          <p className="lgl-lead">{doc.lead}</p>
+          <ol className="lgl-list">
+            {sections.map(([h, body], i) => (
+              <li key={h}>
+                <span className="lgl-n" aria-hidden="true">{i + 1}</span>
+                <div>
+                  <h2>{h}</h2>
+                  <p>{body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </main>
+        <footer className="lgl-foot">
+          <span>{BRAND} never moves your money, and it is not a bank.</span>
+          <span>© 2026 {BRAND}</span>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+const SF = `-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter Tight",system-ui,sans-serif`;
+const SFD = `-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter Tight",system-ui,sans-serif`;
+const css = `
+.lgl{position:relative;min-height:100svh;background:#0A0A0C;color:#fff;font-family:${SF};-webkit-font-smoothing:antialiased;line-height:1.4;overflow:hidden}
+.lgl *{box-sizing:border-box}
+.lgl a{color:inherit;text-decoration:none}
+.lgl-smoke{position:absolute;inset:0 0 auto;height:520px;opacity:.3;pointer-events:none;-webkit-mask-image:linear-gradient(#000,transparent);mask-image:linear-gradient(#000,transparent)}
+.lgl-in{position:relative;max-width:1060px;margin:0 auto;padding:36px 48px 56px}
+.lgl-top{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.lgl-brand{font-family:${SFD};font-size:24px;font-weight:700;letter-spacing:-.02em}
+.lgl-back{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 20px 0 16px;border-radius:24px;border:1px solid rgba(255,255,255,.22);font-size:16px;font-weight:500;color:rgba(255,255,255,.86);transition:background .2s,color .2s,border-color .2s}
+.lgl-back svg{width:16px;height:16px}
+.lgl-back:hover{background:#fff;color:#0b0b0c;border-color:#fff}
+.lgl-tabs{display:flex;flex-wrap:wrap;gap:10px;margin-top:52px}
+.lgl-tabs a{height:46px;padding:0 18px;border-radius:23px;display:inline-flex;align-items:center;border:1px solid rgba(255,255,255,.2);font-size:16px;font-weight:500;color:rgba(255,255,255,.78);transition:background .2s,color .2s,border-color .2s}
+.lgl-tabs a:hover{color:#fff;border-color:rgba(255,255,255,.5)}
+.lgl-tabs a[aria-current]{background:#fff;color:#0b0b0c;border-color:#fff;font-weight:600}
+.lgl a:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.lgl main{margin-top:68px}
+.lgl-kick{margin:0;font-size:14px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#FF5A1F}
+.lgl h1{margin:14px 0 0;font-family:${SFD};font-size:clamp(46px,8vw,96px);font-weight:700;line-height:1;letter-spacing:-.045em}
+.lgl-lead{margin:26px 0 0;font-size:clamp(18px,2vw,22px);font-weight:500;color:rgba(255,255,255,.62)}
+.lgl-list{list-style:none;margin:58px 0 0;padding:0;border-top:1px solid rgba(255,255,255,.12)}
+.lgl-list li{display:grid;grid-template-columns:40px 1fr;gap:28px;padding:38px 0 40px;border-bottom:1px solid rgba(255,255,255,.12)}
+.lgl-n{width:40px;height:40px;border-radius:50%;background:#fff;color:#0b0b0c;display:grid;place-items:center;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:-4px}
+.lgl h2{margin:0;font-family:${SFD};font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.2}
+.lgl-list p{margin:12px 0 0;max-width:62ch;font-size:19px;line-height:1.6;color:rgba(255,255,255,.66)}
+.lgl-list p a{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.lgl-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:56px;font-size:14px;color:rgba(255,255,255,.44)}
+@media (max-width:700px){
+  .lgl-in{padding:22px 22px 40px}
+  .lgl-brand{font-size:21px}
+  .lgl-back{height:42px;padding:0 16px 0 12px;font-size:15px}
+  .lgl-tabs{margin-top:34px;gap:8px}
+  .lgl-tabs a{height:40px;padding:0 14px;font-size:14.5px}
+  .lgl main{margin-top:44px}
+  .lgl-list{margin-top:40px}
+  .lgl-list li{grid-template-columns:32px 1fr;gap:16px;padding:28px 0 30px}
+  .lgl-n{width:32px;height:32px;font-size:14px;margin-top:-2px}
+  .lgl h2{font-size:21px}
+  .lgl-list p{font-size:16.5px}
+}
+`;
