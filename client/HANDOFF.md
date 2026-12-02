@@ -23,7 +23,7 @@ The repo moved to `~/Desktop/Code/Products/VeyaStudio/VeyaMoney`. The backend is
 - **Veya Money** (the name people see; the project and targets are VeyaMoney, the bundle ID is `in.veyastudio.veyamoney` and links are `veyamoney://`; the assistant is **Wren**): an iOS-only personal finance + Splitwise-style app for India. **No money movement in the app**: UPI is only a deep-link handoff to GPay/PhonePe/Paytm/BHIM, then "Did the payment go through?".
 - The moat is **auto-logging** (bank SMS, Apple Pay, screenshots → Logger).
 - Three tabs (floating tab bar): **Goals & plans** (Plan), **Logger** (home), **Groups**.
-- **All data comes from the backend** (`../server`, `make up` from the repo root). There is no data in the app and no local cache: `Sync/SyncEngine.swift` signs in, loads everything into `AppStore`, then saves each change back. Offline = empty app with a "Can't reach the server · Retry" banner.
+- **All data comes from the backend** (`../server`, `make up` from the repo root). There is no data in the app: `Sync/SyncEngine.swift` signs in, loads everything into `AppStore`, then saves each change back. The last copy from the server is kept on the phone (`Sync/OfflineCache.swift`), so offline the app opens on it, with a "You're offline" toast; personal changes made offline go up when it's back (group changes only while the app stays open).
 - The sign-in buttons are still a prototype: they sign in to the backend's **demo account** (+91 98765 43210, dev OTP `123456`), which the backend seeds with the sample data (`server/prisma/seed-data.json`): "Aarav Kapoor" (`me`, UPI `aarav@okhdfc`), 10 groups, Oct+Nov history.
 - Owner: Sid (`sidhxntt`).
 

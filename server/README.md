@@ -99,8 +99,8 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `GET /v1/me`
 - `PATCH /v1/me` `{name?, upi?, gender?}`: name and UPI are copied into every group you're in.
 - `POST /v1/me/phone/request` `{phone}`, then `POST /v1/me/phone/verify` `{phone, code}`: adds a verified number (optional). A number already on another account gets `409 phone_in_use`.
-- `POST /v1/me/link/apple` `{identityToken, authorizationCode?, nonce}`: attaches Sign in with Apple to this account, so "Continue with Apple" opens it. An Apple Account already on another account gets `409 apple_in_use`.
-- `POST /v1/me/link/google` `{idToken, nonce?}`: the same for Google (`409 google_in_use`). Saves Google's email if the account has none.
+- `POST /v1/me/link/apple` `{identityToken, authorizationCode?, nonce}`: attaches Sign in with Apple to this account, so "Continue with Apple" opens it. An Apple Account that already has its own account gets `409 apple_in_use` (`details.canMerge`); send the same request with `merge: true` to merge that account into this one: its records (this account's win where both have one), group memberships, devices, receipt photos and sign-ins move over, and it's deleted. Refused with `409 merge_shared_group` while both accounts are in the same group.
+- `POST /v1/me/link/google` `{idToken, nonce?}`: the same for Google (`409 google_in_use`, `merge: true` to merge). Saves Google's email if the account has none.
 - `DELETE /v1/me`: deletes the account, its receipt photos, and revokes Sign in with Apple.
   - In groups you stay as "Deleted user" (role `deleted`) so the history and balances stay correct. Nobody can join as you through an invite.
   - Groups you owned pass to their longest-standing member with the app.

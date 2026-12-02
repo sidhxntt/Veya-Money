@@ -4,6 +4,7 @@ import type { User } from '../generated/prisma/client.js';
 import { prisma } from '../lib/db.js';
 import { exchangeAppleCode, revokeAppleToken, verifyAppleToken } from '../lib/apple.js';
 import { verifyGoogleToken } from '../lib/google.js';
+import { mergeAccounts } from '../services/merge.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { normalisePhone } from '../lib/phone.js';
@@ -93,11 +94,14 @@ meRouter.post('/link/apple', authLimiter, async (req, res) => {
     identityToken: z.string().min(20),
     authorizationCode: z.string().min(10).optional(),
     nonce: z.string().min(8).max(200).optional(),
+    /** The Apple Account already has its own account: merge that one into this one (see mergeAccounts). */
+    merge: z.boolean().optional(),
   }));
   const apple = await verifyAppleToken(input.identityToken, input.nonce);
   const owner = await prisma.user.findUnique({ where: { appleSub: apple.sub }, select: { id: true } });
   if (owner && owner.id !== me(req)) {
-    throw new HttpError(409, 'apple_in_use', 'This Apple Account is already on another Veya Money account.');
+    if (!input.merge) throw inUse('apple_in_use', 'This Apple Account already has its own Veya Money account.');
+    await mergeAccounts(me(req), owner.id);
   }
   const refresh = input.authorizationCode ? await exchangeAppleCode(input.authorizationCode) : null;
   const user = await prisma.user.update({
@@ -109,11 +113,16 @@ meRouter.post('/link/apple', authLimiter, async (req, res) => {
 
 /** The same for Google: "Continue with Google" then opens this account. */
 meRouter.post('/link/google', authLimiter, async (req, res) => {
-  const input = body(req, z.object({ idToken: z.string().min(20), nonce: z.string().min(8).max(200).optional() }));
+  const input = body(req, z.object({
+    idToken: z.string().min(20),
+    nonce: z.string().min(8).max(200).optional(),
+    merge: z.boolean().optional(),
+  }));
   const google = await verifyGoogleToken(input.idToken, input.nonce);
   const owner = await prisma.user.findUnique({ where: { googleSub: google.sub }, select: { id: true } });
   if (owner && owner.id !== me(req)) {
-    throw new HttpError(409, 'google_in_use', 'This Google account is already on another Veya Money account.');
+    if (!input.merge) throw inUse('google_in_use', 'This Google account already has its own Veya Money account.');
+    await mergeAccounts(me(req), owner.id);
   }
   const current = await prisma.user.findUniqueOrThrow({ where: { id: me(req) }, select: { email: true } });
   const user = await prisma.user.update({
@@ -122,6 +131,9 @@ meRouter.post('/link/google', authLimiter, async (req, res) => {
   });
   res.json({ user: publicUser(user) });
 });
+
+/** Linking a sign-in that has its own account: the app can offer to merge (send the same token with `merge: true`). */
+const inUse = (code: string, message: string) => new HttpError(409, code, message, { canMerge: true });
 
 // TODO(account-merge): when the number is on another account (say they first signed up by phone on an
 // old iPhone, then used Apple here), offer to merge the two instead of refusing.

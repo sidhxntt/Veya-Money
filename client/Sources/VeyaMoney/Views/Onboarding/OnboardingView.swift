@@ -172,6 +172,15 @@ struct OnboardingView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
         }
+        #if DEBUG
+        // Development: `-signInToDemo` at launch (`xcrun simctl launch … -signInToDemo`) taps "Use the demo
+        // account", so the app can be driven from the command line.
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-signInToDemo") {
+                signIn("demo") { try await SyncEngine.shared.signInToDemo() }
+            }
+        }
+        #endif
         // the board travels through its amounts, one every 3.4 s
         .task {
             guard !reduceMotion else { return }

@@ -659,7 +659,7 @@ struct AICard: Hashable, Sendable {
 }
 
 struct ChatMessage: Identifiable, Hashable, Sendable {
-    let id = UUID()
+    var id = UUID()
     var fromAI: Bool
     var text: String
     var bars: [AIBar] = []

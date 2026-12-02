@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// JSON helpers shared by load and save. Models go through Codable, then travel as plain JSON objects
 /// so money can be converted and group rows assembled field by field.
@@ -140,6 +140,44 @@ enum MonthStamp {
         if let object = value as? JSON { return change(object.mapValues { rewrite($0, change) }) }
         if let array = value as? [Any] { return array.map { rewrite($0, change) } }
         return value
+    }
+}
+
+// MARK: - Kept Wren answers
+
+/// An answer kept from Wren, as it syncs: the bars' colours as hex, the button as its server name.
+struct KeptAnswer: Codable {
+    struct Bar: Codable { var label: String; var value: String; var fraction: Double; var color: UInt32 }
+    var id: String
+    var text: String
+    var bars: [Bar]
+    var action: String?
+    var card: Card?
+    struct Card: Codable { var kicker: String; var big: String; var title: String; var meta: String }
+
+    init(_ message: ChatMessage) {
+        id = message.id.uuidString
+        text = message.text
+        bars = message.bars.map { Bar(label: $0.label, value: $0.value, fraction: $0.fraction, color: $0.color.hexValue) }
+        action = message.action?.serverName
+        card = message.card.map { Card(kicker: $0.kicker, big: $0.big, title: $0.title, meta: $0.meta) }
+    }
+
+    var message: ChatMessage {
+        ChatMessage(id: UUID(uuidString: id) ?? UUID(), fromAI: true, text: text,
+                    bars: bars.map { AIBar(label: $0.label, value: $0.value, fraction: $0.fraction, color: Color(hex: $0.color)) },
+                    action: action.flatMap(AIAction.init(server:)),
+                    card: card.map { AICard(kicker: $0.kicker, big: $0.big, title: $0.title, meta: $0.meta) })
+    }
+}
+
+extension Color {
+    /// The colour as 0xRRGGBB, as it looks right now (light or dark).
+    var hexValue: UInt32 {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        let byte = { (v: CGFloat) in UInt32(max(0, min(255, (v * 255).rounded()))) }
+        return byte(r) << 16 | byte(g) << 8 | byte(b)
     }
 }
 

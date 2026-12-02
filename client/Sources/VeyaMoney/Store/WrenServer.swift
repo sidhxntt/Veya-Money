@@ -44,6 +44,21 @@ extension AppStore {
 }
 
 extension AIAction {
+    /// The name the backend uses for this screen (also how a kept answer stores its button).
+    var serverName: String {
+        switch self {
+        case .openGroups: return "openGroups"
+        case .openBudgets: return "openBudgets"
+        case .openBills: return "openBills"
+        case .openGoals: return "openGoals"
+        case .openPlan: return "openPlan"
+        case .openInvest: return "openInvest"
+        case .addGoal: return "addGoal"
+        case .openRecurring: return "openRecurring"
+        case .openInsights: return "openInsights"
+        }
+    }
+
     /// The backend's screen names (`open_screen`).
     init?(server name: String) {
         switch name {

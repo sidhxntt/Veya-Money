@@ -62,6 +62,11 @@ final class SyncEngine {
     @ObservationIgnored private var recordCursor = 0
     @ObservationIgnored private var groupCache: [String: GroupCache] = [:]
     @ObservationIgnored private var fullPullAt: Date?
+    /// The rest of the last load, kept with the caches for the offline copy (`OfflineCache`).
+    @ObservationIgnored private var meCache: JSON?
+    @ObservationIgnored private var groupSummaries: [JSON] = []
+    /// Personal changes not sent before the app last closed ("entity/id" → the change to push).
+    @ObservationIgnored private var pendingOverlay: [String: JSON] = [:]
 
     private struct GroupCache {
         var group: JSON?
@@ -90,7 +95,13 @@ final class SyncEngine {
         }
         phase = .loading
         do {
-            try await load(sendFirst: sendFirst)
+            if try await load(sendFirst: sendFirst) {
+                // Opened on this iPhone's copy: usable, with changes queued until the server is back.
+                phase = .failed("You\u{2019}re offline. This is what was saved on this iPhone; changes go up when you\u{2019}re back.")
+                AppLock.shared.follow(store.settings.faceID)
+                watch()
+                return
+            }
             phase = .ready
             AppLock.shared.follow(store.settings.faceID)
             watch()
@@ -106,7 +117,7 @@ final class SyncEngine {
     /// Picks up what changed elsewhere (other devices, people in your groups). Saves first, so nothing
     /// made here in the last moment is lost when the store is refilled.
     func refresh() async {
-        guard phase == .ready else { return }
+        guard loaded, phase != .loading else { return }
         saveTask?.cancel()
         await save()
         await start()
@@ -147,15 +158,46 @@ final class SyncEngine {
         let apple = try await AppleSignIn().run()
         var body: JSON = ["identityToken": apple.identityToken, "nonce": apple.nonce]
         if let code = apple.authorizationCode { body["authorizationCode"] = code }
-        let reply = try await api.send("POST", "/v1/me/link/apple", body)
+        let reply = try await link("/v1/me/link/apple", body)
         hasApple = (reply["user"] as? JSON)?["hasApple"] as? Bool ?? true
     }
 
     /// The same for Google.
     func linkGoogle() async throws {
         let google = try await GoogleSignIn().run()
-        let reply = try await api.send("POST", "/v1/me/link/google", ["idToken": google.idToken, "nonce": google.nonce])
+        let reply = try await link("/v1/me/link/google", ["idToken": google.idToken, "nonce": google.nonce])
         hasGoogle = (reply["user"] as? JSON)?["hasGoogle"] as? Bool ?? true
+    }
+
+    /// Linking a sign-in that already has its own Veya Money account. `merge()` moves that account into this one.
+    struct MergeNeeded: LocalizedError {
+        var errorDescription: String?
+    }
+
+    /// The link that found the other account, to send again with `merge: true` once you say so.
+    @ObservationIgnored private var pendingMerge: (path: String, body: JSON)?
+
+    private func link(_ path: String, _ body: JSON) async throws -> JSON {
+        do {
+            return try await api.send("POST", path, body)
+        } catch let error as APIError where error.status == 409 && ["apple_in_use", "google_in_use"].contains(error.code) {
+            pendingMerge = (path, body)
+            throw MergeNeeded(errorDescription: error.message)
+        }
+    }
+
+    /// Moves the other account (its payments, plans, groups and sign-ins) into this one, deletes it, and
+    /// reloads everything.
+    func merge() async throws {
+        guard let pending = pendingMerge else { return }
+        var body = pending.body
+        body["merge"] = true
+        let user = try await api.send("POST", pending.path, body)["user"] as? JSON
+        pendingMerge = nil
+        hasApple = user?["hasApple"] as? Bool ?? hasApple
+        hasGoogle = user?["hasGoogle"] as? Bool ?? hasGoogle
+        fullPullAt = nil  // a lot is new: pull everything, not just what changed
+        await refresh()
     }
 
     // MARK: - Invites
@@ -231,6 +273,10 @@ final class SyncEngine {
         fullPullAt = nil
         recordCache = [:]
         groupCache = [:]
+        meCache = nil
+        groupSummaries = []
+        pendingOverlay = [:]
+        OfflineCache.clear()
         sentRecords = [:]
         sentMe = nil
         sentGroups = [:]
@@ -253,22 +299,52 @@ final class SyncEngine {
 
     /// `sendFirst` sends what the server hasn't got before the store is refilled. It's off for the reload
     /// after the server turned a change down, which is there to put back the server's copy.
-    private func load(sendFirst: Bool = true) async throws {
+    /// Returns true when the server couldn't be reached and the store was filled from this iPhone's copy.
+    @discardableResult
+    private func load(sendFirst: Bool = true) async throws -> Bool {
         while saving { try await Task.sleep(for: .milliseconds(100)) }
-        let meReply = try await api.send("GET", "/v1/me")
-        let records = try await pullRecords()
-        let groupList = try await api.send("GET", "/v1/groups")
-        var groupRows: [(summary: JSON, changes: JSON)] = []
-        for summary in groupList["groups"] as? [JSON] ?? [] {
-            guard let id = summary["id"] as? String else { continue }
-            groupRows.append((summary, try await pullGroup(id)))
+        if !loaded, recordCache.isEmpty, let userID = api.userID, let saved = OfflineCache.read(userID: userID) {
+            restoreOfflineCopy(saved)
         }
-        let listed = Set(groupRows.compactMap { $0.summary["id"] as? String })
-        groupCache = groupCache.filter { listed.contains($0.key) }
+        var fromCopy = false
+        var meReply: JSON = [:]
+        var records: [JSON] = []
+        var groupRows: [(summary: JSON, changes: JSON)] = []
+        do {
+            meReply = try await api.send("GET", "/v1/me")
+            // Changes made offline before the app last closed go up before anything is pulled.
+            if !pendingOverlay.isEmpty { try await pushPending() }
+            records = try await pullRecords()
+            let groupList = try await api.send("GET", "/v1/groups")
+            groupSummaries = groupList["groups"] as? [JSON] ?? []
+            for summary in groupSummaries {
+                guard let id = summary["id"] as? String else { continue }
+                groupRows.append((summary, try await pullGroup(id)))
+            }
+            let listed = Set(groupRows.compactMap { $0.summary["id"] as? String })
+            groupCache = groupCache.filter { listed.contains($0.key) }
+            meCache = meReply
+        } catch where !loaded && error is URLError && meCache != nil {
+            // Can't reach the server at launch: open on the copy kept on this iPhone.
+            meReply = meCache ?? [:]
+            var merged = recordCache
+            let now = ISO8601DateFormatter().string(from: Date())
+            for (key, change) in pendingOverlay {
+                let deleted = change["op"] as? String == "delete"
+                merged[key] = ["entity": change["entity"] ?? "", "id": change["id"] ?? "", "data": change["data"] ?? [:],
+                               "deleted": deleted, "updatedAt": now]
+            }
+            records = Array(merged.values)
+            groupRows = groupSummaries.compactMap { summary in
+                guard let id = summary["id"] as? String, let cache = groupCache[id] else { return nil }
+                return (summary, Self.changes(cache))
+            }
+            fromCopy = true
+        }
 
         // Refilling the store would drop changes the server hasn't got (made while this loaded, or a
         // save that didn't get through): send them and fetch again, or keep what's on screen.
-        if sendFirst, loaded, saving || hasUnsentChanges() {
+        if sendFirst, loaded, !fromCopy, saving || hasUnsentChanges() {
             while saving { try await Task.sleep(for: .milliseconds(100)) }
             await save()
             if offline {
@@ -355,6 +431,7 @@ final class SyncEngine {
         planner.incomes = list("income", Income.self)
         planner.emis = list("emi", EMI.self)
         planner.savings = list("savings", SavingsEntry.self)
+        store.aiKept = list("kept", KeptAnswer.self).map(\.message)
         if single("plan") != nil { singleton("plan", PlanDoc(planner)).apply(to: &planner) }
         store.planner = planner
 
@@ -432,8 +509,75 @@ final class SyncEngine {
         sentMe = Wire.fingerprint(meDoc())
         sentGroups = groupWires().mapValues(Self.fingerprints)
         loaded = true
+        if fromCopy {
+            // What hadn't gone up before the app closed still has to: mark it unsent.
+            for key in pendingOverlay.keys { sentRecords[key] = Data() }
+        } else {
+            keepOfflineCopy()
+        }
         if store.chat.isEmpty { store.resetChat() }  // a reload keeps the conversation
         store.runRecurring(quiet: true)
+        return fromCopy
+    }
+
+    // MARK: - Offline copy
+
+    /// Writes the server's copy as last pulled, plus the personal changes it hasn't got yet.
+    private func keepOfflineCopy() {
+        guard loaded, let userID = api.userID, meCache != nil else { return }
+        var pending: JSON = [:]
+        let current = personalRecords()
+        for (key, record) in current where !unreadable.contains(key) && sentRecords[key] != Wire.fingerprint(record.data) {
+            pending[key] = ["entity": record.entity, "id": record.id, "op": "upsert", "data": record.data]
+        }
+        for key in sentRecords.keys where current[key] == nil {
+            let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
+            if parts.count == 2 { pending[key] = ["entity": parts[0], "id": parts[1], "op": "delete"] }
+        }
+        var groups: JSON = [:]
+        for (id, cache) in groupCache {
+            groups[id] = ["group": cache.group ?? NSNull(), "members": cache.members, "expenses": cache.expenses,
+                          "settlements": cache.settlements, "cursor": cache.cursor]
+        }
+        OfflineCache.write([
+            "me": meCache ?? [:], "records": recordCache, "cursor": recordCursor, "groupSummaries": groupSummaries,
+            "groups": groups, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0, "pending": pending,
+        ], userID: userID)
+    }
+
+    private func restoreOfflineCopy(_ saved: JSON) {
+        meCache = saved["me"] as? JSON
+        recordCache = saved["records"] as? [String: JSON] ?? [:]
+        recordCursor = saved["cursor"] as? Int ?? 0
+        groupSummaries = saved["groupSummaries"] as? [JSON] ?? []
+        pendingOverlay = saved["pending"] as? [String: JSON] ?? [:]
+        let pulled = saved["fullPullAt"] as? Double ?? 0
+        fullPullAt = pulled > 0 ? Date(timeIntervalSince1970: pulled) : nil
+        groupCache = [:]
+        for (id, value) in saved["groups"] as? [String: JSON] ?? [:] {
+            groupCache[id] = GroupCache(group: value["group"] as? JSON, members: value["members"] as? [String: JSON] ?? [:],
+                                        expenses: value["expenses"] as? [String: JSON] ?? [:],
+                                        settlements: value["settlements"] as? [String: JSON] ?? [:], cursor: value["cursor"] as? Int ?? 0)
+        }
+    }
+
+    /// Sends the changes left over from the last time the app was open offline. The server keeps the latest
+    /// of each; one it turns down is dropped (the reload that follows shows the server's copy).
+    private func pushPending() async throws {
+        let changes = Array(pendingOverlay.values)
+        for start in stride(from: 0, to: changes.count, by: 500) {
+            do {
+                try await api.send("POST", "/v1/sync/push", ["changes": Array(changes[start..<min(start + 500, changes.count)])])
+            } catch where Self.turnedDown(error) {
+                print("[sync] offline changes turned down: \(Self.describe(error))")
+            }
+        }
+        pendingOverlay = [:]
+    }
+
+    private static func changes(_ cache: GroupCache) -> JSON {
+        ["group": cache.group ?? NSNull(), "members": Array(cache.members.values),
+         "expenses": Array(cache.expenses.values), "settlements": Array(cache.settlements.values)]
     }
 
     /// Every personal record the server has, asking only for what changed since the last pull.
@@ -465,8 +609,7 @@ final class SyncEngine {
         for row in reply["settlements"] as? [JSON] ?? [] { if let key = row["id"] as? String { cache.settlements[key] = row } }
         cache.cursor = reply["cursor"] as? Int ?? cache.cursor
         groupCache[id] = cache
-        return ["group": cache.group ?? NSNull(), "members": Array(cache.members.values),
-                "expenses": Array(cache.expenses.values), "settlements": Array(cache.settlements.values)]
+        return Self.changes(cache)
     }
 
     private static func expense(_ e: JSON, id: String, groupID: String, person: (String) -> String) -> GroupExpense? {
@@ -520,6 +663,7 @@ final class SyncEngine {
             _ = store.txns; _ = store.bills; _ = store.subscriptions; _ = store.budgets; _ = store.lent; _ = store.goals
             _ = store.rules; _ = store.recurring; _ = store.balances; _ = store.cashAtMonthStart; _ = store.settings
             _ = store.planner; _ = store.accountIncluded; _ = store.accountDigits; _ = store.reminded; _ = store.dismissedRecurring
+            _ = store.aiKept
         } onChange: {
             Task { @MainActor [weak self] in
                 self?.scheduleSave()
@@ -550,6 +694,7 @@ final class SyncEngine {
         failures += await saveRecords()
         failures += await saveGroups()
         saving = false
+        keepOfflineCopy()
         if failures > 0, !warned {
             warned = true
             store.showToast("Couldn't save some changes. They'll go with the next one.")
@@ -612,6 +757,9 @@ final class SyncEngine {
         putAll("income", store.planner.incomes)
         putAll("emi", store.planner.emis)
         putAll("savings", store.planner.savings)
+        for (index, kept) in store.aiKept.enumerated() {
+            put("kept", kept.id.uuidString, Wire.object(KeptAnswer(kept)), order: index)
+        }
         for person in store.people.values where person.id != "me" && !person.isGuest {
             put("person", person.id, Wire.object(person))
         }
@@ -686,7 +834,10 @@ final class SyncEngine {
                 recordVersions["\(entity)/\(id)"] = version
             }
         }
-        for change in batch where !conflicted.contains(change.key) { sentRecords[change.key] = change.fingerprint }
+        for change in batch where !conflicted.contains(change.key) {
+            sentRecords[change.key] = change.fingerprint
+            pendingOverlay[change.key] = nil
+        }
         if !conflicted.isEmpty {
             print("[sync] changed on another device: \(conflicted.sorted().joined(separator: ", "))")
             if !rejected { store.showToast("Changed on another device, so you're seeing the latest.") }

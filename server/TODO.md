@@ -30,7 +30,7 @@ Everything that doesn't need an outside service is built and tested. What's left
 once the matching integration from section 1 is on.
 
 - [x] **Link Apple to an account**: `POST /v1/me/link/apple` attaches Sign in with Apple to the signed-in account (Edit profile › Sign in with Apple › Link), so it doesn't make a second one. `POST /v1/me/link/google` does the same for Google (Edit profile › Sign in with Google › Link); `409 google_in_use` if it's on another account.
-- [ ] `TODO(account-merge)`: linking an Apple or Google account that's already on another account returns `409`. Offer to merge the two accounts instead.
+- [x] **Merging accounts**: linking an Apple or Google account that has its own account offers to merge it (Edit profile asks first). `services/merge.ts`; refused while both are in the same group.
 - [x] **Apple nonce**: the app sends one with every Apple sign-in, so `APPLE_REQUIRE_NONCE` now defaults to `true`.
 - [ ] `TODO(upi-provider)`: return the account holder's name from `/v1/upi/verify`.
 - [ ] `TODO(app-store)`: set `APP_STORE_URL` so the invite page can link to the App Store.

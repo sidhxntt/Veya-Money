@@ -1,4 +1,4 @@
-import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { CopyObjectCommand, DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../config.js';
 import { unavailable } from './errors.js';
@@ -29,6 +29,25 @@ export const uploadUrl = (key: string, contentType: string, size: number) =>
 
 export const downloadUrl = (key: string) =>
   getSignedUrl(need(publicClient), new GetObjectCommand({ Bucket: config.S3_BUCKET, Key: key }), { expiresIn: 3600 });
+
+/** Copies every file under one folder to another, keeping the rest of each key (merging two accounts). */
+export async function copyPrefix(from: string, to: string): Promise<number> {
+  if (!serverClient) return 0;
+  let copied = 0;
+  let token: string | undefined;
+  do {
+    const page = await serverClient.send(new ListObjectsV2Command({ Bucket: config.S3_BUCKET, Prefix: from, ContinuationToken: token }));
+    for (const object of page.Contents ?? []) {
+      if (!object.Key) continue;
+      await serverClient.send(new CopyObjectCommand({
+        Bucket: config.S3_BUCKET, Key: to + object.Key.slice(from.length), CopySource: `${config.S3_BUCKET}/${object.Key}`,
+      }));
+      copied += 1;
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return copied;
+}
 
 /** Deletes every file under a folder, e.g. `receipts/<userId>/` when an account is deleted. Returns how many. */
 export async function deletePrefix(prefix: string): Promise<number> {

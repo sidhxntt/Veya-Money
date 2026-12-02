@@ -61,6 +61,50 @@ describe('Sign in with Apple', () => {
     await api().post('/v1/me/link/apple').set(other.auth).send({ identityToken: await appleToken({ sub }) }).expect(409);
   });
 
+  it('merges an Apple account into this one when asked', async () => {
+    // B: signed up with Apple, with a payment, its own settings and a group.
+    const sub = `apple-${uuid()}`;
+    const b = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }), name: 'Aarav' }).expect(200);
+    const bAuth = { Authorization: `Bearer ${b.body.accessToken as string}` };
+    await api().post('/v1/sync/push').set(bAuth).send({ changes: [
+      { entity: 'txn', id: 'b-txn', op: 'upsert', data: { total: 5000, kind: 'expense', title: 'Chai' } },
+      { entity: 'settings', id: 'me', op: 'upsert', data: { from: 'b' } },
+    ] }).expect(200);
+    const groupId = uuid();
+    await api().post('/v1/groups').set(bAuth).send({ id: groupId, myMemberId: uuid(), name: 'Goa' }).expect(201);
+
+    // A: another account, linking that Apple Account.
+    const a = await signIn();
+    await api().post('/v1/sync/push').set(a.auth).send({ changes: [{ entity: 'settings', id: 'me', op: 'upsert', data: { from: 'a' } }] }).expect(200);
+    const refused = await api().post('/v1/me/link/apple').set(a.auth).send({ identityToken: await appleToken({ sub }) }).expect(409);
+    expect(refused.body.error).toMatchObject({ code: 'apple_in_use', details: { canMerge: true } });
+    await api().post('/v1/me/link/apple').set(a.auth).send({ identityToken: await appleToken({ sub }), merge: true }).expect(200);
+
+    const pulled = await api().get('/v1/sync/pull?since=0').set(a.auth).expect(200);
+    const live = (pulled.body.changes as { entity: string; id: string; data: { from?: string }; deleted: boolean }[]).filter((c) => !c.deleted);
+    expect(live.find((c) => c.entity === 'txn' && c.id === 'b-txn')).toBeTruthy();
+    expect(live.find((c) => c.entity === 'settings')?.data.from).toBe('a');
+    const groups = await api().get('/v1/groups').set(a.auth).expect(200);
+    expect(groups.body.groups.map((g: { id: string }) => g.id)).toContain(groupId);
+    // B is gone (signed out everywhere), and Continue with Apple opens A.
+    await api().get('/v1/me').set(bAuth).expect(401);
+    const again = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }) }).expect(200);
+    expect(again.body.user.id).toBe(a.userId);
+  });
+
+  it("won't merge two accounts that are in the same group", async () => {
+    const sub = `apple-${uuid()}`;
+    const b = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }) }).expect(200);
+    const bAuth = { Authorization: `Bearer ${b.body.accessToken as string}` };
+    const groupId = uuid();
+    await api().post('/v1/groups').set(bAuth).send({ id: groupId, myMemberId: uuid(), name: 'Flat' }).expect(201);
+    const a = await signIn();
+    const invite = await api().post(`/v1/groups/${groupId}/invites`).set(bAuth).expect(201);
+    await api().post(`/v1/invites/${invite.body.code as string}/accept`).set(a.auth).send({}).expect(201);
+    const res = await api().post('/v1/me/link/apple').set(a.auth).send({ identityToken: await appleToken({ sub }), merge: true }).expect(409);
+    expect(res.body.error.code).toBe('merge_shared_group');
+  });
+
   it('rejects a token made for another app', async () => {
     await api().post('/v1/auth/apple').send({ identityToken: await appleToken({}, 'com.someone.else') }).expect(401);
   });

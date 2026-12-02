@@ -22,6 +22,8 @@ export const ENTITIES = {
   recurring: z.object({ title: z.string().min(1), amount: money, day: dayOfMonth }).passthrough(),
   lent: z.object({ name: z.string().min(1), amount: money, direction: z.enum(['lent', 'borrowed']) }).passthrough(),
   savings: z.object({ title: z.string(), amount: money }).passthrough(),
+  /** An answer kept from Wren (the tray on its screen). */
+  kept: z.object({ text: z.string().max(8000) }).passthrough(),
   /** Someone in your contacts. Group members point at one through their `extra.personId`. */
   person: z.object({ name: z.string().min(1) }).passthrough(),
   /** Singletons: one per user, id "me". */

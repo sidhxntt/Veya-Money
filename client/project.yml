@@ -77,7 +77,7 @@ targets:
         VEYAMONEY_API_URL: http://localhost:3000
         # Google sign-in: the iOS OAuth client id from Google Cloud Console (1234-abc.apps.googleusercontent.com),
         # also in the backend's GOOGLE_CLIENT_IDS. Empty, "Continue with Google" says it isn't set up yet.
-        GOOGLE_CLIENT_ID: ""
+        GOOGLE_CLIENT_ID: 1077230820239-ckmplnrf5j5uea4u1qdi426gunt4bos6.apps.googleusercontent.com
         # The website that serves invite links (/invite/CODE) and the app-links file iOS checks
         # (web/public/.well-known/apple-app-site-association). Also the backend's APP_LINK_DOMAIN.
         APP_LINK_DOMAIN: veyamoney.netlify.app

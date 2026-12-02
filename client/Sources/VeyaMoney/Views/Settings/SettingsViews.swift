@@ -896,6 +896,20 @@ private struct ProfileSignInRow: View {
                 if way == .apple { try await SyncEngine.shared.linkApple() } else { try await SyncEngine.shared.linkGoogle() }
                 store.showToast("\(name) Account linked")
             } catch is CancellationError {
+            } catch let needed as SyncEngine.MergeNeeded {
+                // That sign-in has its own account: offer to bring it into this one.
+                store.ask("Merge the two accounts?",
+                          "\(needed.errorDescription ?? "") Merge it into this one? Its payments, plans and groups move here, and the other account is deleted. This can't be undone.",
+                          action: "Merge") {
+                    Task { @MainActor in
+                        do {
+                            try await SyncEngine.shared.merge()
+                            store.showToast("Accounts merged")
+                        } catch {
+                            store.showToast(SyncEngine.describe(error))
+                        }
+                    }
+                }
             } catch {
                 store.showToast(SyncEngine.describe(error))
             }

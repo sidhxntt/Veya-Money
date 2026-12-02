@@ -1159,8 +1159,14 @@ final class AppStore {
         guard let index = lent.firstIndex(where: { $0.id == id }) else { return }
         let item = lent[index]
         if item.direction == .lent && !item.reminded {
-            lent[index].reminded = true
-            showToast("WhatsApp reminder ready for \(item.name)")
+            // The share sheet opens with the reminder written (WhatsApp, Messages…); marked reminded once sent.
+            let first = item.name.split(separator: " ").first.map(String.init) ?? item.name
+            var lines = ["Hi \(first), a reminder about the \(inrShown(item.amount)) I lent you."]
+            if !settings.upi.isEmpty { lines.append("Pay me on UPI: \(settings.upi)") }
+            ShareOut.text(lines.joined(separator: "\n")) { [weak self] sent in
+                guard let self, sent, let index = self.lent.firstIndex(where: { $0.id == id }) else { return }
+                self.lent[index].reminded = true
+            }
         } else {
             lent[index].done = true
             showToast(item.direction == .lent ? "Marked as received" : "Marked as paid back")

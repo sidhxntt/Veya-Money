@@ -1,0 +1,40 @@
+import Foundation
+
+/// The server's copy of your account as last pulled, kept on this iPhone, so the app opens with your data
+/// when it can't reach the server. Personal changes not sent yet ride along (`pending`) and go up when
+/// you're back online. One file per account in Application Support: protected until the phone is first
+/// unlocked, left out of iCloud backups, and deleted when you sign out.
+enum OfflineCache {
+    private static var folder: URL {
+        URL.applicationSupportDirectory.appending(path: "Sync", directoryHint: .isDirectory)
+    }
+
+    private static func file(for userID: String) -> URL {
+        folder.appending(path: "account-\(userID).json")
+    }
+
+    static func read(userID: String) -> JSON? {
+        guard let data = try? Data(contentsOf: file(for: userID)) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? JSON
+    }
+
+    static func write(_ snapshot: JSON, userID: String) {
+        guard JSONSerialization.isValidJSONObject(snapshot),
+              let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var url = file(for: userID)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+        } catch {
+            print("[sync] couldn't keep the offline copy: \(error.localizedDescription)")
+        }
+    }
+
+    /// Every account's copy (sign-out, account deleted).
+    static func clear() {
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
