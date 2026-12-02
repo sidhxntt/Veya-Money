@@ -7,7 +7,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.string().default('info'),
-  CORS_ORIGIN: z.string().default('*'),
+  /** Browser origins allowed to call the API, comma-separated. Empty: none (the app is native and needs no CORS). */
+  CORS_ORIGIN: z.string().default(''),
 
   DATABASE_URL: z.string().url(),
   /** Connections each process keeps to Postgres (the API and the worker each have their own pool). */
@@ -34,7 +35,7 @@ const schema = z.object({
   APPLE_SIGNIN_KEY: z.string().optional(),
   APPLE_SIGNIN_KEY_PATH: z.string().optional(),
   /** Require the hashed nonce on Apple sign-in (the app always sends one). */
-  APPLE_REQUIRE_NONCE: bool.default('true'),
+  APPLE_REQUIRE_NONCE: bool.default(true),
 
   /** Google OAuth client ids allowed to sign in (the iOS client id), comma-separated. */
   GOOGLE_CLIENT_IDS: z.string().optional(),
@@ -52,7 +53,7 @@ const schema = z.object({
   /** Contents of the .p8 key (newlines as \n), or use APNS_KEY_PATH. */
   APNS_KEY: z.string().optional(),
   APNS_KEY_PATH: z.string().optional(),
-  APNS_PRODUCTION: bool.default('false'),
+  APNS_PRODUCTION: bool.default(false),
 
   S3_ENDPOINT: z.string().url().optional(),
   /** What the phone uses to reach storage (differs from S3_ENDPOINT inside Docker). */
@@ -66,6 +67,15 @@ const schema = z.object({
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
   /** Wren tokens (in + out) one person can use per day, India time. */
   AI_DAILY_TOKENS: z.coerce.number().int().positive().default(200_000),
+
+  /** The oldest app version allowed (e.g. 1.2). Older apps show "Update Veya Money" (see /v1/app/config). */
+  MIN_APP_VERSION: z.string().regex(/^\d+(\.\d+){0,2}$/).optional(),
+  /** Switches to turn a feature off without an App Store release. */
+  FEATURE_WREN: bool.default(true),
+  FEATURE_INVITES: bool.default(true),
+
+  /** Bearer token for /admin (failed jobs, user lookup). Unset: /admin doesn't exist. */
+  ADMIN_TOKEN: z.string().min(32, 'ADMIN_TOKEN must be at least 32 characters').optional(),
 });
 
 // Treat `FOO=` as unset, so an empty line in .env or compose doesn't fail validation.
@@ -79,3 +89,21 @@ if (!parsed.success) {
 export const config = parsed.data;
 export const isProd = config.NODE_ENV === 'production';
 export const isTest = config.NODE_ENV === 'test';
+
+/** Settings that are fine on a laptop but must never go live. */
+export function productionProblems(c: typeof config): string[] {
+  const problems: string[] = [];
+  if (/dev-only|change-me|0123456789abcdef/i.test(c.JWT_SECRET)) problems.push('JWT_SECRET is the development example: make a new one (openssl rand -hex 32)');
+  if (c.CORS_ORIGIN.split(',').some((o) => o.trim() === '*')) problems.push('CORS_ORIGIN is "*": list the origins, or leave it empty');
+  if (c.OTP_DEV_CODE) problems.push('OTP_DEV_CODE is set: remove it');
+  if (c.S3_ACCESS_KEY === 'veyamoney' || c.S3_SECRET_KEY === 'veyamoney-secret') problems.push('S3 keys are the local MinIO ones');
+  return problems;
+}
+
+if (isProd) {
+  const problems = productionProblems(config);
+  if (problems.length) {
+    console.error('Not starting in production:\n- ' + problems.join('\n- '));
+    process.exit(1);
+  }
+}

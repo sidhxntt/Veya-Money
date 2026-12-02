@@ -47,7 +47,7 @@ const chatInput = z.object({
    * A compact summary of the user's numbers, built on the phone (it decides what to share): this
    * month's spend by category, plan, goals, bills due. Never raw SMS or statements.
    */
-  context: z.record(z.unknown()).optional(),
+  context: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Today's date in India, YYYY-MM-DD: the day Wren's cap counts against. */
@@ -87,6 +87,7 @@ const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-son
  */
 async function prepare(userId: string, input: z.infer<typeof chatInput>) {
   if (!config.ANTHROPIC_API_KEY) throw unavailable('Wren is not set up on this server');
+  if (!config.FEATURE_WREN) throw unavailable('Wren is taking a short break');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
   if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
   const system = input.context ? `${SYSTEM}\n\nThe user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}` : SYSTEM;

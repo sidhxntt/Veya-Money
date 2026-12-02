@@ -1891,11 +1891,13 @@ private struct GroupSettingsTab: View {
         }
 
         FormCard(title: "Invite & share") {
-            Button { store.sheet = .inviteQR(group.id) } label: {
-                shareRow("person.badge.plus", "Invite people", "Send a link or show a code to scan. They pick who they are and join")
+            if AppConfig.shared.invites {
+                Button { store.sheet = .inviteQR(group.id) } label: {
+                    shareRow("person.badge.plus", "Invite people", "Send a link or show a code to scan. They pick who they are and join")
+                }
+                .buttonStyle(.plain)
+                RowDivider()
             }
-            .buttonStyle(.plain)
-            RowDivider()
             Button { store.sheet = .balanceCard(group.id) } label: {
                 shareRow("photo.on.rectangle", "Share a balance card", "Who owes whom as a card, with the text for the group chat")
             }

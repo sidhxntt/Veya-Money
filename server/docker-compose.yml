@@ -130,6 +130,8 @@ services:
       APNS_KEY_PATH: ""
       GOOGLE_CLIENT_IDS: ""
       ANTHROPIC_API_KEY: ""
+      CORS_ORIGIN: ""
+      ADMIN_TOKEN: ""
       REDIS_URL: ""
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_ENDPOINT: http://localhost:9000

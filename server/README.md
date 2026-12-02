@@ -197,15 +197,34 @@ Sync cursors use Postgres sequences. A write that commits slightly after a later
 
 To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localhost:5432/veyamoney_test npm test`
 
+## Running it
+
+- **Logs**: pino, one JSON line per event in production (readable lines in development). Each request logs its id,
+  method, URL, status and time; tokens, codes and nonces are redacted. Pushes log `push sent` / `push failed`.
+- **Request ids**: every reply has an `X-Request-Id` (the caller's if it sent one). A 500 includes `requestId` in the
+  error, and the app shows its first 8 characters as "ref …", so a report can be found in the logs.
+- **Health**: `GET /health` checks Postgres and Redis (503 if either is down). The `prod` image has a Docker
+  `HEALTHCHECK` on it; run the worker from the same image with the health check off.
+- **Timeouts**: requests 90 s, headers 20 s, keep-alive 65 s (longer than a load balancer's usual 60 s).
+- **App config** (`GET /v1/app/config`, no sign-in): `MIN_APP_VERSION` makes older apps show "Update Veya Money"
+  (with `APP_STORE_URL` as the button); `FEATURE_WREN` and `FEATURE_INVITES` switch those off in the app and here.
+- **Admin** (needs `ADMIN_TOKEN`, as `Authorization: Bearer …`; every call is logged):
+  - `GET /admin/jobs?queue=push|reminders|cleanup&state=failed` lists background jobs, `POST /admin/jobs/:queue/:id/retry` runs one again.
+  - `GET /admin/users/:id`: one account at a glance (sign-ins, sessions, devices, synced records, groups and balances).
+- **CI**: `.github/workflows/ci.yml` runs the typecheck, the tests (as `make test` does) and `npm audit` on every push,
+  and builds the website. Dependabot (`.github/dependabot.yml`) opens weekly update pull requests.
+
 ## Production
 
 `make image` builds the `prod` image (compiled JS, runtime deps only, runs as `node`). Run the `migrate` target of the same Dockerfile before each release.
 
 Set:
-- `NODE_ENV=production` (this turns off `OTP_DEV_CODE`)
-- a real `JWT_SECRET`
-- `OTP_PROVIDER=msg91` with its keys
+- `NODE_ENV=production`. The API refuses to start with the development `JWT_SECRET`, `CORS_ORIGIN=*`, an
+  `OTP_DEV_CODE`, or the local MinIO keys.
+- a real `JWT_SECRET` (`openssl rand -hex 32`) and an `ADMIN_TOKEN` (the same way) if you want /admin
 - real S3 in ap-south-1 (leave `S3_ENDPOINT` unset)
-- the APNs keys and `ANTHROPIC_API_KEY`
+- the Apple keys (Sign in with Apple, APNs), `GOOGLE_CLIENT_IDS`, `ANTHROPIC_API_KEY`, `APP_LINK_DOMAIN`, `APP_STORE_URL`
+- `DB_POOL_SIZE` to suit the database plan (the API and the worker each keep a pool)
+- leave `CORS_ORIGIN` empty (the app doesn't need it)
 
-Run `node dist/worker/index.js` as a second process.
+Run `node dist/worker/index.js` as a second process (health check off).

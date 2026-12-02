@@ -69,6 +69,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
       .map((f) => f.device);
     if (dead.length) await prisma.device.deleteMany({ where: { token: { in: dead } } });
     for (const f of result.failed) logger.warn({ status: f.status, reason: f.response?.reason, error: f.error?.message }, 'push failed');
+    logger.info({ title: job.title, environment: env, sent: result.sent.length, failed: result.failed.length }, 'push sent');
   }
   return { sent, failed };
 }

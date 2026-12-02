@@ -6,6 +6,11 @@ import { logger } from './lib/logger.js';
 import { redis } from './lib/queue.js';
 
 const server = createApp().listen(config.PORT, () => logger.info(`API on http://localhost:${config.PORT}`));
+// A slow or stuck client can't hold a connection for ever. Wren's stream is the longest request (under a minute).
+server.requestTimeout = 90_000;
+server.headersTimeout = 20_000;
+// Longer than a load balancer's idle timeout (usually 60 s), so it never reuses a socket this side closed.
+server.keepAliveTimeout = 65_000;
 
 // Development: put the demo account back whenever prisma/seed-data.json changes (or the database was wiped).
 void seedOnBoot();

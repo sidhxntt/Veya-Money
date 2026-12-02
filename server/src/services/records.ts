@@ -29,7 +29,7 @@ export const ENTITIES = {
   /** Singletons: one per user, id "me". */
   plan: z.object({}).passthrough(),
   /** The Invest tab's answers: question id → picked option index. */
-  invest: z.object({ picks: z.record(z.number().int().min(0).max(9)) }).passthrough(),
+  invest: z.object({ picks: z.record(z.string(), z.number().int().min(0).max(9)) }).passthrough(),
   settings: z.object({}).passthrough(),
 } as const;
 

@@ -5,6 +5,7 @@ import Foundation
 /// when the server has no key, the phone's own answer stands.
 extension AppStore {
     func askServer(_ question: String) async -> ChatMessage? {
+        guard AppConfig.shared.wren else { return nil }  // switched off on the server: the phone's answer stands
         // The conversation so far (the last few turns), then this question.
         var messages: [[String: String]] = chat.suffix(8).filter { !$0.text.isEmpty }.map {
             ["role": $0.fromAI ? "assistant" : "user", "content": String($0.text.prefix(2000))]

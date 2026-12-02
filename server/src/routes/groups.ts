@@ -2,7 +2,8 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma, type Tx } from '../lib/db.js';
-import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound, unavailable } from '../lib/errors.js';
+import { config } from '../config.js';
 import { body, day, paise, query, uuid } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
 import { inviteLimiter } from '../middleware/rateLimit.js';
@@ -21,7 +22,7 @@ const memberShape = (m: { id: string; name: string; userId: string | null; phone
 });
 
 /** Details only the app reads. Kept small so nobody can park megabytes in a group. */
-const extra = z.record(z.unknown()).refine((v) => JSON.stringify(v).length <= 20_000, 'Too much extra data');
+const extra = z.record(z.string(), z.unknown()).refine((v) => JSON.stringify(v).length <= 20_000, 'Too much extra data');
 /** Payment method as the app shows it: UPI, Cash, Card, Bank, or an app name like GPay. */
 const method = z.string().trim().max(30).nullable().optional();
 /**
@@ -519,6 +520,7 @@ const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const inviteCode = () => Array.from({ length: 8 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join('');
 
 groupsRouter.post('/:groupId/invites', async (req, res) => {
+  if (!config.FEATURE_INVITES) throw unavailable('Invites are paused for a moment. Try again later.');
   const userId = me(req);
   const groupId = req.params.groupId!;
   await memberOf(groupId, userId);
@@ -554,6 +556,7 @@ invitesRouter.get('/:code', inviteLimiter, async (req, res) => {
 
 /** Join the group: claim an existing member ("I'm Rohan") or join as someone new. */
 invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
+  if (!config.FEATURE_INVITES) throw unavailable('Invites are paused for a moment. Try again later.');
   const userId = me(req);
   const invite = await liveInvite((req.params as { code: string }).code);
   const { memberId } = body(req, z.object({ memberId: uuid.optional() }).default({}));

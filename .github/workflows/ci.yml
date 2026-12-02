@@ -1,0 +1,53 @@
+# Every push and pull request: the backend's typecheck and tests (in Docker, as `make test` runs them),
+# a check for known-vulnerable runtime packages, and the website build.
+#
+# The iOS app isn't built here yet: it needs Xcode 27, which GitHub's hosted macOS runners don't have
+# today. Build it locally with `make build`, or add a self-hosted Mac runner and a job running it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings for the test run
+        run: cp .env.example .env
+      - name: Typecheck
+        run: docker compose --profile test run --rm --no-deps test sh -c "npx prisma generate && npm run typecheck"
+      - name: Tests
+        run: docker compose --profile test run --rm test
+      - name: Known vulnerabilities in runtime packages
+        run: npm audit --omit=dev --audit-level=high
+      - name: Stop services
+        if: always()
+        run: docker compose --profile test down -v
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high

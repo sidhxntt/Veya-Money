@@ -36,7 +36,7 @@ const change = z.object({
   entity: z.enum(entityNames as [Entity, ...Entity[]]),
   id: z.string().min(1).max(100),
   op: z.enum(['upsert', 'delete']),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   /** The version the phone last saw. If the server has moved on, you get a conflict instead. */
   baseVersion: z.number().int().min(1).optional(),
 });

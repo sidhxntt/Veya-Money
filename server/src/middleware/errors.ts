@@ -19,6 +19,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   if (err instanceof SyntaxError && 'body' in (err as object)) {
     return res.status(400).json({ error: { code: 'bad_json', message: 'Body is not valid JSON' } });
   }
-  logger.error({ err, path: req.path }, 'unhandled error');
-  res.status(500).json({ error: { code: 'internal', message: 'Something went wrong' } });
+  logger.error({ err, path: req.path, requestId: req.id }, 'unhandled error');
+  res.status(500).json({ error: { code: 'internal', message: 'Something went wrong', requestId: req.id } });
 }

@@ -76,8 +76,12 @@ final class APIClient {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:]
         guard (200..<300).contains(status) else {
             let error = object["error"] as? JSON
-            throw APIError(status: status, code: error?["code"] as? String ?? "http_\(status)",
-                           message: error?["message"] as? String ?? "Something went wrong (\(status))")
+            var message = error?["message"] as? String ?? "Something went wrong (\(status))"
+            // A server fault: add the request's reference, so a report can be matched to the backend's logs.
+            if status >= 500, let reference = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Request-Id") {
+                message += " (ref \(reference.prefix(8)))"
+            }
+            throw APIError(status: status, code: error?["code"] as? String ?? "http_\(status)", message: message)
         }
         return object
     }

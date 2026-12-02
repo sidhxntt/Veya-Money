@@ -3,10 +3,13 @@ import SwiftUI
 struct ContentView: View {
     @AppStorage(onboardingDoneKey) private var didOnboard = false
     private var sync = SyncEngine.shared
+    private var appConfig = AppConfig.shared
 
     var body: some View {
         Group {
-            if didOnboard {
+            if appConfig.updateRequired {
+                UpdateRequiredView().transition(.opacity)
+            } else if didOnboard {
                 RootView()
                     .overlay(alignment: .top) { SyncStatusBanner() }
                     .task { if sync.phase == .signedOut { await sync.start() } }
@@ -30,6 +33,7 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
+        .task { await AppConfig.shared.load() }
     }
 }
 
