@@ -1,5 +1,5 @@
 # Veya Money backend. Everything runs in Docker; you only need Docker Desktop.
-.PHONY: help env up down stop logs ps deps migrate migration seed seed-export wipe reset test psql redis sh tools typecheck image
+.PHONY: help env up observe down stop logs ps deps migrate migration seed seed-export wipe reset test psql redis sh tools typecheck image
 
 help:        ## Show this list
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -11,8 +11,13 @@ up: env      ## Start everything (API on :3000). The API seeds the demo account 
 	docker compose up -d --build
 	@echo "\nAPI      http://localhost:3000/health\nStorage  http://localhost:9001  (veyamoney / veyamoney-secret)\nSign in  +91 98765 43210, code 123456"
 
+observe: env ## Start everything plus Grafana, Prometheus and Loki (dashboard on :3001)
+	LOG_PRETTY=false docker compose --profile observability up -d --build
+	@echo "\nGrafana     http://localhost:3001  (the Veya Money dashboard)\nPrometheus  http://localhost:9090\nAlloy       http://localhost:12345"
+	@open http://localhost:3001 2>/dev/null || true
+
 down:        ## Stop and remove containers (keeps data)
-	docker compose down
+	docker compose --profile observability down
 
 stop: down
 

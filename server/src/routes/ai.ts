@@ -8,6 +8,7 @@ import { logger } from '../lib/logger.js';
 import { body } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
 import { aiLimiter } from '../middleware/rateLimit.js';
+import { wrenRequests, wrenTokens } from '../lib/metrics.js';
 
 export const aiRouter = Router();
 
@@ -64,6 +65,8 @@ async function addUsage(userId: string, used: { input: number; output: number },
   const input = Math.max(0, Math.round(used.input) || 0);
   const output = Math.max(0, Math.round(used.output) || 0);
   logger.info({ userId, inputTokens: input, outputTokens: output, stream }, 'wren usage');
+  wrenTokens.inc({ direction: 'input' }, input);
+  wrenTokens.inc({ direction: 'output' }, output);
   if (!input && !output) return;
   try {
     await prisma.$executeRaw`
@@ -133,10 +136,12 @@ aiRouter.post('/chat', aiLimiter, async (req, res) => {
   try {
     message = await anthropic().beta.messages.create(params);
   } catch (err) {
+    wrenRequests.inc({ result: 'error' });
     logger.warn({ err: err instanceof Anthropic.APIError ? { status: err.status, message: err.message } : err }, 'anthropic error');
     throw unavailable('Wren is busy. Try again in a moment.');
   }
   await addUsage(userId, { input: message.usage?.input_tokens ?? 0, output: message.usage?.output_tokens ?? 0 }, false);
+  wrenRequests.inc({ result: message.stop_reason === 'refusal' ? 'declined' : 'answered' });
   if (message.stop_reason === 'refusal') return void res.json({ reply: DECLINED, actions: [] });
   if (message.stop_reason === 'max_tokens') logger.warn({ userId }, 'wren reply hit max_tokens');
   const reply = message.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('').trim();
@@ -156,6 +161,7 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   try {
     stream = await anthropic().beta.messages.create({ ...params, stream: true });
   } catch (err) {
+    wrenRequests.inc({ result: 'error' });
     logger.warn({ err: err instanceof Anthropic.APIError ? { status: err.status, message: err.message } : err }, 'anthropic error');
     throw unavailable('Wren is busy. Try again in a moment.');
   }
@@ -189,6 +195,7 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
         }
       }
     }
+    wrenRequests.inc({ result: declined ? 'declined' : 'answered' });
     if (declined && !wroteText) {
       send('text', { text: DECLINED });
       send('done', { actions: [] });

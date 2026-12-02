@@ -3,6 +3,7 @@ import apn from '@parse/node-apn';
 import { config } from '../config.js';
 import { prisma } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
+import { pushesSent } from '../lib/metrics.js';
 import type { PushJob } from '../lib/queue.js';
 
 type Env = 'sandbox' | 'production';
@@ -70,6 +71,8 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
     if (dead.length) await prisma.device.deleteMany({ where: { token: { in: dead } } });
     for (const f of result.failed) logger.warn({ status: f.status, reason: f.response?.reason, error: f.error?.message }, 'push failed');
     logger.info({ title: job.title, environment: env, sent: result.sent.length, failed: result.failed.length }, 'push sent');
+    pushesSent.inc({ environment: env, result: 'sent' }, result.sent.length);
+    pushesSent.inc({ environment: env, result: 'failed' }, result.failed.length);
   }
   return { sent, failed };
 }

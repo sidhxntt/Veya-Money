@@ -7,6 +7,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.string().default('info'),
+  /** Readable log lines in development. Off (one JSON object per line) in production, and for Loki (`make observe`). */
+  LOG_PRETTY: bool.default(true),
   /** Browser origins allowed to call the API, comma-separated. Empty: none (the app is native and needs no CORS). */
   CORS_ORIGIN: z.string().default(''),
 
@@ -73,6 +75,11 @@ const schema = z.object({
   /** Switches to turn a feature off without an App Store release. */
   FEATURE_WREN: bool.default(true),
   FEATURE_INVITES: bool.default(true),
+
+  /** Bearer token Prometheus sends to scrape /metrics. Unset: open in development, off in production. */
+  METRICS_TOKEN: z.string().min(16, 'METRICS_TOKEN must be at least 16 characters').optional(),
+  /** Where the worker serves its own /metrics (it has no other HTTP server). */
+  METRICS_PORT: z.coerce.number().int().default(9464),
 
   /** Bearer token for /admin (failed jobs, user lookup). Unset: /admin doesn't exist. */
   ADMIN_TOKEN: z.string().min(32, 'ADMIN_TOKEN must be at least 32 characters').optional(),

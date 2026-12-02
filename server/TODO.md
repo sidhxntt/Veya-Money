@@ -71,6 +71,7 @@ stay on the server, unused.
 - Rate limits shared through Redis; `Idempotency-Key` claimed before the write runs.
 - Daily reminders filtered by due day in SQL and queued in bulk; cleanup drops Wren usage after 90 days and group activity after a year.
 - Texted sign-in codes are switched off in production until an SMS provider is set.
+- Observability: Prometheus metrics (`/metrics`), `make observe` (Grafana, Prometheus, Loki, Alloy, a ready dashboard), and an Alloy config for Grafana Cloud (`ops/grafana-cloud/`).
 - Not done, on purpose: splitting the `settings` record (it's about 2 KB) and a commit-order sync cursor (the daily full pull is cheap with gzip).
 
 ## 4. Going live (parked)

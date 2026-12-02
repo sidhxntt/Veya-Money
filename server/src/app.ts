@@ -12,6 +12,8 @@ import { idempotency } from './middleware/idempotency.js';
 import { adminRouter } from './routes/admin.js';
 import { aiRouter } from './routes/ai.js';
 import { appConfigRouter } from './routes/appConfig.js';
+import { metricsRouter } from './routes/metrics.js';
+import { httpMetrics } from './lib/metrics.js';
 import { authRouter } from './routes/auth.js';
 import { devicesRouter } from './routes/devices.js';
 import { groupsRouter, invitesRouter } from './routes/groups.js';
@@ -36,6 +38,8 @@ export function createApp() {
     res.setHeader('X-Request-Id', String(req.id));
     next();
   });
+  app.use('/metrics', metricsRouter);
+  app.use(httpMetrics);
   app.use(helmet());
   // Only browsers need CORS, and only the origins listed (the app is native).
   const origins = config.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);

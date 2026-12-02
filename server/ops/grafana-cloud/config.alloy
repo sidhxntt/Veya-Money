@@ -1,0 +1,86 @@
+// Production: Grafana Alloy next to the API and the worker sends their metrics and logs to Grafana Cloud.
+// Run it on the same host (or Docker network) with these environment variables:
+//
+//   GRAFANA_CLOUD_PROMETHEUS_URL   e.g. https://prometheus-prod-xx.grafana.net/api/prom/push
+//   GRAFANA_CLOUD_PROMETHEUS_USER  the Prometheus instance id (a number)
+//   GRAFANA_CLOUD_LOKI_URL         e.g. https://logs-prod-xx.grafana.net/loki/api/v1/push
+//   GRAFANA_CLOUD_LOKI_USER        the Loki instance id (a number)
+//   GRAFANA_CLOUD_API_KEY          an Access Policy token with metrics:write and logs:write
+//   METRICS_TOKEN                  the same value the API and worker have
+//   API_METRICS_TARGET             host:port of the API, e.g. api:3000
+//   WORKER_METRICS_TARGET          host:port of the worker's metrics, e.g. worker:9464
+//
+// Logs come from Docker (the containers' compose service names must be `api` and `worker`). On a host
+// without Docker, swap loki.source.docker for loki.source.file pointed at the log files.
+
+// ---------------------------------------------------------------- metrics
+
+prometheus.scrape "veyamoney" {
+  targets = [
+    { "__address__" = sys.env("API_METRICS_TARGET"), "job" = "api" },
+    { "__address__" = sys.env("WORKER_METRICS_TARGET"), "job" = "worker" },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  bearer_token    = sys.env("METRICS_TOKEN")
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+prometheus.remote_write "grafana_cloud" {
+  external_labels = { "env" = "production" }
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_PROMETHEUS_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_PROMETHEUS_USER")
+      password = sys.env("GRAFANA_CLOUD_API_KEY")
+    }
+  }
+}
+
+// ---------------------------------------------------------------- logs
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "veyamoney" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "veyamoney" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.veyamoney.rules
+  forward_to    = [loki.process.pino.receiver]
+}
+
+loki.process "pino" {
+  stage.match {
+    selector = "{service!~\"api|worker\"}"
+    action   = "drop"
+  }
+  stage.json {
+    expressions = { level = "level" }
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  stage.static_labels {
+    values = { env = "production" }
+  }
+  forward_to = [loki.write.grafana_cloud.receiver]
+}
+
+loki.write "grafana_cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_LOKI_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_LOKI_USER")
+      password = sys.env("GRAFANA_CLOUD_API_KEY")
+    }
+  }
+}

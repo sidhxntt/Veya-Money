@@ -1,0 +1,93 @@
+import type { Queue } from 'bullmq';
+import client from 'prom-client';
+import type { NextFunction, Request, Response } from 'express';
+import { pool } from './db.js';
+
+/**
+ * Prometheus metrics, for Grafana (locally: `make observe`; live: Grafana Cloud via Alloy, see ops/).
+ * Each process (API, worker) has its own registry with Node's own numbers (memory, CPU, event loop lag)
+ * plus the ones below. Names start with `veyamoney_`.
+ */
+export const registry = new client.Registry();
+client.collectDefaultMetrics({ register: registry, prefix: 'veyamoney_' });
+
+const counter = (name: string, help: string, labelNames: string[] = []) =>
+  new client.Counter({ name: `veyamoney_${name}`, help, labelNames, registers: [registry] });
+
+// ---------------------------------------------------------------- API
+
+const httpRequests = counter('http_requests_total', 'Requests answered, by route and status', ['method', 'route', 'status']);
+const httpDuration = new client.Histogram({
+  name: 'veyamoney_http_request_duration_seconds',
+  help: 'Time to answer a request, by route',
+  labelNames: ['method', 'route', 'status'],
+  buckets: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
+  registers: [registry],
+});
+
+/** Times every request. The route is the pattern (`/v1/groups/:groupId`), never the real ids. */
+export function httpMetrics(req: Request, res: Response, next: NextFunction) {
+  const end = httpDuration.startTimer();
+  // Express resets baseUrl as an error leaves a router, so note the full pattern when it picks the route.
+  let route = '';
+  let picked: unknown;
+  Object.defineProperty(req, 'route', {
+    configurable: true,
+    get: () => picked,
+    set: (value: { path?: string } | undefined) => {
+      picked = value;
+      if (value?.path !== undefined) route = `${req.baseUrl}${value.path}`;
+    },
+  });
+  res.on('finish', () => {
+    route ||= req.baseUrl || 'unmatched';
+    if (route.length > 1) route = route.replace(/\/$/, '');
+    const labels = { method: req.method, route, status: String(res.statusCode) };
+    httpRequests.inc(labels);
+    end(labels);
+  });
+  next();
+}
+
+new client.Gauge({
+  name: 'veyamoney_db_pool_connections',
+  help: 'Postgres connections in this process: in use, idle, and requests waiting for one',
+  labelNames: ['state'],
+  registers: [registry],
+  collect() {
+    this.set({ state: 'total' }, pool.totalCount);
+    this.set({ state: 'idle' }, pool.idleCount);
+    this.set({ state: 'waiting' }, pool.waitingCount);
+  },
+});
+
+/** Wren: answers by outcome, and tokens by direction. */
+export const wrenRequests = counter('wren_requests_total', 'Wren answers from the server, by outcome', ['result']);
+export const wrenTokens = counter('wren_tokens_total', 'Tokens Wren used', ['direction']);
+// Start every known series at 0, so dashboards show a line (not "no data") before the first event.
+for (const result of ['answered', 'declined', 'error']) wrenRequests.inc({ result }, 0);
+for (const direction of ['input', 'output']) wrenTokens.inc({ direction }, 0);
+
+// ---------------------------------------------------------------- worker
+
+export const pushesSent = counter('push_notifications_total', 'Push notifications sent to devices, by APNs environment and result', ['environment', 'result']);
+export const jobsDone = counter('jobs_total', 'Background jobs finished, by queue and result', ['queue', 'result']);
+export const remindersQueued = counter('reminders_queued_total', 'Bill and EMI reminders queued by the daily run');
+for (const environment of ['sandbox', 'production']) for (const result of ['sent', 'failed']) pushesSent.inc({ environment, result }, 0);
+for (const queue of ['push', 'reminders', 'cleanup']) for (const result of ['completed', 'failed']) jobsDone.inc({ queue, result }, 0);
+
+/** Jobs waiting, delayed, running and failed in each queue (read when Prometheus scrapes). */
+export function watchQueues(queues: Queue[]) {
+  new client.Gauge({
+    name: 'veyamoney_queue_jobs',
+    help: 'Background jobs in each queue, by state',
+    labelNames: ['queue', 'state'],
+    registers: [registry],
+    async collect() {
+      for (const q of queues) {
+        const counts = await q.getJobCounts('waiting', 'delayed', 'active', 'failed');
+        for (const [state, n] of Object.entries(counts)) this.set({ queue: q.name, state }, n);
+      }
+    },
+  });
+}

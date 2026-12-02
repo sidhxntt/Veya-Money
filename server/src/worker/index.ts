@@ -1,4 +1,7 @@
+import { createServer } from 'node:http';
 import { Queue, Worker } from 'bullmq';
+import { config } from '../config.js';
+import { jobsDone, registry, watchQueues } from '../lib/metrics.js';
 import { prisma } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 import { QUEUES, redis, type PushJob } from '../lib/queue.js';
@@ -34,11 +37,26 @@ const cleanupQueue = new Queue(QUEUES.cleanup, { connection });
 await cleanupQueue.upsertJobScheduler('daily-cleanup', { pattern: '30 3 * * *', tz: 'Asia/Kolkata' }, { name: 'daily' });
 
 for (const w of [push, reminders, cleanup]) {
-  w.on('failed', (job, err) => logger.error({ queue: w.name, job: job?.id, err }, 'job failed'));
+  w.on('failed', (job, err) => {
+    jobsDone.inc({ queue: w.name, result: 'failed' });
+    logger.error({ queue: w.name, job: job?.id, err }, 'job failed');
+  });
+  w.on('completed', () => jobsDone.inc({ queue: w.name, result: 'completed' }));
 }
+
+// The worker's own /metrics for Prometheus (it serves nothing else). Inside the private network only:
+// don't publish this port; with METRICS_TOKEN set it needs the token too.
+watchQueues([new Queue(QUEUES.push, { connection }), reminderQueue, cleanupQueue]);
+const metricsServer = createServer(async (req, res) => {
+  const token = config.METRICS_TOKEN;
+  if (req.url !== '/metrics') return void res.writeHead(404).end();
+  if (token && req.headers.authorization !== `Bearer ${token}`) return void res.writeHead(401).end();
+  res.writeHead(200, { 'content-type': registry.contentType }).end(await registry.metrics());
+}).listen(config.METRICS_PORT, () => logger.info(`worker metrics on :${config.METRICS_PORT}/metrics`));
 logger.info('worker running: push, reminders (09:00 IST), cleanup (03:30 IST)');
 
 async function shutdown() {
+  metricsServer.close();
   await Promise.allSettled([push.close(), reminders.close(), cleanup.close(), reminderQueue.close(), cleanupQueue.close()]);
   closePush();
   await Promise.allSettled([prisma.$disconnect(), connection.quit()]);

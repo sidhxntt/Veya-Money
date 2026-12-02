@@ -89,3 +89,19 @@ describe('admin', () => {
     await api().get('/admin/jobs').set('Authorization', `Bearer ${'a'.repeat(40)}`).expect(503);
   });
 });
+
+describe('metrics', () => {
+  it('counts requests by route pattern (never real ids), and needs the token once one is set', async () => {
+    const s = await signIn();
+    await api().get(`/v1/groups/${uuid()}`).set(s.auth);
+    const open = await api().get('/metrics').expect(200);
+    expect(open.headers['content-type']).toContain('text/plain');
+    expect(open.text).toContain('veyamoney_http_requests_total{method="GET",route="/v1/groups/:groupId"');
+    expect(open.text).toContain('veyamoney_db_pool_connections{state="total"}');
+    expect(open.text).toContain('veyamoney_process_resident_memory_bytes');
+
+    config.METRICS_TOKEN = 'm'.repeat(24);
+    await api().get('/metrics').expect(401);
+    await api().get('/metrics').set('Authorization', `Bearer ${'m'.repeat(24)}`).expect(200);
+  });
+});

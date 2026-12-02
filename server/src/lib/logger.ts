@@ -7,5 +7,5 @@ export const logger = pino({
     'req.headers.authorization', 'req.headers.cookie', '*.refreshToken', '*.accessToken', '*.code', '*.identityToken',
     '*.idToken', '*.authorizationCode', '*.nonce', '*.deviceToken', '*.token',
   ],
-  ...(isProd ? {} : { transport: { target: 'pino-pretty', options: { colorize: true, translateTime: 'HH:MM:ss' } } }),
+  ...(isProd || !config.LOG_PRETTY ? {} : { transport: { target: 'pino-pretty', options: { colorize: true, translateTime: 'HH:MM:ss' } } }),
 });

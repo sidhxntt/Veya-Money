@@ -1,5 +1,6 @@
 import { prisma } from '../lib/db.js';
 import { enqueuePushes } from '../lib/queue.js';
+import { remindersQueued } from '../lib/metrics.js';
 import { inr } from '../services/groups.js';
 
 const DAY = 24 * 3600_000;
@@ -64,6 +65,7 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
     after = { userId: last.userId, entity: last.entity, id: last.id };
   }
 
+  remindersQueued.inc(due.length);
   await enqueuePushes(due.map((d) => ({
     userIds: [d.userId],
     title: d.when === 'today' ? `${d.name} is due today` : `${d.name} is due in 3 days`,

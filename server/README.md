@@ -214,6 +214,23 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
 - **CI**: `.github/workflows/ci.yml` runs the typecheck, the tests (as `make test` does) and `npm audit` on every push,
   and builds the website. Dependabot (`.github/dependabot.yml`) opens weekly update pull requests.
 
+## Observability
+
+- **Metrics** (`prom-client`): the API serves `/metrics`, the worker serves its own on `METRICS_PORT` (9464, never
+  published). With `METRICS_TOKEN` set both need `Authorization: Bearer <token>`; without one the API's is open in
+  development and off in production. Names start `veyamoney_`:
+  - `http_requests_total` / `http_request_duration_seconds` by method, route pattern (never real ids) and status
+  - `db_pool_connections` (total, idle, waiting), `queue_jobs` (waiting, delayed, active, failed per queue)
+  - `wren_requests_total` (answered, declined, error), `wren_tokens_total` (input, output)
+  - `push_notifications_total`, `jobs_total`, `reminders_queued_total`, plus Node's own (memory, CPU, event loop lag)
+- **Locally**: `make observe` starts everything plus Prometheus, Loki, Alloy and Grafana, and opens the
+  "Veya Money" dashboard on http://localhost:3001: requests, slow routes, errors, connections, queues, pushes,
+  Wren, memory, and the API's and worker's logs (errors and warnings on their own). It sets `LOG_PRETTY=false`
+  so logs reach Loki as JSON; `make up` brings readable logs back. Config in `ops/observability/`.
+- **Live**: Grafana Cloud. `ops/grafana-cloud/config.alloy` runs Grafana Alloy next to the API and worker to send the
+  same metrics and logs; its header lists the environment variables. Import
+  `ops/observability/grafana/dashboards/veyamoney.json` into Grafana Cloud for the same dashboard.
+
 ## Production
 
 `make image` builds the `prod` image (compiled JS, runtime deps only, runs as `node`). Run the `migrate` target of the same Dockerfile before each release.

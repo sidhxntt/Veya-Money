@@ -1,0 +1,43 @@
+// Local log shipping (`make observe`): the API's and the worker's container output, as pino writes it
+// (JSON with LOG_PRETTY=false), into Loki. `service` is the compose service, `level` pino's level
+// (30 info, 40 warn, 50 error).
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "veyamoney" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "veyamoney" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.veyamoney.rules
+  forward_to    = [loki.process.pino.receiver]
+}
+
+loki.process "pino" {
+  // Only the API and the worker (not Postgres, Redis, storage or these tools).
+  stage.match {
+    selector = "{service!~\"api|worker\"}"
+    action   = "drop"
+  }
+  stage.json {
+    expressions = { level = "level" }
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
