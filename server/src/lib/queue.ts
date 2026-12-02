@@ -20,6 +20,19 @@ export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup'
 export const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: null }) : null;
 const pushQueue = redis ? new Queue<PushJob>(QUEUES.push, { connection: redis }) : null;
 
+/** Queue several pushes in one round trip to Redis. */
+export async function enqueuePushes(jobs: PushJob[]): Promise<void> {
+  const real = jobs.filter((j) => j.userIds.length > 0);
+  if (real.length === 0) return;
+  if (!pushQueue) {
+    logger.debug({ count: real.length }, 'pushes skipped (no Redis)');
+    return;
+  }
+  await pushQueue.addBulk(real.map((data) => ({ name: 'send', data, opts: JOB_OPTIONS })));
+}
+
+const JOB_OPTIONS = { removeOnComplete: 1000, removeOnFail: 1000, attempts: 3, backoff: { type: 'exponential', delay: 5000 } } as const;
+
 /** Queue a push to some users. Without Redis (tests), it's logged and skipped. */
 export async function enqueuePush(job: PushJob): Promise<void> {
   if (job.userIds.length === 0) return;
@@ -27,5 +40,5 @@ export async function enqueuePush(job: PushJob): Promise<void> {
     logger.debug({ job }, 'push skipped (no Redis)');
     return;
   }
-  await pushQueue.add('send', job, { removeOnComplete: 1000, removeOnFail: 1000, attempts: 3, backoff: { type: 'exponential', delay: 5000 } });
+  await pushQueue.add('send', job, JOB_OPTIONS);
 }

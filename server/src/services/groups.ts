@@ -1,7 +1,7 @@
 import { prisma, type Tx } from '../lib/db.js';
 import { forbidden, notFound } from '../lib/errors.js';
-import { enqueuePush } from '../lib/queue.js';
-import { nets, pairwise, simplify, type Transfer } from './balances.js';
+import { enqueuePush, enqueuePushes, type PushJob } from '../lib/queue.js';
+import { pairwise, simplify, type Transfer } from './balances.js';
 
 /** The caller's member row in a group; 404 if the group's gone, 403 if they're not in it. */
 export async function memberOf(groupId: string, userId: string, db: Tx | typeof prisma = prisma) {
@@ -23,25 +23,79 @@ export async function passOwnership(db: Tx, groupId: string, fromMemberId: strin
     UPDATE group_members SET role = 'owner', seq = nextval('group_seq'), updated_at = now() WHERE id = ${heir.id}::uuid`;
 }
 
-/** Balances for a group: each member's net, and who should pay whom. */
+/**
+ * Balances for a group: each member's net and who should pay whom. Nets and the total are stored (see
+ * `recomputeBalances`), so simplified debts need no history; person-to-person debts still read it.
+ */
 export async function groupBalances(groupId: string, simplifyDebts: boolean) {
-  const [members, expenses, settles] = await Promise.all([
+  const [members, group] = await Promise.all([
     prisma.groupMember.findMany({ where: { groupId } }),
-    prisma.expense.findMany({ where: { groupId, deleted: false }, include: { payers: true, splits: true } }),
-    prisma.settlement.findMany({ where: { groupId, deleted: false } }),
+    prisma.group.findUniqueOrThrow({ where: { id: groupId }, select: { total: true } }),
   ]);
-  const ex = expenses.map((e) => ({
-    payers: e.payers.map((p) => ({ memberId: p.memberId, amount: Number(p.amount) })),
-    splits: e.splits.map((s) => ({ memberId: s.memberId, amount: Number(s.amount) })),
-  }));
-  const st = settles.map((s) => ({ from: s.fromMember, to: s.toMember, amount: Number(s.amount) }));
-  const net = nets(members.map((m) => m.id), ex, st);
-  const debts: Transfer[] = simplifyDebts ? simplify(net) : pairwise(ex, st);
+  const net = new Map(members.map((m) => [m.id, Number(m.net)]));
+  let debts: Transfer[];
+  if (simplifyDebts) {
+    debts = simplify(net);
+  } else {
+    const [expenses, settles] = await Promise.all([
+      prisma.expense.findMany({ where: { groupId, deleted: false }, include: { payers: true, splits: true } }),
+      prisma.settlement.findMany({ where: { groupId, deleted: false } }),
+    ]);
+    debts = pairwise(
+      expenses.map((e) => ({
+        payers: e.payers.map((p) => ({ memberId: p.memberId, amount: Number(p.amount) })),
+        splits: e.splits.map((s) => ({ memberId: s.memberId, amount: Number(s.amount) })),
+      })),
+      settles.map((s) => ({ from: s.fromMember, to: s.toMember, amount: Number(s.amount) })),
+    );
+  }
   return {
     members: members.map((m) => ({ memberId: m.id, name: m.name, userId: m.userId, net: net.get(m.id) ?? 0 })),
     debts,
-    total: ex.reduce((s, e) => s + e.splits.reduce((a, b) => a + b.amount, 0), 0),
+    total: Number(group.total),
   };
+}
+
+/**
+ * Adds up the group's expenses and settle-ups into each member's stored `net` and the group's `total`.
+ * Run in the same transaction as every change to them, so reading a balance never re-adds the history.
+ * A settle-up from A to B means A paid B: A goes up, B goes down.
+ */
+export async function recomputeBalances(db: Tx, groupId: string) {
+  await db.$executeRaw`
+    WITH flows AS (
+      SELECT p.member_id, p.amount AS v FROM expense_payers p JOIN expenses e ON e.id = p.expense_id
+        WHERE e.group_id = ${groupId}::uuid AND NOT e.deleted
+      UNION ALL SELECT s.member_id, -s.amount FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+        WHERE e.group_id = ${groupId}::uuid AND NOT e.deleted
+      UNION ALL SELECT from_member, amount FROM settlements WHERE group_id = ${groupId}::uuid AND NOT deleted
+      UNION ALL SELECT to_member, -amount FROM settlements WHERE group_id = ${groupId}::uuid AND NOT deleted
+    ), nets AS (SELECT member_id, SUM(v) AS net FROM flows GROUP BY member_id)
+    UPDATE group_members m SET net = COALESCE(n.net, 0)
+    FROM group_members g LEFT JOIN nets n ON n.member_id = g.id
+    WHERE g.group_id = ${groupId}::uuid AND m.id = g.id`;
+  await db.$executeRaw`
+    UPDATE groups SET total = COALESCE((
+      SELECT SUM(s.amount) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+      WHERE e.group_id = ${groupId}::uuid AND NOT e.deleted), 0)
+    WHERE id = ${groupId}::uuid`;
+}
+
+/** Pushes waiting for their transaction to commit (see `groupTransaction`). */
+const outbox = new WeakMap<object, PushJob[]>();
+
+/**
+ * A transaction for group changes. Pushes its events queue are sent only after it commits, so the
+ * transaction never waits on Redis and nobody hears about a change that was rolled back.
+ */
+export async function groupTransaction<T>(run: (tx: Tx) => Promise<T>): Promise<T> {
+  const jobs: PushJob[] = [];
+  const result = await prisma.$transaction(async (tx) => {
+    outbox.set(tx, jobs);
+    return run(tx);
+  });
+  await enqueuePushes(jobs);
+  return result;
 }
 
 /** Records something that happened and pushes it to everyone else in the group who has the app. */
@@ -59,14 +113,17 @@ export async function groupEvent(
     where: { groupId, leftAt: null, userId: { not: null, notIn: [actorId] } },
     select: { userId: true },
   });
-  await enqueuePush({
+  const job: PushJob = {
     userIds: others.map((o) => o.userId!).filter(Boolean),
     title: push.title,
     body: push.body,
     link: `veyamoney://group/${groupId}`,
     collapseId: `group-${groupId}`,
     topic: 'Groups',
-  });
+  };
+  const waiting = outbox.get(db);
+  if (waiting) waiting.push(job);
+  else await enqueuePush(job);
 }
 
 /** "₹1,234.50" from paise, Indian grouping. */

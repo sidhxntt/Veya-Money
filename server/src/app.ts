@@ -1,3 +1,4 @@
+import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -26,6 +27,9 @@ export function createApp() {
 
   app.use(helmet());
   app.use(cors({ origin: config.CORS_ORIGIN === '*' ? true : config.CORS_ORIGIN.split(',') }));
+  app.use(compression({
+    filter: (req, res) => !String(res.getHeader('content-type') ?? '').includes('text/event-stream') && compression.filter(req, res),
+  }));
   app.use(express.json({ limit: '1mb' }));
   if (!isTest) app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
 

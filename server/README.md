@@ -77,7 +77,8 @@ Other commands are listed by `make help`: `make test`, `make migration name=…`
 - **`Idempotency-Key` header**: on any write, the first response is stored for 24 hours and replayed for repeats.
 - **Errors** always look like `{ "error": { "code", "message", "details?" } }`. The `message` is written to show the user as-is.
 - **Auth**: a 15-minute access token (`Authorization: Bearer …`) plus a 60-day refresh token.
-  - Refresh tokens rotate. Reusing an old one signs out every device.
+  - Refresh tokens rotate on the same session row (the previous hash is kept). Reusing an old one signs out every device.
+  - A live session is remembered in Redis for a minute, so most requests skip the sessions table; ending a session forgets it at once.
   - Logging out or deleting the account cuts access off at once.
 
 ## Endpoints
@@ -132,6 +133,8 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `POST /v1/groups/:id/settlements` `{id, fromMember, toMember, amount, method?}`, `DELETE /v1/groups/:id/settlements/:sid`
 - `GET /v1/groups/:id/balances` → each member's net and who pays whom (simplified if the group has that on).
 - `GET /v1/groups/:id/changes?since=<cursor>`: everything that changed in the group, for offline sync.
+- `POST /v1/groups/changes` `{since: {groupId: cursor}}` → `{groups: {groupId: changes}}`: the same for several groups in one request (what the app uses). Groups you're not in are left out.
+- Each member's net and each group's total are stored and recomputed in the same transaction as every expense or settle-up change, so `GET /v1/groups` and simplified balances never re-add the history.
 - `GET /v1/groups/:id/activity`
 
 **Invites**
@@ -151,6 +154,7 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
   - `size` is the file's exact size in bytes, 1 byte to 10 MB. It's signed into the URL, so storage refuses a file of any other size.
 - `GET /v1/uploads/url?key=`: a 1-hour link to view a receipt. Works for your own receipts or ones in your groups.
 - `POST /v1/ai/chat` `{messages, context?}` → `{reply, actions}`.
+  - Through Anthropic's SDK (two automatic retries): effort `low` (short chat answers), `max_tokens` 2,000, and Anthropic's default fallback model (`fallbacks: "default"`) when the model declines; a declined question gets a plain reply.
   - `actions` are screens Claude offers a button for (`openGoals`, `openInvest`, …).
   - `POST /v1/ai/chat/stream` is the same but streamed: `event: text` many times, then `event: done` with the actions.
   - Needs `ANTHROPIC_API_KEY`. Limits per user: 60 requests an hour, and `AI_DAILY_TOKENS` tokens (in + out, default 200,000) a day, India time. Past the daily cap Wren answers `429 rate_limited` ("Wren has answered a lot today. Try again tomorrow.") until midnight IST.

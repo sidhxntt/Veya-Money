@@ -45,11 +45,13 @@ model User {
   @@map("users")
 }
 
-/// One row per signed-in device. The refresh token is stored hashed and rotated on every use.
+/// One row per signed-in device. The refresh token is stored hashed and rotated on every use; the one
+/// before it is kept too, so replaying an old token is spotted (and signs every device out).
 model Session {
-  id          String    @id @default(uuid()) @db.Uuid
-  userId      String    @map("user_id") @db.Uuid
-  refreshHash String    @unique @map("refresh_hash")
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  refreshHash  String    @unique @map("refresh_hash")
+  previousHash String?   @map("previous_hash")
   deviceName  String?   @map("device_name")
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
@@ -59,6 +61,7 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([previousHash])
   @@map("sessions")
 }
 
@@ -127,6 +130,8 @@ model Group {
   countInSpending Boolean  @default(true) @map("count_in_spending")
   hasKitty        Boolean  @default(false) @map("has_kitty")
   budget          BigInt?
+  /// What's been spent in the group (the sum of every split), kept up to date with each change.
+  total           BigInt   @default(0)
   /// Fields only the app reads (the card subtitle, who was there on which day…). Shape owned by the app.
   extra           Json     @default("{}")
   createdBy       String?  @map("created_by") @db.Uuid
@@ -157,6 +162,8 @@ model GroupMember {
   role      String    @default("member")
   /// App-owned details: the contact this member is, avatar, initials.
   extra     Json      @default("{}")
+  /// Paid minus owed, settle-ups included (positive: they're owed). Kept up to date with each change.
+  net       BigInt    @default(0)
   leftAt    DateTime? @map("left_at") @db.Timestamptz
   seq       BigInt    @default(dbgenerated("nextval('group_seq'::regclass)"))
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -169,7 +176,7 @@ model GroupMember {
   settlementsFrom Settlement[]   @relation("SettlementFrom")
   settlementsTo   Settlement[]   @relation("SettlementTo")
 
-  @@index([groupId])
+  @@index([groupId, seq])
   @@index([userId])
   @@map("group_members")
 }
@@ -200,6 +207,7 @@ model Expense {
   splits ExpenseSplit[]
 
   @@index([groupId, seq])
+  @@index([groupId, deleted, spentOn])
   @@map("expenses")
 }
 

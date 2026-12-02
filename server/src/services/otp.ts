@@ -1,10 +1,13 @@
 import { config, isProd } from '../config.js';
 import { prisma } from '../lib/db.js';
-import { badRequest, tooMany } from '../lib/errors.js';
+import { badRequest, tooMany, unavailable } from '../lib/errors.js';
 import { hashCode, newCode, OTP_MAX_ATTEMPTS, OTP_TTL_MS, sameHash, sendCode } from '../lib/otp.js';
 
 /** Sends a 6-digit code to a phone (5 an hour at most). Used for sign-in and for adding a number. */
 export async function requestOtp(phone: string) {
+  // The app signs in with Apple or Google. Live, codes would only be printed to the log, so don't send any
+  // (and don't let anyone run up this table) until an SMS provider is set.
+  if (isProd && config.OTP_PROVIDER === 'console') throw unavailable('Sign-in by text message is not available');
   const recent = await prisma.otpCode.count({ where: { phone, createdAt: { gt: new Date(Date.now() - 3600_000) } } });
   if (recent >= 5) throw tooMany('Too many codes sent to this number. Try again in an hour.');
   const code = newCode();

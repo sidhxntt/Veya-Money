@@ -103,6 +103,7 @@ final class SyncEngine {
                 return
             }
             phase = .ready
+            lastLoad = Date()
             AppLock.shared.follow(store.settings.faceID)
             watch()
             await Notifications.shared.setUp()
@@ -116,12 +117,17 @@ final class SyncEngine {
 
     /// Picks up what changed elsewhere (other devices, people in your groups). Saves first, so nothing
     /// made here in the last moment is lost when the store is refilled.
-    func refresh() async {
+    /// `ifStale`: coming back to the app. A load in the last 30 seconds is fresh enough, so it only saves.
+    func refresh(ifStale: Bool = false) async {
         guard loaded, phase != .loading else { return }
         saveTask?.cancel()
         await save()
+        if ifStale, phase == .ready, let lastLoad, lastLoad.timeIntervalSinceNow > -30 { return }
         await start()
     }
+
+    /// When the store was last filled from the server.
+    @ObservationIgnored private var lastLoad: Date?
 
     #if DEBUG
     /// Development only: the demo account the backend seeds (`make up`), through its phone sign-in and
@@ -317,9 +323,14 @@ final class SyncEngine {
             records = try await pullRecords()
             let groupList = try await api.send("GET", "/v1/groups")
             groupSummaries = groupList["groups"] as? [JSON] ?? []
+            // Every group's changes in one request, each from its own cursor.
+            let ids = groupSummaries.compactMap { $0["id"] as? String }
+            var since: JSON = [:]
+            for id in ids { since[id] = groupCache[id]?.cursor ?? 0 }
+            let changes = ids.isEmpty ? [:] : try await api.send("POST", "/v1/groups/changes", ["since": since])["groups"] as? [String: JSON] ?? [:]
             for summary in groupSummaries {
-                guard let id = summary["id"] as? String else { continue }
-                groupRows.append((summary, try await pullGroup(id)))
+                guard let id = summary["id"] as? String, let reply = changes[id] else { continue }
+                groupRows.append((summary, mergeGroup(id, reply)))
             }
             let listed = Set(groupRows.compactMap { $0.summary["id"] as? String })
             groupCache = groupCache.filter { listed.contains($0.key) }
@@ -600,9 +611,9 @@ final class SyncEngine {
     }
 
     /// A group as the server has it (the same shape as its /changes reply), asking only for what changed.
-    private func pullGroup(_ id: String) async throws -> JSON {
+    /// Adds a group's changes (the backend's /changes reply) to what's kept of it, and returns the whole group.
+    private func mergeGroup(_ id: String, _ reply: JSON) -> JSON {
         var cache = groupCache[id] ?? GroupCache()
-        let reply = try await api.send("GET", "/v1/groups/\(id)/changes?since=\(cache.cursor)")
         if let group = reply["group"] as? JSON { cache.group = group }
         for row in reply["members"] as? [JSON] ?? [] { if let key = row["id"] as? String { cache.members[key] = row } }
         for row in reply["expenses"] as? [JSON] ?? [] { if let key = row["id"] as? String { cache.expenses[key] = row } }

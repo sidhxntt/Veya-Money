@@ -5,6 +5,7 @@ import { prisma } from '../lib/db.js';
 import { exchangeAppleCode, revokeAppleToken, verifyAppleToken } from '../lib/apple.js';
 import { verifyGoogleToken } from '../lib/google.js';
 import { mergeAccounts } from '../services/merge.js';
+import { forgetSessions } from '../lib/sessionCache.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { normalisePhone } from '../lib/phone.js';
@@ -152,6 +153,7 @@ meRouter.delete('/', async (req, res) => {
   const account = await prisma.user.findUnique({ where: { id: userId }, select: { appleRefreshToken: true } });
   const appleToken = account?.appleRefreshToken ? unseal(account.appleRefreshToken) : null;
   if (appleToken) await revokeAppleToken(appleToken);
+  const sessions = await prisma.session.findMany({ where: { userId }, select: { id: true } });
   await prisma.$transaction(async (tx) => {
     const owned = await tx.groupMember.findMany({ where: { userId, role: 'owner', leftAt: null }, select: { id: true, groupId: true } });
     for (const m of owned) await passOwnership(tx, m.groupId, m.id);
@@ -161,6 +163,7 @@ meRouter.delete('/', async (req, res) => {
       WHERE user_id = ${userId}::uuid`;
     await tx.user.delete({ where: { id: userId } });
   });
+  await forgetSessions(sessions.map((s) => s.id));
   // After the account is gone, so a storage hiccup can't block deletion. Logged, not retried.
   await deletePrefix(`receipts/${userId}/`).catch((err) => logger.error({ err, userId }, 'deleting receipts failed'));
   res.json({ deleted: true });

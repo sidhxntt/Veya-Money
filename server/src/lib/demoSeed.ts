@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isProd, isTest } from '../config.js';
 import { prisma } from './db.js';
 import { logger } from './logger.js';
+import { recomputeBalances } from '../services/groups.js';
 
 /** Shape of prisma/seed-data.json. Money is whole paise, as everywhere on the server. */
 export interface SeedData {
@@ -110,6 +111,7 @@ export async function seedDemo(restore: boolean): Promise<string> {
         });
       }
       await tx.groupEvent.create({ data: { groupId: g.id, actorId: user.id, kind: 'group.created', payload: { name: g.name } } });
+      await recomputeBalances(tx, g.id);
     });
   }
 

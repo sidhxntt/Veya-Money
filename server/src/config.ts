@@ -10,6 +10,8 @@ const schema = z.object({
   CORS_ORIGIN: z.string().default('*'),
 
   DATABASE_URL: z.string().url(),
+  /** Connections each process keeps to Postgres (the API and the worker each have their own pool). */
+  DB_POOL_SIZE: z.coerce.number().int().min(1).max(100).default(10),
   /** Optional: without Redis, push and reminders are skipped (fine for tests). */
   REDIS_URL: z.string().url().optional(),
 

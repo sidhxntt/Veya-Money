@@ -23,7 +23,7 @@ describe('Wren', () => {
           { type: 'tool_use', name: 'open_screen', input: { screen: 'openGoals' } },
           { type: 'tool_use', name: 'open_screen', input: { screen: 'formatPhone' } },
         ],
-      }), { status: 200 });
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
     }));
     const s = await signIn();
     const res = await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(200);
@@ -31,6 +31,19 @@ describe('Wren', () => {
     expect(sent.model).toBe(config.AI_MODEL);
     expect(String(sent.system)).toContain('"Goa"');
     expect((sent.tools as { name: string }[])[0]!.name).toBe('open_screen');
+    // Short chat answers: low effort, room after thinking, Anthropic's fallback if the model declines.
+    expect(sent).toMatchObject({ max_tokens: 2000, output_config: { effort: 'low' }, fallbacks: 'default' });
+  });
+
+  it('answers plainly when Claude declines', async () => {
+    config.ANTHROPIC_API_KEY = 'test-key';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      content: [], stop_reason: 'refusal', usage: { input_tokens: 10, output_tokens: 0 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+    const s = await signIn();
+    const res = await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(200);
+    expect(res.body.actions).toEqual([]);
+    expect(res.body.reply).toContain("can't help");
   });
 
   it('streams text as it arrives, then the actions', async () => {
@@ -46,7 +59,7 @@ describe('Wren', () => {
       { type: 'message_stop' },
     ];
     const sse = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob([sse]).stream(), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob([sse]).stream(), { status: 200, headers: { 'content-type': 'text/event-stream' } })));
     const s = await signIn();
     const res = await api().post('/v1/ai/chat/stream').set(s.auth).send(ask).expect(200);
     expect(res.headers['content-type']).toContain('text/event-stream');
@@ -66,7 +79,7 @@ describe('Wren daily cap', () => {
   const usage = (userId: string) => prisma.aiUsage.findMany({ where: { userId } });
   const reply = (input: number, output: number) => vi.fn(async () => new Response(JSON.stringify({
     content: [{ type: 'text', text: 'Looking good.' }], usage: { input_tokens: input, output_tokens: output },
-  }), { status: 200 }));
+  }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
   it("counts each answer's tokens and stops for the day at the cap", async () => {
     config.ANTHROPIC_API_KEY = 'test-key';
@@ -104,7 +117,7 @@ describe('Wren daily cap', () => {
       { type: 'message_stop' },
     ];
     const sse = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob([sse]).stream(), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob([sse]).stream(), { status: 200, headers: { 'content-type': 'text/event-stream' } })));
     const s = await signIn();
     const res = await api().post('/v1/ai/chat/stream').set(s.auth).send(ask).expect(200);
     expect(res.text).toContain('event: done');

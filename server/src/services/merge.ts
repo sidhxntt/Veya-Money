@@ -2,6 +2,7 @@ import { prisma } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { copyPrefix, deletePrefix } from '../lib/s3.js';
+import { forgetSessions } from '../lib/sessionCache.js';
 
 /**
  * Merges the account `fromId` into `intoId`: someone who made two accounts (say one with Apple, one with
@@ -30,6 +31,7 @@ export async function mergeAccounts(intoId: string, fromId: string) {
   const fromPrefix = `receipts/${fromId}/`;
   const intoPrefix = `receipts/${intoId}/`;
   await copyPrefix(fromPrefix, intoPrefix);
+  const sessions = await prisma.session.findMany({ where: { userId: fromId }, select: { id: true } });
 
   await prisma.$transaction(async (tx) => {
     // Personal records: the account being kept wins where both have one.
@@ -81,6 +83,7 @@ export async function mergeAccounts(intoId: string, fromId: string) {
     await tx.user.delete({ where: { id: fromId } });
   });
 
+  await forgetSessions(sessions.map((s) => s.id));
   // After the merge, so a storage hiccup can't undo it. Logged, not retried.
   await deletePrefix(fromPrefix).catch((err) => logger.error({ err, fromId }, 'deleting merged receipts failed'));
   logger.info({ intoId, fromId }, 'accounts merged');

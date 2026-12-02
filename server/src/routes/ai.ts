@@ -1,3 +1,4 @@
+import Anthropic from '@anthropic-ai/sdk';
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -28,7 +29,7 @@ app's Invest tab, but never recommend specific funds, stocks or products, and ne
 suggest a SEBI-registered adviser for those.
 Always answer in text. When a screen in the app would help, also call open_screen once with it.`;
 
-const TOOLS = [{
+const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [{
   name: 'open_screen',
   description: 'Offer the user a button under your reply that opens a screen in the app.',
   input_schema: {
@@ -76,18 +77,38 @@ async function addUsage(userId: string, used: { input: number; output: number },
   }
 }
 
-async function request(userId: string, input: z.infer<typeof chatInput>, stream: boolean) {
+/** Models that take Anthropic's server-side fallback (`fallbacks: "default"`) on the Claude API. */
+const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-1']);
+
+/**
+ * Checks the request can go (key set, last turn is the user's, today's cap not reached) and builds it.
+ * Wren's answers are short chat replies: low effort keeps them quick and cheap, `max_tokens` leaves room
+ * for the reply after any thinking, and if the model declines, Anthropic's recommended fallback answers.
+ */
+async function prepare(userId: string, input: z.infer<typeof chatInput>) {
   if (!config.ANTHROPIC_API_KEY) throw unavailable('Wren is not set up on this server');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
   if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
   const system = input.context ? `${SYSTEM}\n\nThe user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}` : SYSTEM;
-  return fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: config.AI_MODEL, max_tokens: 600, system, messages: input.messages, tools: TOOLS, stream }),
-    signal: AbortSignal.timeout(45_000),
-  });
+  const fallback = FALLBACK_MODELS.has(config.AI_MODEL);
+  return {
+    model: config.AI_MODEL,
+    max_tokens: 2_000,
+    output_config: { effort: 'low' as const },
+    system,
+    messages: input.messages,
+    tools: TOOLS,
+    ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+  };
 }
+
+/** Retries overloads and rate limits itself (twice). Made per request so tests can swap `fetch`. */
+const anthropic = () => new Anthropic({
+  apiKey: config.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 45_000, fetch: (url, init) => globalThis.fetch(url, init),
+});
+
+/** What Wren says when the model (and its fallback) declines. */
+const DECLINED = "I can't help with that one. Ask me about your spending, plans, goals or groups.";
 
 /** Keeps only screens the app knows, once each. */
 function cleanActions(raw: unknown[]): AIActionName[] {
@@ -106,15 +127,19 @@ const FALLBACK = "Here's where to look.";
 /** One reply, all at once: `{ reply, actions }`. */
 aiRouter.post('/chat', aiLimiter, async (req, res) => {
   const userId = me(req);
-  const r = await request(userId, body(req, chatInput), false);
-  if (!r.ok) {
-    logger.warn({ status: r.status, body: await r.text().catch(() => '') }, 'anthropic error');
+  const params = await prepare(userId, body(req, chatInput));
+  let message: Anthropic.Beta.Messages.BetaMessage;
+  try {
+    message = await anthropic().beta.messages.create(params);
+  } catch (err) {
+    logger.warn({ err: err instanceof Anthropic.APIError ? { status: err.status, message: err.message } : err }, 'anthropic error');
     throw unavailable('Wren is busy. Try again in a moment.');
   }
-  const data = (await r.json()) as { content: { type: string; text?: string; name?: string; input?: unknown }[]; usage?: Usage };
-  await addUsage(userId, { input: data.usage?.input_tokens ?? 0, output: data.usage?.output_tokens ?? 0 }, false);
-  const reply = data.content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
-  const actions = cleanActions(data.content.filter((c) => c.type === 'tool_use' && c.name === 'open_screen').map((c) => c.input));
+  await addUsage(userId, { input: message.usage?.input_tokens ?? 0, output: message.usage?.output_tokens ?? 0 }, false);
+  if (message.stop_reason === 'refusal') return void res.json({ reply: DECLINED, actions: [] });
+  if (message.stop_reason === 'max_tokens') logger.warn({ userId }, 'wren reply hit max_tokens');
+  const reply = message.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('').trim();
+  const actions = cleanActions(message.content.flatMap((c) => (c.type === 'tool_use' && c.name === 'open_screen' ? [c.input] : [])));
   res.json({ reply: reply || (actions.length ? FALLBACK : ''), actions });
 });
 
@@ -125,9 +150,12 @@ aiRouter.post('/chat', aiLimiter, async (req, res) => {
  */
 aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   const userId = me(req);
-  const r = await request(userId, body(req, chatInput), true);
-  if (!r.ok || !r.body) {
-    logger.warn({ status: r.status, body: await r.text().catch(() => '') }, 'anthropic error');
+  const params = await prepare(userId, body(req, chatInput));
+  let stream: AsyncIterable<Anthropic.Beta.Messages.BetaRawMessageStreamEvent>;
+  try {
+    stream = await anthropic().beta.messages.create({ ...params, stream: true });
+  } catch (err) {
+    logger.warn({ err: err instanceof Anthropic.APIError ? { status: err.status, message: err.message } : err }, 'anthropic error');
     throw unavailable('Wren is busy. Try again in a moment.');
   }
   res.status(200).set({ 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -137,28 +165,33 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   // Tool calls arrive as JSON in pieces, per content block.
   const toolJson = new Map<number, string>();
   let wroteText = false;
+  let declined = false;
   // Input tokens come with message_start; message_delta carries the running output total.
   const used = { input: 0, output: 0 };
   try {
-    for await (const event of anthropicEvents(r.body)) {
+    for await (const event of stream) {
       if (event.type === 'message_start') {
         used.input = event.message?.usage?.input_tokens ?? used.input;
         used.output = event.message?.usage?.output_tokens ?? used.output;
       } else if (event.type === 'message_delta') {
         used.input = event.usage?.input_tokens ?? used.input;
         used.output = event.usage?.output_tokens ?? used.output;
-      } else if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
-        toolJson.set(event.index ?? 0, '');
+        if (event.delta.stop_reason === 'refusal') declined = true;
+      } else if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
+        toolJson.set(event.index, '');
       } else if (event.type === 'content_block_delta') {
-        if (event.delta?.type === 'text_delta' && event.delta.text) {
+        if (event.delta.type === 'text_delta' && event.delta.text) {
           wroteText = true;
           send('text', { text: event.delta.text });
-        } else if (event.delta?.type === 'input_json_delta' && toolJson.has(event.index ?? 0)) {
-          toolJson.set(event.index ?? 0, toolJson.get(event.index ?? 0)! + (event.delta.partial_json ?? ''));
+        } else if (event.delta.type === 'input_json_delta' && toolJson.has(event.index)) {
+          toolJson.set(event.index, toolJson.get(event.index)! + event.delta.partial_json);
         }
-      } else if (event.type === 'error') {
-        throw new Error(event.error?.message ?? 'stream error');
       }
+    }
+    if (declined && !wroteText) {
+      send('text', { text: DECLINED });
+      send('done', { actions: [] });
+      return;
     }
     const actions = cleanActions([...toolJson.values()].map((json) => { try { return JSON.parse(json); } catch { return null; } }));
     if (!wroteText && actions.length) send('text', { text: FALLBACK });
@@ -171,35 +204,3 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
     res.end();
   }
 });
-
-interface Usage { input_tokens?: number; output_tokens?: number }
-
-interface StreamEvent {
-  type: string;
-  index?: number;
-  content_block?: { type: string };
-  delta?: { type: string; text?: string; partial_json?: string };
-  /** On message_start. */
-  message?: { usage?: Usage };
-  /** On message_delta: totals so far. */
-  usage?: Usage;
-  error?: { message?: string };
-}
-
-/** Reads Anthropic's server-sent events into objects. */
-export async function* anthropicEvents(stream: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let split: number;
-    while ((split = buffer.indexOf('\n\n')) !== -1) {
-      const block = buffer.slice(0, split);
-      buffer = buffer.slice(split + 2);
-      const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
-      if (!data) continue;
-      try { yield JSON.parse(data) as StreamEvent; } catch { /* keep-alive or partial line */ }
-    }
-  }
-}
-

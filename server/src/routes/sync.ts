@@ -57,33 +57,49 @@ syncRouter.post('/push', async (req, res) => {
     if (!ok.success) throw badRequest(`changes[${i}] (${c.entity}) is not valid`, ok.error.flatten());
   });
 
-  const applied: { entity: string; id: string; version: number }[] = [];
+  const key = (c: { entity: string; id: string }) => `${c.entity}/${c.id}`;
   const conflicts: { entity: string; id: string; server: unknown }[] = [];
+  const versions = new Map<string, number>();
+  let toApply: typeof changes = [];
 
+  // One read for the versions it checks, one write for the whole batch (not a round trip per change).
   await prisma.$transaction(async (tx) => {
-    for (const c of changes) {
-      if (c.baseVersion !== undefined) {
-        const current = await tx.record.findUnique({ where: { userId_entity_id: { userId, entity: c.entity, id: c.id } } });
-        if (current && current.version !== c.baseVersion) {
-          conflicts.push({ entity: c.entity, id: c.id, server: { data: current.data, deleted: current.deleted, version: current.version } });
-          continue;
-        }
+    const checked = changes.filter((c) => c.baseVersion !== undefined);
+    const current = checked.length === 0 ? [] : await tx.$queryRaw<{ entity: string; id: string; data: unknown; deleted: boolean; version: number }[]>`
+      SELECT r.entity, r.id, r.data, r.deleted, r.version FROM records r
+      JOIN unnest(${checked.map((c) => c.entity)}::text[], ${checked.map((c) => c.id)}::text[]) AS k(entity, id)
+        ON r.entity = k.entity AND r.id = k.id
+      WHERE r.user_id = ${userId}::uuid`;
+    const onServer = new Map(current.map((r) => [key(r), r]));
+    toApply = changes.filter((c) => {
+      const server = c.baseVersion === undefined ? undefined : onServer.get(key(c));
+      if (server && server.version !== c.baseVersion) {
+        conflicts.push({ entity: c.entity, id: c.id, server: { data: server.data, deleted: server.deleted, version: server.version } });
+        return false;
       }
-      const deleted = c.op === 'delete';
-      const data = JSON.stringify(deleted ? {} : c.data);
-      const [row] = await tx.$queryRaw<{ version: number }[]>`
-        INSERT INTO records (user_id, entity, id, data, deleted)
-        VALUES (${userId}::uuid, ${c.entity}, ${c.id}, ${data}::jsonb, ${deleted})
-        ON CONFLICT (user_id, entity, id) DO UPDATE SET
-          data = CASE WHEN EXCLUDED.deleted THEN records.data ELSE EXCLUDED.data END,
-          deleted = EXCLUDED.deleted,
-          version = records.version + 1,
-          seq = nextval('records_seq'),
-          updated_at = now()
-        RETURNING version`;
-      applied.push({ entity: c.entity, id: c.id, version: row!.version });
-    }
+      return true;
+    });
+    if (toApply.length === 0) return;
+
+    // The same record twice in one push: the later change wins (one row can only change once per statement).
+    const latest = [...new Map(toApply.map((c) => [key(c), c])).values()];
+    const rows = await tx.$queryRaw<{ entity: string; id: string; version: number }[]>`
+      INSERT INTO records (user_id, entity, id, data, deleted)
+      SELECT ${userId}::uuid, k.entity, k.id, k.data::jsonb, k.deleted
+      FROM unnest(
+        ${latest.map((c) => c.entity)}::text[], ${latest.map((c) => c.id)}::text[],
+        ${latest.map((c) => JSON.stringify(c.op === 'delete' ? {} : c.data))}::text[], ${latest.map((c) => c.op === 'delete')}::boolean[]
+      ) AS k(entity, id, data, deleted)
+      ON CONFLICT (user_id, entity, id) DO UPDATE SET
+        data = CASE WHEN EXCLUDED.deleted THEN records.data ELSE EXCLUDED.data END,
+        deleted = EXCLUDED.deleted,
+        version = records.version + 1,
+        seq = nextval('records_seq'),
+        updated_at = now()
+      RETURNING entity, id, version`;
+    for (const row of rows) versions.set(key(row), row.version);
   });
 
+  const applied = toApply.map((c) => ({ entity: c.entity, id: c.id, version: versions.get(key(c))! }));
   res.json({ applied, conflicts });
 });

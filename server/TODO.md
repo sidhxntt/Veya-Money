@@ -60,6 +60,19 @@ stay on the server, unused.
 - [x] **Wren** (`Store/WrenServer.swift`): questions the phone can't answer go to `/v1/ai/chat` with a compact `context` (spending by category, budgets, goals, bills, EMIs, incomes, group balances; never messages). The reply's first action shows as its button (`openInvest` added). Offline, or with no key (503), the phone's own answer stands. Answers that need the key start working once it's in.
   - [x] The in-app Privacy Policy (and the website's) says what the summary holds and that Claude, by Anthropic, writes those answers.
 
+## Performance (done, Dec 2026)
+
+- Wren on Anthropic's SDK with effort `low`, `max_tokens` 2,000, default fallback and a plain reply when it declines.
+- Refresh tokens rotate on one session row; live sessions cached in Redis for a minute.
+- Sync push writes a batch in one statement; group pushes are queued after their transaction commits.
+- Members' nets and group totals stored (`group_members.net`, `groups.total`); `GET /v1/groups` is one query.
+- `POST /v1/groups/changes` for every group at once; the app uses it and skips a reload within 30 s of the last.
+- gzip responses (not Wren's stream), indexes for the change feed and expense list, `DB_POOL_SIZE`.
+- Rate limits shared through Redis; `Idempotency-Key` claimed before the write runs.
+- Daily reminders filtered by due day in SQL and queued in bulk; cleanup drops Wren usage after 90 days and group activity after a year.
+- Texted sign-in codes are switched off in production until an SMS provider is set.
+- Not done, on purpose: splitting the `settings` record (it's about 2 KB) and a commit-order sync cursor (the daily full pull is cheap with gzip).
+
 ## 4. Going live (parked)
 
 - [ ] Hosting for the API and worker, managed Postgres and Redis, and S3 in ap-south-1. Set `NODE_ENV=production` and a real `JWT_SECRET`.

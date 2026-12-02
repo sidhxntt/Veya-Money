@@ -1,5 +1,5 @@
 import { prisma } from '../lib/db.js';
-import { enqueuePush } from '../lib/queue.js';
+import { enqueuePushes } from '../lib/queue.js';
 import { inr } from '../services/groups.js';
 
 const DAY = 24 * 3600_000;
@@ -28,27 +28,28 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
   const today = istDate(now, 0);
   const soon = istDate(now, 3);
 
+  // Only bills and EMIs whose due day lands today or in 3 days: a bill due on the 31st falls on the
+  // last day of a shorter month, so on that day every later due day counts too.
+  const days = new Set<string>();
+  for (const date of [today, soon]) {
+    const last = daysIn(date.y, date.m);
+    for (let d = date.d; d <= (date.d === last ? 31 : date.d); d++) days.add(String(d));
+  }
+
   const due: Due[] = [];
-  let after: { userId: string; entity: string; id: string } | undefined;
+  let after = { userId: '00000000-0000-0000-0000-000000000000', entity: '', id: '' };
   for (;;) {
-    // Rows after the last one seen. A plain filter, not Prisma's `cursor`, so it still works if that
-    // row is removed mid-run (an account deleted while this runs).
-    const past = after && {
-      OR: [
-        { userId: { gt: after.userId } },
-        { userId: after.userId, entity: { gt: after.entity } },
-        { userId: after.userId, entity: after.entity, id: { gt: after.id } },
-      ],
-    };
-    const rows = await prisma.record.findMany({
-      where: { entity: { in: ['bill', 'emi'] }, deleted: false, ...past },
-      select: { userId: true, entity: true, id: true, data: true },
-      orderBy: [{ userId: 'asc' }, { entity: 'asc' }, { id: 'asc' }],
-      take: pageSize,
-    });
+    // A page at a time in primary-key order, after the last row seen (still right if that row is deleted mid-run).
+    const rows = await prisma.$queryRaw<{ userId: string; entity: string; id: string; data: Record<string, unknown> }[]>`
+      SELECT user_id AS "userId", entity, id, data FROM records
+      WHERE entity IN ('bill', 'emi') AND NOT deleted
+        AND (CASE WHEN entity = 'bill' THEN data->>'due' ELSE data->>'day' END) = ANY(${[...days]}::text[])
+        AND (user_id, entity, id) > (${after.userId}::uuid, ${after.entity}, ${after.id})
+      ORDER BY user_id, entity, id
+      LIMIT ${pageSize}`;
 
     for (const r of rows) {
-      const data = r.data as Record<string, unknown>;
+      const data = r.data;
       const day = Number(r.entity === 'bill' ? data.due : data.day);
       const paid = r.entity === 'bill' ? data.paid === true : data.paidThisMonth === true;
       if (!Number.isInteger(day) || paid) continue;
@@ -63,15 +64,13 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
     after = { userId: last.userId, entity: last.entity, id: last.id };
   }
 
-  for (const d of due) {
-    await enqueuePush({
-      userIds: [d.userId],
-      title: d.when === 'today' ? `${d.name} is due today` : `${d.name} is due in 3 days`,
-      body: `${inr(d.amount)} · tap to mark it paid`,
-      link: 'veyamoney://bills',
-      collapseId: `bill-${d.id}`,
-      topic: 'Bills',
-    });
-  }
+  await enqueuePushes(due.map((d) => ({
+    userIds: [d.userId],
+    title: d.when === 'today' ? `${d.name} is due today` : `${d.name} is due in 3 days`,
+    body: `${inr(d.amount)} · tap to mark it paid`,
+    link: 'veyamoney://bills',
+    collapseId: `bill-${d.id}`,
+    topic: 'Bills' as const,
+  })));
   return due;
 }

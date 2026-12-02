@@ -12,6 +12,7 @@ import { newRefreshToken, sha256, signAccessToken } from '../lib/tokens.js';
 import { body } from '../lib/validate.js';
 import { me, requireAuth } from '../middleware/auth.js';
 import { authLimiter } from '../middleware/rateLimit.js';
+import { forgetSessions } from '../lib/sessionCache.js';
 import { publicUser } from './me.js';
 
 export const authRouter = Router();
@@ -102,23 +103,24 @@ authRouter.post('/google', async (req, res) => {
 /** Swaps a refresh token for a new pair. Reusing an old refresh token signs out every device. */
 authRouter.post('/refresh', async (req, res) => {
   const { refreshToken } = body(req, z.object({ refreshToken: z.string().min(20) }));
-  const session = await prisma.session.findUnique({ where: { refreshHash: sha256(refreshToken) } });
+  const hash = sha256(refreshToken);
+  const session = await prisma.session.findFirst({ where: { OR: [{ refreshHash: hash }, { previousHash: hash }] } });
   if (!session) throw unauthorized();
-  if (session.revokedAt) {
-    // Someone is replaying an old token: assume it was stolen.
+  // The token before the current one, or a session that was ended: someone is replaying an old token,
+  // so assume it was stolen and sign out every device.
+  if (session.revokedAt || session.previousHash === hash) {
+    const live = await prisma.session.findMany({ where: { userId: session.userId, revokedAt: null }, select: { id: true } });
     await prisma.session.updateMany({ where: { userId: session.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    await forgetSessions(live.map((s) => s.id));
     throw unauthorized('Signed out for safety. Sign in again.');
   }
   if (session.expiresAt < new Date()) throw unauthorized('Session expired');
 
+  // Rotate on the same row; the old hash stays as `previousHash` so a replay of it is spotted.
   const next = newRefreshToken();
   await prisma.session.update({
     where: { id: session.id },
-    data: { refreshHash: sha256(next), expiresAt: new Date(Date.now() + refreshTtlMs()) },
-  });
-  // Keep the old hash around as revoked, so a replay is spotted.
-  await prisma.session.create({
-    data: { userId: session.userId, refreshHash: sha256(refreshToken), deviceName: session.deviceName, expiresAt: session.expiresAt, revokedAt: new Date() },
+    data: { refreshHash: sha256(next), previousHash: hash, expiresAt: new Date(Date.now() + refreshTtlMs()) },
   });
   res.json({ accessToken: await signAccessToken(session.userId, session.id), refreshToken: next, expiresIn: config.ACCESS_TOKEN_TTL_SECONDS });
 });
@@ -126,6 +128,7 @@ authRouter.post('/refresh', async (req, res) => {
 authRouter.post('/logout', requireAuth, async (req, res) => {
   const { deviceToken } = body(req, z.object({ deviceToken: z.string().optional() }).default({}));
   await prisma.session.updateMany({ where: { id: req.sessionId, userId: me(req) }, data: { revokedAt: new Date() } });
+  await forgetSessions([req.sessionId!]);
   if (deviceToken) await prisma.device.deleteMany({ where: { token: deviceToken, userId: me(req) } });
   res.json({ ok: true });
 });
