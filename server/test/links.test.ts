@@ -11,21 +11,21 @@ describe('invite links', () => {
     config.APPLE_TEAM_ID = 'NQ55M2U74M';
     const res = await api().get('/.well-known/apple-app-site-association').expect(200);
     expect(res.headers['content-type']).toContain('application/json');
-    expect(JSON.parse(res.text).applinks.details[0].appIDs).toEqual(['NQ55M2U74M.com.invytt.finance']);
+    expect(JSON.parse(res.text).applinks.details[0].appIDs).toEqual(['NQ55M2U74M.in.veyastudio.veyamoney']);
   });
 
   it('gives an https link when the domain is set, and a page for people without the app', async () => {
-    config.APP_LINK_DOMAIN = 'finance.example.in';
+    config.APP_LINK_DOMAIN = 'veyamoney.example.in';
     const s = await signIn();
     const gid = uuid();
     await api().post('/v1/groups').set(s.auth).send({ id: gid, myMemberId: uuid(), name: 'Goa <trip>' }).expect(201);
     const inv = await api().post(`/v1/groups/${gid}/invites`).set(s.auth).expect(201);
-    expect(inv.body.url).toBe(`https://finance.example.in/invite/${inv.body.code}`);
+    expect(inv.body.url).toBe(`https://veyamoney.example.in/invite/${inv.body.code}`);
 
     const page = await api().get(`/invite/${inv.body.code}`).expect(200);
     expect(page.headers['content-type']).toContain('text/html');
     expect(page.text).toContain('Join Goa &lt;trip&gt; on Veya Money');
-    expect(page.text).toContain(`finance://invite/${inv.body.code}`);
+    expect(page.text).toContain(`veyamoney://invite/${inv.body.code}`);
     const gone = await api().get('/invite/NOPE2345').expect(200);
     expect(gone.text).toContain('This invite has expired');
   });

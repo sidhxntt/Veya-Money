@@ -1,1 +1,3 @@
 /legal/*  /index.html  200
+# Group invites for people without the app (with it, iOS opens the app instead).
+/invite/*  /invite.html  200

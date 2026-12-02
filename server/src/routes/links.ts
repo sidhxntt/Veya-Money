@@ -50,6 +50,6 @@ linksRouter.get('/invite/:code', async (req, res) => {
   .chip{display:inline-block;margin-bottom:14px;padding:4px 12px;border-radius:999px;background:#C8F169;border:2px solid #15171A;font-weight:800;font-size:13px}
 </style></head>
 <body><div class="card"><span class="chip">Veya Money</span><h1>${escape(title)}</h1><p>${body}</p>
-${live ? `<a class="btn" href="finance://invite/${code}">Open in Veya Money</a>${store}` : ''}
+${live ? `<a class="btn" href="veyamoney://invite/${code}">Open in Veya Money</a>${store}` : ''}
 </div></body></html>`);
 });

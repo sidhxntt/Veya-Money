@@ -24,20 +24,20 @@ const schema = z.object({
   MSG91_AUTH_KEY: z.string().optional(),
   MSG91_TEMPLATE_ID: z.string().optional(),
 
-  APPLE_BUNDLE_ID: z.string().default('com.invytt.finance'),
+  APPLE_BUNDLE_ID: z.string().default('in.veyastudio.veyamoney'),
   /** Your Apple Developer team id. Used for Sign in with Apple's client secret and the app-links file. */
   APPLE_TEAM_ID: z.string().optional(),
   /** A "Sign in with Apple" key (.p8): lets the server swap Apple's one-time code and revoke on delete. */
   APPLE_SIGNIN_KEY_ID: z.string().optional(),
   APPLE_SIGNIN_KEY: z.string().optional(),
   APPLE_SIGNIN_KEY_PATH: z.string().optional(),
-  /** Require the hashed nonce on Apple sign-in. TODO(apple-nonce): turn on once the app sends one. */
-  APPLE_REQUIRE_NONCE: bool.default('false'),
+  /** Require the hashed nonce on Apple sign-in (the app always sends one). */
+  APPLE_REQUIRE_NONCE: bool.default('true'),
 
   /** Google OAuth client ids allowed to sign in (the iOS client id), comma-separated. */
   GOOGLE_CLIENT_IDS: z.string().optional(),
 
-  /** The https domain invite links live on, e.g. finance.invytt.com. Needs the AASA file served there. */
+  /** The https domain invite links live on, e.g. money.veyastudio.in. Needs the AASA file served there. */
   APP_LINK_DOMAIN: z.string().optional(),
   /** Where the invite page sends people who don't have the app yet. */
   APP_STORE_URL: z.string().url().optional(),
@@ -56,12 +56,14 @@ const schema = z.object({
   /** What the phone uses to reach storage (differs from S3_ENDPOINT inside Docker). */
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default('ap-south-1'),
-  S3_BUCKET: z.string().default('finance-receipts'),
+  S3_BUCKET: z.string().default('veyamoney-receipts'),
   S3_ACCESS_KEY: z.string().optional(),
   S3_SECRET_KEY: z.string().optional(),
 
   ANTHROPIC_API_KEY: z.string().optional(),
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
+  /** Wren tokens (in + out) one person can use per day, India time. */
+  AI_DAILY_TOKENS: z.coerce.number().int().positive().default(200_000),
 });
 
 // Treat `FOO=` as unset, so an empty line in .env or compose doesn't fail validation.

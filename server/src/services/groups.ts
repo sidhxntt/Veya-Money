@@ -63,7 +63,7 @@ export async function groupEvent(
     userIds: others.map((o) => o.userId!).filter(Boolean),
     title: push.title,
     body: push.body,
-    link: `finance://group/${groupId}`,
+    link: `veyamoney://group/${groupId}`,
     collapseId: `group-${groupId}`,
     topic: 'Groups',
   });

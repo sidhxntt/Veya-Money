@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma, type Tx } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { body, day, paise, query, uuid } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
+import { inviteLimiter } from '../middleware/rateLimit.js';
 import { groupBalances, groupEvent, inr, memberOf, passOwnership } from '../services/groups.js';
 import { inviteUrl } from './links.js';
 
@@ -198,25 +199,40 @@ groupsRouter.post('/:groupId/members', async (req, res) => {
 groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
   const userId = me(req);
   const { groupId, memberId } = req.params as { groupId: string; memberId: string };
-  await memberOf(groupId, userId);
+  const { member: actor } = await memberOf(groupId, userId);
   const input = body(req, z.object({ name: z.string().trim().min(1).max(60), phone: z.string().nullable(), upi: z.string().nullable(), extra }).partial());
   const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId } });
   if (!target) throw notFound('Member not found');
   if (target.userId && target.userId !== userId) throw forbidden('People with the app edit their own details');
+  // Settle-ups pay to these, so on someone else's row only the owner can change them. Sending the same value is fine.
+  if (target.userId !== userId && actor.role !== 'owner') {
+    const changed = (next: string | null | undefined, now: string | null) => next !== undefined && (next || null) !== (now || null);
+    if (changed(input.upi, target.upi) || changed(input.phone, target.phone)) {
+      throw forbidden("Only the group's owner can change someone's UPI ID or phone number");
+    }
+  }
   const member = await prisma.groupMember.update({ where: { id: memberId }, data: { ...input, extra: input.extra as object | undefined } });
   await bump(prisma, 'group_members', memberId);
   res.json({ member: memberShape(member) });
 });
 
 /**
- * Removes someone (or yourself, via /leave). Their balance has to be settled first. Only the owner
- * can leave as the owner; when they do, the longest-standing member with the app takes over.
+ * Removes someone (or yourself, via /leave). Their balance has to be settled first.
+ * - The owner can remove anyone else. When the owner leaves, the longest-standing member with the app takes over.
+ * - Anyone can remove people without the app: guests, the kitty, people who haven't joined yet.
+ * - Someone with the app is removed only by the owner, or leaves themselves.
  */
-async function removeMember(groupId: string, memberId: string, actorId: string) {
+async function removeMember(groupId: string, memberId: string, actorId: string, leaving = false) {
   const { group, member: actor } = await memberOf(groupId, actorId);
   const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
   if (!target) throw notFound('Member not found');
-  if (target.role === 'owner' && target.id !== actor.id) throw forbidden("You can't remove the person who made the group");
+  if (target.id === actor.id) {
+    if (!leaving && actor.role === 'owner') throw badRequest('To leave the group, use Leave group');
+  } else if (target.role === 'owner') {
+    throw forbidden("You can't remove the person who made the group");
+  } else if (actor.role !== 'owner' && target.userId !== null) {
+    throw forbidden("Only the group's owner can remove someone who has the app");
+  }
   const balances = await groupBalances(groupId, group.simplifyDebts);
   const net = balances.members.find((m) => m.memberId === memberId)?.net ?? 0;
   if (net !== 0) throw conflict(`Settle up first: ${net > 0 ? 'they are owed' : 'they owe'} ${inr(Math.abs(net))}`, { net });
@@ -237,7 +253,7 @@ groupsRouter.delete('/:groupId/members/:memberId', async (req, res) => {
 groupsRouter.post('/:groupId/leave', async (req, res) => {
   const groupId = req.params.groupId!;
   const { member } = await memberOf(groupId, me(req));
-  await removeMember(groupId, member.id, me(req));
+  await removeMember(groupId, member.id, me(req), true);
   res.json({ left: true });
 });
 
@@ -275,6 +291,15 @@ async function checkFlows(groupId: string, e: z.infer<typeof expenseInput>, alre
   if (new Set(e.splits.map((p) => p.memberId)).size !== e.splits.length) throw badRequest('Someone is listed twice in the split');
 }
 
+/**
+ * A receipt on an expense must be one you uploaded (under `receipts/<your id>/`), or the one
+ * already on it when editing. Otherwise anyone could attach, and then view, someone else's file.
+ */
+function checkReceipt(key: string | null | undefined, userId: string, current: string | null = null) {
+  if (!key || key === current || key.startsWith(`receipts/${userId}/`)) return;
+  throw badRequest("That receipt wasn't uploaded by you. Add the photo again.");
+}
+
 groupsRouter.get('/:groupId/expenses', async (req, res) => {
   const groupId = req.params.groupId!;
   await memberOf(groupId, me(req));
@@ -303,6 +328,7 @@ groupsRouter.post('/:groupId/expenses', async (req, res) => {
     if (existing.groupId !== groupId) throw conflict('That expense id belongs to another group');
     return res.status(200).json({ expense: expenseShape(existing) });
   }
+  checkReceipt(input.receiptKey, userId);
   await checkFlows(groupId, input);
 
   await prisma.$transaction(async (tx) => {
@@ -332,6 +358,7 @@ groupsRouter.patch('/:groupId/expenses/:expenseId', async (req, res) => {
   if (input.baseVersion !== undefined && input.baseVersion !== current.version) {
     throw conflict('Someone else changed this expense', { server: expenseShape(current) });
   }
+  checkReceipt(input.receiptKey, userId, current.receiptKey);
   await checkFlows(groupId, input, [...current.payers, ...current.splits].map((f) => f.memberId));
 
   await prisma.$transaction(async (tx) => {
@@ -467,7 +494,8 @@ groupsRouter.get('/:groupId/activity', async (req, res) => {
 // ---------------------------------------------------------------- invites
 
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const inviteCode = () => Array.from({ length: 8 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join('');
+/** 8 characters from a crypto-strong source, so codes can't be guessed from earlier ones. */
+export const inviteCode = () => Array.from({ length: 8 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join('');
 
 groupsRouter.post('/:groupId/invites', async (req, res) => {
   const userId = me(req);
@@ -477,7 +505,7 @@ groupsRouter.post('/:groupId/invites', async (req, res) => {
     data: { code: inviteCode(), groupId, createdBy: userId, expiresAt: new Date(Date.now() + 14 * 24 * 3600_000) },
   });
   // `url` is the one to share (opens the app, or a web page without it); null until APP_LINK_DOMAIN is set.
-  res.status(201).json({ code: invite.code, link: `finance://invite/${invite.code}`, url: inviteUrl(invite.code), expiresAt: invite.expiresAt });
+  res.status(201).json({ code: invite.code, link: `veyamoney://invite/${invite.code}`, url: inviteUrl(invite.code), expiresAt: invite.expiresAt });
 });
 
 export const invitesRouter = Router();
@@ -493,8 +521,8 @@ async function liveInvite(code: string) {
 }
 
 /** What the invite is for, and which unclaimed member you might be. */
-invitesRouter.get('/:code', async (req, res) => {
-  const invite = await liveInvite(req.params.code!);
+invitesRouter.get('/:code', inviteLimiter, async (req, res) => {
+  const invite = await liveInvite((req.params as { code: string }).code);
   const members = await prisma.groupMember.findMany({ where: { groupId: invite.groupId, leftAt: null, role: { notIn: UNCLAIMABLE } } });
   res.json({
     group: { id: invite.group.id, name: invite.group.name, colorIndex: invite.group.colorIndex },
@@ -504,9 +532,9 @@ invitesRouter.get('/:code', async (req, res) => {
 });
 
 /** Join the group: claim an existing member ("I'm Rohan") or join as someone new. */
-invitesRouter.post('/:code/accept', async (req, res) => {
+invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
   const userId = me(req);
-  const invite = await liveInvite(req.params.code!);
+  const invite = await liveInvite((req.params as { code: string }).code);
   const { memberId } = body(req, z.object({ memberId: uuid.optional() }).default({}));
   const groupId = invite.groupId;
   const already = await prisma.groupMember.findFirst({ where: { groupId, userId, leftAt: null } });

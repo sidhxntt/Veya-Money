@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
+import { prisma } from '../src/lib/db.js';
 import { api, signIn } from './helpers.js';
 
 const saved = { ...config };
@@ -58,5 +59,65 @@ describe('Wren', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('overloaded', { status: 529 })));
     const s = await signIn();
     await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(503);
+  });
+});
+
+describe('Wren daily cap', () => {
+  const usage = (userId: string) => prisma.aiUsage.findMany({ where: { userId } });
+  const reply = (input: number, output: number) => vi.fn(async () => new Response(JSON.stringify({
+    content: [{ type: 'text', text: 'Looking good.' }], usage: { input_tokens: input, output_tokens: output },
+  }), { status: 200 }));
+
+  it("counts each answer's tokens and stops for the day at the cap", async () => {
+    config.ANTHROPIC_API_KEY = 'test-key';
+    config.AI_DAILY_TOKENS = 2_000;
+    const fetch = reply(700, 400);
+    vi.stubGlobal('fetch', fetch);
+    const s = await signIn();
+
+    await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(200);
+    expect(await usage(s.userId)).toEqual([expect.objectContaining({ inputTokens: 700, outputTokens: 400 })]);
+    await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(200);
+    const [row] = await usage(s.userId);
+    expect(row).toMatchObject({ inputTokens: 1_400, outputTokens: 800 });
+    // Today's date in India.
+    expect(row!.day.toISOString().slice(0, 10)).toBe(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10));
+
+    // 2,200 used ≥ 2,000: no more calls to Anthropic today, streamed or not.
+    const capped = await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(429);
+    expect(capped.body.error).toEqual({ code: 'rate_limited', message: 'Wren has answered a lot today. Try again tomorrow.' });
+    await api().post('/v1/ai/chat/stream').set(s.auth).send(ask).expect(429);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // Someone else still has their own allowance.
+    const other = await signIn();
+    await api().post('/v1/ai/chat').set(other.auth).send(ask).expect(200);
+  });
+
+  it('counts streamed answers from message_start and message_delta', async () => {
+    config.ANTHROPIC_API_KEY = 'test-key';
+    const events = [
+      { type: 'message_start', message: { usage: { input_tokens: 1_234, output_tokens: 1 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'On track.' } },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 56 } },
+      { type: 'message_stop' },
+    ];
+    const sse = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob([sse]).stream(), { status: 200 })));
+    const s = await signIn();
+    const res = await api().post('/v1/ai/chat/stream').set(s.auth).send(ask).expect(200);
+    expect(res.text).toContain('event: done');
+    expect(await usage(s.userId)).toEqual([expect.objectContaining({ inputTokens: 1_234, outputTokens: 56 })]);
+  });
+
+  it('goes when the account is deleted', async () => {
+    config.ANTHROPIC_API_KEY = 'test-key';
+    vi.stubGlobal('fetch', reply(10, 5));
+    const s = await signIn();
+    await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(200);
+    expect(await usage(s.userId)).toHaveLength(1);
+    await api().delete('/v1/me').set(s.auth).expect(200);
+    expect(await usage(s.userId)).toHaveLength(0);
   });
 });

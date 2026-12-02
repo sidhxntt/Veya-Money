@@ -5,13 +5,13 @@ x-app: &app
   build: { context: ., target: dev }
   env_file: .env
   environment: &app-env
-    DATABASE_URL: postgres://finance:finance@postgres:5432/finance
+    DATABASE_URL: postgres://veyamoney:veyamoney@postgres:5432/veyamoney
     REDIS_URL: redis://redis:6379
     S3_ENDPOINT: http://minio:9000
     # What the phone uses to reach MinIO. Simulator: localhost. A real iPhone: your Mac's LAN IP.
     S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
-    S3_ACCESS_KEY: finance
-    S3_SECRET_KEY: finance-secret
+    S3_ACCESS_KEY: veyamoney
+    S3_SECRET_KEY: veyamoney-secret
   volumes:
     - .:/app
     - node_modules:/app/node_modules   # Linux deps stay in the container, not on your Mac
@@ -23,15 +23,15 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: finance
-      POSTGRES_PASSWORD: finance
-      POSTGRES_DB: finance
+      POSTGRES_USER: veyamoney
+      POSTGRES_PASSWORD: veyamoney
+      POSTGRES_DB: veyamoney
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U finance -d finance"]
+      test: ["CMD-SHELL", "pg_isready -U veyamoney -d veyamoney"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -51,8 +51,8 @@ services:
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: finance
-      MINIO_ROOT_PASSWORD: finance-secret
+      MINIO_ROOT_USER: veyamoney
+      MINIO_ROOT_PASSWORD: veyamoney-secret
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
     healthcheck:
@@ -68,8 +68,8 @@ services:
       minio: { condition: service_healthy }
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 finance finance-secret &&
-      mc mb --ignore-existing local/finance-receipts
+      mc alias set local http://minio:9000 veyamoney veyamoney-secret &&
+      mc mb --ignore-existing local/veyamoney-receipts
       "
     restart: "no"
 
@@ -78,7 +78,7 @@ services:
     build: { context: ., target: dev }
     env_file: .env
     environment:
-      DATABASE_URL: postgres://finance:finance@postgres:5432/finance
+      DATABASE_URL: postgres://veyamoney:veyamoney@postgres:5432/veyamoney
     volumes:
       - .:/app
       - node_modules:/app/node_modules
@@ -105,20 +105,31 @@ services:
     <<: *app
     command: npm run dev:worker
 
-  # Browse the database at http://localhost:8080 (server: postgres, user/pass: finance).
+  # Browse the database at http://localhost:8080 (server: postgres, user/pass: veyamoney).
   adminer:
     image: adminer:latest
     ports: ["8080:8080"]
     depends_on: [postgres]
     profiles: [tools]
 
-  # `make test`: integration tests against the finance_test database.
+  # `make test`: integration tests against the veyamoney_test database.
   test:
     build: { context: ., target: dev }
     env_file: .env
     environment:
       NODE_ENV: test
-      DATABASE_URL: postgres://finance:finance@postgres:5432/finance_test
+      DATABASE_URL: postgres://veyamoney:veyamoney@postgres:5432/veyamoney_test
+      # Most sign-in tests send no nonce; the nonce test turns this on itself.
+      APPLE_REQUIRE_NONCE: "false"
+      # Tests never use the real keys from .env; each test sets what it needs.
+      APPLE_TEAM_ID: ""
+      APPLE_SIGNIN_KEY_ID: ""
+      APPLE_SIGNIN_KEY_PATH: ""
+      APNS_KEY_ID: ""
+      APNS_TEAM_ID: ""
+      APNS_KEY_PATH: ""
+      GOOGLE_CLIENT_IDS: ""
+      ANTHROPIC_API_KEY: ""
       REDIS_URL: ""
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_ENDPOINT: http://localhost:9000

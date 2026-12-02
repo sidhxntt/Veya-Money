@@ -56,7 +56,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
     note.topic = config.APPLE_BUNDLE_ID;
     note.alert = { title: job.title, body: job.body };
     note.sound = 'default';
-    note.threadId = job.collapseId ?? 'finance';
+    note.threadId = job.collapseId ?? 'veyamoney';
     if (job.collapseId) note.collapseId = job.collapseId;
     note.payload = { link: job.link ?? null };
 

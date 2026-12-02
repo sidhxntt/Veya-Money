@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { api, signIn, uuid } from './helpers.js';
+import { inviteCode } from '../src/routes/groups.js';
 
 type Session = Awaited<ReturnType<typeof signIn>>;
 const today = '2026-11-12';
@@ -99,7 +100,7 @@ describe('groups', () => {
 
   it('invites someone who claims an existing member and sees the group', async () => {
     const inv = await api().post(`/v1/groups/${g}/invites`).set(aarav.auth).expect(201);
-    expect(inv.body.link).toBe(`finance://invite/${inv.body.code}`);
+    expect(inv.body.link).toBe(`veyamoney://invite/${inv.body.code}`);
     const preview = await api().get(`/v1/invites/${inv.body.code.toLowerCase()}`).set(priyaUser.auth).expect(200);
     expect(preview.body.members.find((x: { id: string }) => x.id === m.priya)).toMatchObject({ claimed: false });
 
@@ -202,5 +203,114 @@ describe('app-owned group details', () => {
     expect(c.body.members.find((x: { id: string }) => x.id === m.rahul).extra).toEqual({ personId: 'rahul', initials: 'RS' });
     expect(c.body.expenses[0]).toMatchObject({ method: 'GPay', extra: { paidBy: 'me', discount: 5_000 } });
     expect(c.body.settlements[0]).toMatchObject({ method: 'PhonePe', extra: { kind: 'kitty', day: 11, monthsAgo: 0 } });
+  });
+});
+
+/** Kabir's flat: Rohan, a guest and the kitty have no app; Sam and Tara joined with the app. */
+async function flat() {
+  const owner = await signIn(undefined, 'Kabir');
+  const sam = await signIn(undefined, 'Sam');
+  const tara = await signIn(undefined, 'Tara');
+  const g = uuid();
+  const m = { owner: uuid(), rohan: uuid(), guest: uuid(), kitty: uuid(), sam: '', tara: '' };
+  await api().post('/v1/groups').set(owner.auth).send({
+    id: g, myMemberId: m.owner, name: 'Flat', hasKitty: true,
+    members: [
+      { id: m.rohan, name: 'Rohan', upi: 'rohan@okaxis', phone: '+919800000001' },
+      { id: m.guest, name: 'Zoya', role: 'guest' },
+      { id: m.kitty, name: 'Kitty', role: 'kitty' },
+    ],
+  }).expect(201);
+  const inv = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).expect(201);
+  m.sam = (await api().post(`/v1/invites/${inv.body.code}/accept`).set(sam.auth).send({}).expect(201)).body.memberId;
+  m.tara = (await api().post(`/v1/invites/${inv.body.code}/accept`).set(tara.auth).send({}).expect(201)).body.memberId;
+  return { owner, sam, tara, g, m };
+}
+
+describe('receipts on expenses', () => {
+  it('takes only receipts you uploaded, or the one already on the expense', async () => {
+    const { owner, sam, g, m } = await flat();
+    const mine = (s: Session) => `receipts/${s.userId}/${uuid()}.jpg`;
+    const flows = { amount: 60_000, spentOn: today, payers: [{ memberId: m.owner, amount: 60_000 }], splits: [{ memberId: m.owner, amount: 30_000 }, { memberId: m.sam, amount: 30_000 }] };
+    const ownerKey = mine(owner);
+
+    const stolen = await api().post(`/v1/groups/${g}/expenses`).set(owner.auth).send({ id: uuid(), title: 'Gas', ...flows, receiptKey: mine(sam) });
+    expect(stolen.status).toBe(400);
+    expect(stolen.body.error.message).toContain("wasn't uploaded by you");
+    await api().post(`/v1/groups/${g}/expenses`).set(owner.auth).send({ id: uuid(), title: 'Gas', ...flows, receiptKey: 'receipts/other/x.jpg' }).expect(400);
+
+    const id = uuid();
+    await api().post(`/v1/groups/${g}/expenses`).set(owner.auth).send({ id, title: 'Gas', ...flows, receiptKey: ownerKey }).expect(201);
+    // Sam edits Kabir's expense: keeping Kabir's receipt is fine, swapping in someone else's isn't.
+    const kept = await api().patch(`/v1/groups/${g}/expenses/${id}`).set(sam.auth).send({ title: 'Gas bill', ...flows, receiptKey: ownerKey }).expect(200);
+    expect(kept.body.expense.receiptKey).toBe(ownerKey);
+    await api().patch(`/v1/groups/${g}/expenses/${id}`).set(sam.auth).send({ title: 'Gas bill', ...flows, receiptKey: mine(owner) }).expect(400);
+    const samKey = mine(sam);
+    const swapped = await api().patch(`/v1/groups/${g}/expenses/${id}`).set(sam.auth).send({ title: 'Gas bill', ...flows, receiptKey: samKey }).expect(200);
+    expect(swapped.body.expense.receiptKey).toBe(samKey);
+    const cleared = await api().patch(`/v1/groups/${g}/expenses/${id}`).set(sam.auth).send({ title: 'Gas bill', ...flows, receiptKey: null }).expect(200);
+    expect(cleared.body.expense.receiptKey).toBeNull();
+  });
+});
+
+describe('editing members', () => {
+  it("only the owner changes someone else's UPI ID or phone; anyone can rename people without the app", async () => {
+    const { owner, sam, g, m } = await flat();
+    const renamed = await api().patch(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).send({ name: 'Rohan K', extra: { initials: 'RK' } }).expect(200);
+    expect(renamed.body.member).toMatchObject({ name: 'Rohan K', upi: 'rohan@okaxis', extra: { initials: 'RK' } });
+    // The app sends the whole row: unchanged UPI and phone are fine.
+    await api().patch(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).send({ name: 'Rohan', upi: 'rohan@okaxis', phone: '+919800000001' }).expect(200);
+
+    const upi = await api().patch(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).send({ upi: 'sam@okaxis' });
+    expect(upi.status).toBe(403);
+    expect(upi.body.error.message).toBe("Only the group's owner can change someone's UPI ID or phone number");
+    await api().patch(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).send({ phone: '+919811111111' }).expect(403);
+    await api().patch(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).send({ upi: null }).expect(403);
+    await api().patch(`/v1/groups/${g}/members/${m.guest}`).set(sam.auth).send({ upi: 'zoya@ybl' }).expect(403);
+
+    const byOwner = await api().patch(`/v1/groups/${g}/members/${m.rohan}`).set(owner.auth).send({ upi: 'rohan@ybl', phone: '+919822222222' }).expect(200);
+    expect(byOwner.body.member).toMatchObject({ upi: 'rohan@ybl', phone: '+919822222222' });
+    // Your own row is yours to change; other people with the app edit their own.
+    await api().patch(`/v1/groups/${g}/members/${m.sam}`).set(sam.auth).send({ upi: 'sam@okaxis' }).expect(200);
+    await api().patch(`/v1/groups/${g}/members/${m.sam}`).set(owner.auth).send({ name: 'Samuel' }).expect(403);
+  });
+});
+
+describe('removing members', () => {
+  it('anyone removes people without the app; only the owner removes people with it', async () => {
+    const { owner, sam, tara, g, m } = await flat();
+    await api().delete(`/v1/groups/${g}/members/${m.guest}`).set(sam.auth).expect(200);
+    await api().delete(`/v1/groups/${g}/members/${m.kitty}`).set(sam.auth).expect(200);
+
+    const app = await api().delete(`/v1/groups/${g}/members/${m.tara}`).set(sam.auth);
+    expect(app.status).toBe(403);
+    expect(app.body.error.message).toBe("Only the group's owner can remove someone who has the app");
+    await api().delete(`/v1/groups/${g}/members/${m.owner}`).set(sam.auth).expect(403);
+    // The owner leaves through /leave, not by removing themselves.
+    await api().delete(`/v1/groups/${g}/members/${m.owner}`).set(owner.auth).expect(400);
+
+    // Balances still have to be settled first.
+    const e = uuid();
+    await api().post(`/v1/groups/${g}/expenses`).set(owner.auth).send({
+      id: e, title: 'Milk', amount: 10_000, spentOn: today,
+      payers: [{ memberId: m.owner, amount: 10_000 }], splits: [{ memberId: m.rohan, amount: 10_000 }],
+    }).expect(201);
+    await api().delete(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).expect(409);
+    await api().delete(`/v1/groups/${g}/expenses/${e}`).set(owner.auth).expect(200);
+    await api().delete(`/v1/groups/${g}/members/${m.rohan}`).set(sam.auth).expect(200);
+
+    await api().delete(`/v1/groups/${g}/members/${m.tara}`).set(owner.auth).expect(200);
+    await api().get(`/v1/groups/${g}`).set(tara.auth).expect(403);
+    await api().post(`/v1/groups/${g}/leave`).set(sam.auth).expect(200);
+    const left = await api().get(`/v1/groups/${g}`).set(owner.auth).expect(200);
+    expect(left.body.members.filter((x: { leftAt: string | null }) => !x.leftAt).map((x: { id: string }) => x.id)).toEqual([m.owner]);
+  });
+});
+
+describe('invite codes', () => {
+  it('are 8 characters from the unambiguous alphabet', () => {
+    const codes = Array.from({ length: 500 }, inviteCode);
+    for (const c of codes) expect(c).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+    expect(new Set(codes).size).toBe(codes.length);
   });
 });

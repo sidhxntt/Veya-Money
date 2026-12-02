@@ -1,4 +1,4 @@
-# Finance: what's left
+# Veya Money: what's left
 
 The backend skeleton is complete and tested (`make test`). Everything below is what remains. Tags like
 `TODO(apple-key)` match comments in the code, so `grep -rn "TODO(" src` finds each spot.
@@ -8,20 +8,20 @@ The backend skeleton is complete and tested (`make test`). Everything below is w
 Each item works without the key and turns on once it's set in `.env` (then `docker compose restart api worker`).
 
 - [ ] **Anthropic API key** → `ANTHROPIC_API_KEY`. Turns on `/v1/ai/chat` and `/v1/ai/chat/stream`.
-- [ ] **Apple Developer: App ID `com.invytt.finance`**
-  - [ ] Turn on the *Sign in with Apple* capability.
-  - [ ] Turn on the *Push Notifications* capability.
-- [ ] **Sign in with Apple key** (.p8, under Keys) `TODO(apple-key)`
-  - Fill in `APPLE_SIGNIN_KEY_ID` and `APPLE_SIGNIN_KEY_PATH=/app/secrets/AuthKey_….p8`. `APPLE_TEAM_ID` is already `NQ55M2U74M`.
-  - Without it, sign-in works, but Apple's token can't be revoked when an account is deleted. That's App Store rule 5.1.1(v).
-- [ ] **APNs key** (.p8, under Keys) → `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_PATH`. Test it with `POST /v1/devices/test`.
+- [x] **Apple Developer: App IDs** `in.veyastudio.veyamoney` (Sign in with Apple + Push) and `in.veyastudio.veyamoney.widgets` (none). Registered 2 Dec 2026.
+- [x] **Sign in with Apple key** `YA3A6RFV68` → `server/secrets/` (git-ignored), `APPLE_TEAM_ID`, `APPLE_SIGNIN_KEY_ID`, `APPLE_SIGNIN_KEY_PATH` set in `.env`.
+  - Lets account deletion revoke Apple sign-in (App Store rule 5.1.1(v)). Set the same three on the production host.
+- [x] **APNs key** `SQKVGVMWY5` (team scoped, Sandbox & Production) → `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_PATH` set in `.env`. Test with `POST /v1/devices/test` on a real iPhone.
+  - Check both keys with Apple: `node secrets/check-apple-keys.mjs` (expects SIWA 200 and APNs 400 BadDeviceToken).
 - [ ] **Google sign-in** `TODO(google)`
-  - Create an iOS OAuth client in Google Cloud Console and put its id in `GOOGLE_CLIENT_IDS`.
-  - Or decide to drop the "Continue with Google" button.
-- [ ] **SMS for OTP** `TODO(sms)`
-  - [ ] A MSG91 account → `MSG91_AUTH_KEY` and `MSG91_TEMPLATE_ID`, then `OTP_PROVIDER=msg91`.
-  - [ ] **DLT registration** of your business (entity) and the OTP template. TRAI requires this for business SMS in India, and approval takes days, so start early.
-- [ ] **A domain for invite links** `TODO(domain)` → `APP_LINK_DOMAIN`. It must serve `/invite/*` and `/.well-known/apple-app-site-association` over https; the API already serves both.
+  - [ ] A Google Cloud project with the **OAuth consent screen** set up: app name Veya Money, support email,
+        privacy policy URL (the website's /privacy), scopes `openid email profile` only.
+  - [ ] An **iOS** OAuth client for bundle `in.veyastudio.veyamoney`. Put its id in `GOOGLE_CLIENT_ID`
+        (`client/project.yml`) and in `GOOGLE_CLIENT_IDS` here, then `make up` (a plain restart doesn't re-read `.env`).
+- [x] ~~SMS for OTP (MSG91 + DLT)~~: not needed. The app signs in with Apple or Google only (2 Dec 2026).
+      The phone routes (`/v1/auth/otp/*`, `/v1/me/phone/*`) stay, unused by the app, in case phone sign-in comes back.
+- [x] **A domain for invite links**: `veyamoney.netlify.app` for now. The website serves `/invite/*` (`web/public/invite.html`) and `/.well-known/apple-app-site-association` itself, so no hosted API is needed for that. It's set in `APP_LINK_DOMAIN` in `server/.env` and in `client/project.yml`.
+  - [ ] Moving to the final domain: change `APP_LINK_DOMAIN` in both places, add the domain to the Netlify site, and redeploy. The website's files don't name the domain.
 - [ ] **UPI name check provider** `TODO(upi-provider)` (optional): for example Razorpay, Cashfree or Decentro VPA validation.
 
 ## 2. Backend: left as TODOs in the code
@@ -29,14 +29,12 @@ Each item works without the key and turns on once it's set in `.env` (then `dock
 Everything that doesn't need an outside service is built and tested. What's left here only matters
 once the matching integration from section 1 is on.
 
-- [ ] `TODO(link-accounts)` (with Apple or Google sign-in):
-  - Today, a phone account that later taps Apple or Google sign-in ends up with a second account.
-  - Add `POST /v1/me/link/apple` and `/v1/me/link/google` to attach the sign-in to the current account instead.
-- [ ] `TODO(account-merge)`: adding a number that's already on another account returns `409 phone_in_use`. Offer to merge the two accounts instead.
-- [ ] `TODO(apple-nonce)`: set `APPLE_REQUIRE_NONCE=true` once the app sends a nonce with every Apple sign-in.
+- [x] **Link Apple to an account**: `POST /v1/me/link/apple` attaches Sign in with Apple to the signed-in account (Edit profile › Sign in with Apple › Link), so it doesn't make a second one. `POST /v1/me/link/google` does the same for Google (Edit profile › Sign in with Google › Link); `409 google_in_use` if it's on another account.
+- [ ] `TODO(account-merge)`: linking an Apple or Google account that's already on another account returns `409`. Offer to merge the two accounts instead.
+- [x] **Apple nonce**: the app sends one with every Apple sign-in, so `APPLE_REQUIRE_NONCE` now defaults to `true`.
 - [ ] `TODO(upi-provider)`: return the account holder's name from `/v1/upi/verify`.
 - [ ] `TODO(app-store)`: set `APP_STORE_URL` so the invite page can link to the App Store.
-- [ ] **Wren usage cap** (with the Anthropic key): limit tokens per user per day, not just requests per hour, and log how many tokens each request uses.
+- [x] **Wren usage cap**: tokens per user per day are capped (`AI_DAILY_TOKENS`, default 200,000) on top of 60 requests an hour, and each request's tokens are logged and stored in `ai_usage`.
 
 ## 3. iOS app: what's left to connect
 
@@ -44,34 +42,23 @@ Already wired: the API client (base URL per build, bearer token, refresh on 401)
 Keychain, the profile (`PATCH /v1/me`), delete account, personal sync and group sync. All the app's data
 loads from the backend; there's no sample data in the app any more.
 
-A phone number is optional. Apple and Google sign-in don't ask for one, and `user.needsPhone` is only
-there if the app wants to offer adding a number later (`/v1/me/phone/request` and `/verify`).
+Sign-in is Apple or Google. The app never asks for a phone number; `user.needsPhone` and `/v1/me/phone/*`
+stay on the server, unused.
 
-- [ ] **Sign in with Apple** (AuthenticationServices), once the key is in:
-  - Make a random nonce and send its SHA-256 in the request.
-  - Post `identityToken`, `authorizationCode`, the raw `nonce` and the name (first time only) to `/v1/auth/apple`.
-  - Add the capability to `project.yml` (entitlement `com.apple.developer.applesignin`).
-  - Until then, both sign-in buttons use the demo phone account.
-- [ ] **Google sign-in** (GoogleSignIn SDK): post `idToken` to `/v1/auth/google`. Or remove the button.
-- [ ] **Log out:** call `POST /v1/auth/logout` (with the device token) before clearing the Keychain.
-- [ ] **Idempotency-Key** on writes, so a retry after a dropped connection can't apply twice.
+- [x] **Demo account** (debug builds only): "Use the demo account" on the sign-in screen signs in to the seeded account through `/v1/auth/otp/*` with `OTP_DEV_CODE`.
+- [x] **Sign in with Apple** (`Sync/AppleSignIn.swift`): nonce, identity token, code and first-time name go to `/v1/auth/apple`. The entitlement is in `project.yml`; the App ID needs the capability on, and revoking on delete needs the key from section 1.
+- [x] **Google sign-in** (`Sync/GoogleSignIn.swift`, no Google SDK): Google's page in `ASWebAuthenticationSession`, OAuth code + PKCE, then the `id_token` and its nonce go to `/v1/auth/google`. Works once `GOOGLE_CLIENT_ID` is set (section 1); until then the button says it isn't set up.
+- [x] **Log out** (Profile): saves what's unsent, then `POST /v1/auth/logout` with the push token, then clears the Keychain. A session the server already ended just clears.
+- [x] **Idempotency-Key** on every sync write (`SyncEngine.write`): one key per write until it gets through, so a retry replays the first answer.
 - [ ] **Sync polish:**
-  - Pull personal records from a stored cursor instead of a full pull every launch.
-  - Send `baseVersion` and show a toast on a conflict (today the last write wins).
-- [ ] **Invites**
-  - Share `url` (or `link` until there's a domain).
-  - Handle `finance://invite/CODE` and `https://<domain>/invite/CODE` (Associated Domains entitlement `applinks:<domain>`).
-  - Show `GET /v1/invites/:code` as a preview, then `POST …/accept`.
-- [ ] **Push** (once the APNs key is in)
-  - Ask for permission, `registerForRemoteNotifications`, then `POST /v1/devices` (`environment: sandbox` for debug builds).
-  - Open the `link` in the payload.
-  - Add the `aps-environment` entitlement.
-- [ ] **Receipts:** `POST /v1/uploads` → PUT the photo to `uploadUrl` → save `key` on the expense. To view one, `GET /v1/uploads/url?key=`.
-- [ ] **Wren** (once the Anthropic key is in)
-  - Send open-ended questions to `/v1/ai/chat/stream` with a compact `context` (this month by category, plan, goals, bills due; never raw SMS).
-  - Show the `actions` as buttons. Add an `openInvest` case to `AIAction`.
-  - Keep the on-device answers when offline or when the server returns 503.
-  - Add a line to the privacy policy saying a summary of your month is sent to Anthropic.
+  - [x] A reload pulls only what changed since the last pull (personal records and each group), with a full pull a day after the last one. The cache is in memory, so a launch still pulls everything.
+  - [x] `baseVersion` on personal records and group expense edits. A conflict keeps the other phone's copy: a toast, then a reload that shows it.
+- [x] **Invites**: Invite people (group settings) makes a link with `POST /v1/groups/:id/invites` and shows it as a QR to share or copy. `veyamoney://invite/CODE` and `https://<domain>/invite/CODE` open the join sheet (`GET /v1/invites/:code`, pick who you are, `POST …/accept`).
+  - [x] Associated Domains: `applinks:$(APP_LINK_DOMAIN)` in `project.yml`. The App ID needs the Associated Domains capability (automatic signing can add it).
+- [x] **Push** (`Sync/Notifications.swift`): asks after sign-in, registers, `POST /v1/devices` (sandbox for debug builds), and opens the payload's `link`. The `aps-environment` entitlement is in `project.yml`. Pushes arrive once the APNs key is in. The phone also posts its own notifications for To review, money in, budgets (80% and over) and the Sunday recap.
+- [x] **Receipts** (`SyncEngine.uploadReceipts`, `Design/ReceiptPhoto.swift`): photos upload before each save (JPEG/PNG/HEIC/PDF as they are; anything else, or over 10 MB, as a smaller JPEG) and their `key` goes on the payment (`receiptKey` in the record) or the group expense. Other phones fetch them when shown.
+- [x] **Wren** (`Store/WrenServer.swift`): questions the phone can't answer go to `/v1/ai/chat` with a compact `context` (spending by category, budgets, goals, bills, EMIs, incomes, group balances; never messages). The reply's first action shows as its button (`openInvest` added). Offline, or with no key (503), the phone's own answer stands. Answers that need the key start working once it's in.
+  - [x] The in-app Privacy Policy (and the website's) says what the summary holds and that Claude, by Anthropic, writes those answers.
 
 ## 4. Going live (parked)
 

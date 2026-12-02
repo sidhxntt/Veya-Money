@@ -1,0 +1,25 @@
+import SwiftUI
+
+@main
+struct VeyaMoneyApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var store = AppStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environment(store)
+                // Widget and Siri links: veyamoney://add, veyamoney://income, veyamoney://review…
+                .onOpenURL { store.handle($0) }
+                // Back from the background: fetch what changed elsewhere in the meantime.
+                .onChange(of: scenePhase) { old, new in
+                    AppLock.shared.scene(new)
+                    if old == .background, new != .background { Task { await SyncEngine.shared.refresh() } }
+                }
+                // Face ID (Settings › Privacy): locked on open, and covered whenever the app isn't in front.
+                .overlay { AppLockCover().animation(.easeOut(duration: 0.2), value: AppLock.shared.locked) }
+                .task { await AppLock.shared.unlock() }
+        }
+    }
+}

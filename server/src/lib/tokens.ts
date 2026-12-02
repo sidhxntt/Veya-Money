@@ -9,13 +9,13 @@ export async function signAccessToken(userId: string, sessionId: string): Promis
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(userId)
     .setIssuedAt()
-    .setIssuer('finance-api')
+    .setIssuer('veyamoney-api')
     .setExpirationTime(`${config.ACCESS_TOKEN_TTL_SECONDS}s`)
     .sign(secret);
 }
 
 export async function verifyAccessToken(token: string): Promise<{ userId: string; sessionId: string }> {
-  const { payload } = await jwtVerify(token, secret, { issuer: 'finance-api' });
+  const { payload } = await jwtVerify(token, secret, { issuer: 'veyamoney-api' });
   return { userId: String(payload.sub), sessionId: String(payload.sid) };
 }
 

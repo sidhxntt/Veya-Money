@@ -28,7 +28,7 @@ devicesRouter.post('/', async (req, res) => {
 devicesRouter.post('/test', async (req, res) => {
   if (isProd) throw notFound('No such endpoint');
   const devices = await prisma.device.count({ where: { userId: me(req) } });
-  await enqueuePush({ userIds: [me(req)], title: 'Test from Veya Money', body: 'Push notifications are working.', link: 'finance://notifications' });
+  await enqueuePush({ userIds: [me(req)], title: 'Test from Veya Money', body: 'Push notifications are working.', link: 'veyamoney://notifications' });
   res.json({ queued: true, devices, apns: Boolean(config.APNS_KEY_ID && config.APNS_TEAM_ID && (config.APNS_KEY || config.APNS_KEY_PATH)) });
 });
 

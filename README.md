@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="client/Sources/Finance/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="120" alt="Veya Money app icon">
+  <img src="client/Sources/VeyaMoney/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="120" alt="Veya Money app icon">
 </p>
 
 <h1 align="center">Veya Money</h1>
@@ -71,7 +71,7 @@ make up                 # start the backend and seed the demo account
 make run                # build and open the app on the simulator
 ```
 
-Everything the app shows comes from the backend, so start it with `make up` first. The sign-in buttons sign in to the demo account (**+91 98765 43210**, development code **123456**). `SyncEngine` then loads its data and saves every change back.
+Everything the app shows comes from the backend, so start it with `make up` first. People sign in with Apple or Google. To open the demo account in a debug build, tap **Use the demo account** on the sign-in screen (it signs in as +91 98765 43210 with the backend's development code, 123456). Apple or Google sign-in makes a new, empty account; Google needs `GOOGLE_CLIENT_ID` set first (see `server/TODO.md`). `SyncEngine` then loads its data and saves every change back.
 
 ## Commands
 
@@ -85,7 +85,7 @@ Every command runs from the repo root. `make help` lists them all.
 | `make watch` | Rebuild and relaunch on every save in `Sources/` or `project.yml` |
 | `make phone` | Build, install and open on a paired iPhone (USB or Wi-Fi) |
 | `make build` | Build for the simulator only |
-| `make generate` | Regenerate `Finance.xcodeproj` |
+| `make generate` | Regenerate `VeyaMoney.xcodeproj` |
 | `make simulators` / `make devices` | List simulators / paired devices |
 | `make clean` | Remove build output and the generated project |
 
@@ -108,7 +108,7 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 .
 ├── client/                    iOS app
 │   ├── project.yml            XcodeGen spec (the .xcodeproj is generated, not committed)
-│   ├── Sources/Finance/
+│   ├── Sources/VeyaMoney/
 │   │   ├── App/               app entry, Siri and Shortcuts actions
 │   │   ├── Design/            theme tokens and shared components
 │   │   ├── Models/            data types and navigation
@@ -116,7 +116,7 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 │   │   ├── Sync/              API client and SyncEngine
 │   │   ├── Views/             one folder per area (Logger, Plan, Groups, AI, Settings, ...)
 │   │   └── Resources/         assets, fonts, Info.plist
-│   ├── Sources/FinanceWidgets/ home and lock screen widgets
+│   ├── Sources/VeyaMoneyWidgets/ home and lock screen widgets
 │   └── scripts/               simulator helpers, watch, SVG-to-Lottie conversion
 ├── server/                    Express backend (src/, prisma/, test/, docker-compose.yml)
 ├── DESIGN.md                  the design system and each tab's look
@@ -132,8 +132,8 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 
 ## Notes
 
-- **Don't edit `Finance.xcodeproj`.** It's regenerated on every build. Add files under `client/Sources/Finance/` and change settings in `client/project.yml`.
-- **Names.** People see "Veya Money"; the project, targets, bundle ID `com.invytt.finance` and `finance://` links are still called Finance.
+- **Don't edit `VeyaMoney.xcodeproj`.** It's regenerated on every build. Add files under `client/Sources/VeyaMoney/` and change settings in `client/project.yml`.
+- **Names.** People see "Veya Money"; the project and targets are VeyaMoney, the bundle ID is `in.veyastudio.veyamoney` and links are `veyamoney://`.
 - **Hot reload.** Views use Inject. With InjectionIII running, saves swap in without a relaunch.
 - **Signing on a phone.** Team `NQ55M2U74M`, automatic. Xcode needs an Apple ID on that team (Xcode › Settings › Accounts), or pass an App Store Connect key: `make phone ASC_KEY_ID=… ASC_ISSUER=…`.
 - **Simulator window.** Xcode 27 has no Simulator.app; `make boot` opens DeviceHub instead. Bill scanning needs a real camera, so try it on a phone with `make phone`.
@@ -141,4 +141,4 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 
 ## Status
 
-Veya Money is in active development. The app and backend are connected end to end and run against a seeded demo account. Still to come: real phone sign-in by SMS, Sign in with Apple and Google, push notifications, and the Anthropic key for Wren. The full list is in [`server/TODO.md`](server/TODO.md).
+Veya Money is in active development. The app and backend are connected end to end and run against a seeded demo account. Phone and Apple sign-in, invites, push and Wren's server answers are wired; they need the outside accounts and keys in [`server/TODO.md`](server/TODO.md) section 1 (SMS provider, Apple keys, APNs, Anthropic, a domain) to work for real. The full list is in [`server/TODO.md`](server/TODO.md).

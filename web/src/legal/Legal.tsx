@@ -1,15 +1,16 @@
 // The legal pages (/legal/privacy, /legal/terms, /legal/disclaimer, /legal/help), in the site's style: the splash's
 // black with its glyph smoke faint at the top, the system face, white pills, the app's orange for the one accent.
-// Every line is what the app does today (its code, its in-app Privacy Policy and Terms); keep them in step with it.
+// Every line is what the app does today. The app shows the same text (client/…/Views/Settings/SettingsViews.swift,
+// LegalScreen and the views after it): change both together.
 import { useEffect, type ReactNode } from "react";
 import GlyphSmoke from "../components/GlyphSmoke";
-import { BRAND, SUPPORT_EMAIL } from "../site";
+import { BRAND } from "../site";
 
 export type LegalKey = "privacy" | "terms" | "disclaimer" | "help";
 
 type Doc = { tab: string; title: string; lead: string; sections: [string, ReactNode][] };
 
-const UPDATED = "30 November 2026";
+const UPDATED = "2 December 2026";
 
 const DOCS: Record<LegalKey, Doc> = {
   privacy: {
@@ -17,11 +18,11 @@ const DOCS: Record<LegalKey, Doc> = {
     title: "Privacy Policy",
     lead: "What Veya Money collects, where it lives, and what you control.",
     sections: [
-      ["What we collect", "Your name and how you sign in (Apple, Google or your phone number), your UPI ID if you add it, the payments you log, your plans and goals, and the groups you share."],
-      ["Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, an Apple Pay tap, a screenshot you share or an alert you paste. They are read on your iPhone. The message text isn't uploaded; only the payment it describes is kept: the amount, the name, the category and the day."],
+      ["What we collect", "Your name, whether you sign in with Apple or Google (and the email address they share, if any), your UPI ID if you add it, the payments you log, your plans and goals, and the groups you share."],
+      ["Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, an Apple Pay tap, a screenshot you share or an alert you paste. They are read on your iPhone, and the message text stays there. Only the payment it describes is kept (the amount, the name, the category and the day), with a fingerprint of the message so the same alert isn't logged twice."],
       ["No bank login", "Veya Money never asks for your net banking password, card details or UPI PIN, and it never moves money. Settling up opens your own UPI app."],
-      ["Where it's kept", "What you log is saved to your account on Veya Money's servers, so it is there when you sign in on another iPhone. Receipt photos you add to a group expense are kept with it."],
-      ["Wren", "When you ask Wren something, your phone sends the question with a short summary it puts together: this month's spending by category, your plan, goals and bills due. Never your messages or statements. Wren's answers are written by Claude, an AI model made by Anthropic, through our server."],
+      ["Where it's kept", "What you log is saved to your account on Veya Money's servers, so it is there when you sign in on another iPhone. Receipt photos you add are kept with it."],
+      ["Wren", "Questions your iPhone can answer, it answers on its own. For the rest, it sends the question with a short summary it puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements. Those answers are written by Claude, an AI model made by Anthropic, through our server."],
       ["Who can see it", "People in a group see the expenses in that group and your share of them. Nobody sees your personal payments."],
       ["Never sold", "We never sell your data, and we never share it with advertisers."],
       ["Your choices", "Turn any auto-logging source off, lock the app with Face ID, hide amounts, download any month as a CSV statement, or delete your account. Deleting it removes your personal data, sessions, devices and receipt photos. In groups your name, phone and UPI ID are wiped; the amounts stay, so everyone else's balances still add up."],
@@ -54,8 +55,8 @@ const DOCS: Record<LegalKey, Doc> = {
     ],
   },
   help: {
-    tab: "Help & Support",
-    title: "Help & Support",
+    tab: "Help",
+    title: "Help",
     lead: "Getting set up, fixing a payment, and your data.",
     sections: [
       ["Bank SMS", "In the app, tap Live at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself."],
@@ -78,9 +79,7 @@ const Chevron = () => (
 export default function Legal({ page }: { page: LegalKey }) {
   const doc = DOCS[page];
   useEffect(() => { document.title = `${doc.title} · ${BRAND}`; window.scrollTo(0, 0); }, [doc.title]);
-  const sections: [string, ReactNode][] = SUPPORT_EMAIL && (page === "help" || page === "privacy")
-    ? [...doc.sections, ["Contact", <>Write to us at <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>]]
-    : doc.sections;
+  const sections = doc.sections;
   return (
     <div className="lgl">
       <style>{css}</style>

@@ -1,12 +1,12 @@
-name: Finance
+name: VeyaMoney
 options:
-  bundleIdPrefix: com.invytt
+  bundleIdPrefix: in.veyastudio
   deploymentTarget:
     iOS: "18.0"
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    # Same team as Invytt. Automatic signing lets `make phone` create the
+    # Veya Studio's Apple Developer team. Automatic signing lets `make phone` create the
     # provisioning profiles for the app and widgets on first run.
     DEVELOPMENT_TEAM: NQ55M2U74M
     CODE_SIGN_STYLE: Automatic
@@ -18,37 +18,48 @@ packages:
     url: https://github.com/airbnb/lottie-spm.git
     from: "4.5.0"
 targets:
-  Finance:
+  VeyaMoney:
     type: application
     platform: iOS
     sources:
-      - path: Sources/Finance
+      - path: Sources/VeyaMoney
     dependencies:
       - package: Inject
       - package: Lottie
-      - target: FinanceWidgets
-    info:
-      path: Sources/Finance/Resources/Info.plist
+      - target: VeyaMoneyWidgets
+    # Sign in with Apple, push, and invite links that open the app (Associated Domains). The App ID needs
+    # all three capabilities on (developer.apple.com, or let automatic signing add them on `make phone`).
+    entitlements:
+      path: Sources/VeyaMoney/Resources/VeyaMoney.entitlements
       properties:
-        # The name under the icon. The project, target and bundle ID stay "Finance".
+        com.apple.developer.applesignin: [Default]
+        aps-environment: development
+        com.apple.developer.associated-domains: ["applinks:$(APP_LINK_DOMAIN)"]
+    info:
+      path: Sources/VeyaMoney/Resources/Info.plist
+      properties:
+        # The name under the icon.
         CFBundleDisplayName: Veya Money
         UILaunchScreen: {}
         # ProMotion: let animations run at 120 fps on iPhone (without this, apps are held to 60).
         CADisableMinimumFrameDurationOnPhone: true
         NSCameraUsageDescription: Scan bills and receipts to fill in a payment.
+        NSFaceIDUsageDescription: Unlock Veya Money with Face ID, so only you can see your money.
         NSMicrophoneUsageDescription: Hold to talk to Wren. It listens only while you hold.
         NSSpeechRecognitionUsageDescription: Wren turns what you say into a question about your money.
         # Where the backend is. `make phone` points this at the Mac's LAN IP.
-        FinanceAPIURL: $(FINANCE_API_URL)
+        VeyaMoneyAPIURL: $(VEYAMONEY_API_URL)
+        # Continue with Google: the iOS OAuth client id (see GOOGLE_CLIENT_ID below).
+        GoogleClientID: $(GOOGLE_CLIENT_ID)
         # The local backend is plain http: allow it on localhost and the LAN only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Veya Money talks to your development server on this network.
-        # finance://add, finance://income, finance://review — used by the widgets.
+        # veyamoney://add, veyamoney://income, veyamoney://review — used by the widgets.
         CFBundleURLTypes:
-          - CFBundleURLName: com.invytt.finance
+          - CFBundleURLName: in.veyastudio.veyamoney
             CFBundleURLSchemes:
-              - finance
+              - veyamoney
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         LSApplicationQueriesSchemes:
@@ -61,9 +72,15 @@ targets:
           - RedHatDisplay-ExtraBold.ttf
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.invytt.finance
+        PRODUCT_BUNDLE_IDENTIFIER: in.veyastudio.veyamoney
         TARGETED_DEVICE_FAMILY: "1"
-        FINANCE_API_URL: http://localhost:3000
+        VEYAMONEY_API_URL: http://localhost:3000
+        # Google sign-in: the iOS OAuth client id from Google Cloud Console (1234-abc.apps.googleusercontent.com),
+        # also in the backend's GOOGLE_CLIENT_IDS. Empty, "Continue with Google" says it isn't set up yet.
+        GOOGLE_CLIENT_ID: ""
+        # The website that serves invite links (/invite/CODE) and the app-links file iOS checks
+        # (web/public/.well-known/apple-app-site-association). Also the backend's APP_LINK_DOMAIN.
+        APP_LINK_DOMAIN: veyamoney.netlify.app
         # xcodegen defaults to the legacy "iPhone Developer" identity, which does
         # not exist here. The mismatch makes xcodebuild skip signing the bundle on
         # incremental builds once a framework is embedded, and the simulator then
@@ -74,20 +91,20 @@ targets:
         debug:
           OTHER_LDFLAGS: -Xlinker -interposable
 
-  # Home Screen and Lock Screen "Quick log" widgets. They only open finance:// links.
-  FinanceWidgets:
+  # Home Screen and Lock Screen "Quick log" widgets. They only open veyamoney:// links.
+  VeyaMoneyWidgets:
     type: app-extension
     platform: iOS
     sources:
-      - path: Sources/FinanceWidgets
+      - path: Sources/VeyaMoneyWidgets
     info:
-      path: Sources/FinanceWidgets/Info.plist
+      path: Sources/VeyaMoneyWidgets/Info.plist
       properties:
         CFBundleDisplayName: Veya Money
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.invytt.finance.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: in.veyastudio.veyamoney.widgets
         TARGETED_DEVICE_FAMILY: "1"
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"

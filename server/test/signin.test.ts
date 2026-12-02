@@ -49,6 +49,18 @@ describe('Sign in with Apple', () => {
     await api().post('/v1/auth/apple').send({ identityToken: await appleToken({}) }).expect(400);
   });
 
+  it('links Apple to a phone account, so Continue with Apple opens it', async () => {
+    const { auth, userId } = await signIn();
+    const sub = `apple-${uuid()}`;
+    const linked = await api().post('/v1/me/link/apple').set(auth).send({ identityToken: await appleToken({ sub }) }).expect(200);
+    expect(linked.body.user).toMatchObject({ id: userId, hasApple: true });
+    const res = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }) }).expect(200);
+    expect(res.body).toMatchObject({ isNew: false, user: { id: userId } });
+    // The same Apple Account can't go on a second account.
+    const other = await signIn();
+    await api().post('/v1/me/link/apple').set(other.auth).send({ identityToken: await appleToken({ sub }) }).expect(409);
+  });
+
   it('rejects a token made for another app', async () => {
     await api().post('/v1/auth/apple').send({ identityToken: await appleToken({}, 'com.someone.else') }).expect(401);
   });
@@ -92,6 +104,25 @@ describe('Google sign-in', () => {
       .send({ idToken: await googleToken({ sub, email: 'aarav@gmail.com', email_verified: true, name: 'Aarav K' }) }).expect(200);
     expect(res.body).toMatchObject({ isNew: true, user: { name: 'Aarav K', email: 'aarav@gmail.com', hasGoogle: true, needsPhone: true } });
     await api().post('/v1/auth/google').send({ idToken: await googleToken({ sub }, 'other-app') }).expect(401);
+  });
+
+  it('checks the nonce when one is sent', async () => {
+    config.GOOGLE_CLIENT_IDS = 'ios-client.apps.googleusercontent.com';
+    const token = await googleToken({ nonce: 'raw-nonce-123456' });
+    await api().post('/v1/auth/google').send({ idToken: token, nonce: 'raw-nonce-123456' }).expect(200);
+    await api().post('/v1/auth/google').send({ idToken: token, nonce: 'someone-elses-nonce' }).expect(401);
+  });
+
+  it('links Google to an account, so Continue with Google opens it', async () => {
+    config.GOOGLE_CLIENT_IDS = 'ios-client.apps.googleusercontent.com';
+    const { auth, userId } = await signIn();
+    const sub = `g-${uuid()}`;
+    const linked = await api().post('/v1/me/link/google').set(auth).send({ idToken: await googleToken({ sub, email: 'a@gmail.com' }) }).expect(200);
+    expect(linked.body.user).toMatchObject({ id: userId, hasGoogle: true, email: 'a@gmail.com' });
+    const res = await api().post('/v1/auth/google').send({ idToken: await googleToken({ sub }) }).expect(200);
+    expect(res.body).toMatchObject({ isNew: false, user: { id: userId } });
+    const other = await signIn();
+    await api().post('/v1/me/link/google').set(other.auth).send({ idToken: await googleToken({ sub }) }).expect(409);
   });
 });
 

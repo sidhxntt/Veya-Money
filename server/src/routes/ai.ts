@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { badRequest, unavailable } from '../lib/errors.js';
+import { prisma } from '../lib/db.js';
+import { badRequest, tooMany, unavailable } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { body } from '../lib/validate.js';
+import { me } from '../middleware/auth.js';
 import { aiLimiter } from '../middleware/rateLimit.js';
 
 export const aiRouter = Router();
@@ -47,9 +49,37 @@ const chatInput = z.object({
   context: z.record(z.unknown()).optional(),
 });
 
-function request(input: z.infer<typeof chatInput>, stream: boolean) {
+/** Today's date in India, YYYY-MM-DD: the day Wren's cap counts against. */
+const istDay = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+/** Tokens (in + out) this person has used with Wren today. */
+async function tokensToday(userId: string): Promise<number> {
+  const row = await prisma.aiUsage.findUnique({ where: { userId_day: { userId, day: new Date(istDay()) } } });
+  return row ? row.inputTokens + row.outputTokens : 0;
+}
+
+/** Logs one answer's tokens and adds them to today's count. Never fails the answer. */
+async function addUsage(userId: string, used: { input: number; output: number }, stream: boolean) {
+  const input = Math.max(0, Math.round(used.input) || 0);
+  const output = Math.max(0, Math.round(used.output) || 0);
+  logger.info({ userId, inputTokens: input, outputTokens: output, stream }, 'wren usage');
+  if (!input && !output) return;
+  try {
+    await prisma.$executeRaw`
+      INSERT INTO ai_usage (user_id, day, input_tokens, output_tokens) VALUES (${userId}::uuid, ${istDay()}::date, ${input}, ${output})
+      ON CONFLICT (user_id, day) DO UPDATE SET
+        input_tokens = ai_usage.input_tokens + EXCLUDED.input_tokens,
+        output_tokens = ai_usage.output_tokens + EXCLUDED.output_tokens,
+        updated_at = now()`;
+  } catch (err) {
+    logger.warn({ err, userId }, 'could not save wren usage');
+  }
+}
+
+async function request(userId: string, input: z.infer<typeof chatInput>, stream: boolean) {
   if (!config.ANTHROPIC_API_KEY) throw unavailable('Wren is not set up on this server');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
+  if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
   const system = input.context ? `${SYSTEM}\n\nThe user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}` : SYSTEM;
   return fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -75,12 +105,14 @@ const FALLBACK = "Here's where to look.";
 
 /** One reply, all at once: `{ reply, actions }`. */
 aiRouter.post('/chat', aiLimiter, async (req, res) => {
-  const r = await request(body(req, chatInput), false);
+  const userId = me(req);
+  const r = await request(userId, body(req, chatInput), false);
   if (!r.ok) {
     logger.warn({ status: r.status, body: await r.text().catch(() => '') }, 'anthropic error');
     throw unavailable('Wren is busy. Try again in a moment.');
   }
-  const data = (await r.json()) as { content: { type: string; text?: string; name?: string; input?: unknown }[] };
+  const data = (await r.json()) as { content: { type: string; text?: string; name?: string; input?: unknown }[]; usage?: Usage };
+  await addUsage(userId, { input: data.usage?.input_tokens ?? 0, output: data.usage?.output_tokens ?? 0 }, false);
   const reply = data.content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
   const actions = cleanActions(data.content.filter((c) => c.type === 'tool_use' && c.name === 'open_screen').map((c) => c.input));
   res.json({ reply: reply || (actions.length ? FALLBACK : ''), actions });
@@ -92,7 +124,8 @@ aiRouter.post('/chat', aiLimiter, async (req, res) => {
  * or `event: error` (data: {"message": "..."}).
  */
 aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
-  const r = await request(body(req, chatInput), true);
+  const userId = me(req);
+  const r = await request(userId, body(req, chatInput), true);
   if (!r.ok || !r.body) {
     logger.warn({ status: r.status, body: await r.text().catch(() => '') }, 'anthropic error');
     throw unavailable('Wren is busy. Try again in a moment.');
@@ -104,9 +137,17 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   // Tool calls arrive as JSON in pieces, per content block.
   const toolJson = new Map<number, string>();
   let wroteText = false;
+  // Input tokens come with message_start; message_delta carries the running output total.
+  const used = { input: 0, output: 0 };
   try {
     for await (const event of anthropicEvents(r.body)) {
-      if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
+      if (event.type === 'message_start') {
+        used.input = event.message?.usage?.input_tokens ?? used.input;
+        used.output = event.message?.usage?.output_tokens ?? used.output;
+      } else if (event.type === 'message_delta') {
+        used.input = event.usage?.input_tokens ?? used.input;
+        used.output = event.usage?.output_tokens ?? used.output;
+      } else if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
         toolJson.set(event.index ?? 0, '');
       } else if (event.type === 'content_block_delta') {
         if (event.delta?.type === 'text_delta' && event.delta.text) {
@@ -126,15 +167,22 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
     logger.warn({ err }, 'anthropic stream failed');
     send('error', { message: 'Wren stopped mid-answer. Try again.' });
   } finally {
+    await addUsage(userId, used, true);
     res.end();
   }
 });
+
+interface Usage { input_tokens?: number; output_tokens?: number }
 
 interface StreamEvent {
   type: string;
   index?: number;
   content_block?: { type: string };
   delta?: { type: string; text?: string; partial_json?: string };
+  /** On message_start. */
+  message?: { usage?: Usage };
+  /** On message_delta: totals so far. */
+  usage?: Usage;
   error?: { message?: string };
 }
 

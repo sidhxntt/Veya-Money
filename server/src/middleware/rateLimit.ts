@@ -19,3 +19,12 @@ export const aiLimiter = rateLimit({
   keyGenerator: (req) => req.userId ?? req.ip ?? 'anon',
   message: { error: { code: 'rate_limited', message: 'Wren needs a break, try again in a bit' } },
 });
+
+/** Opening and accepting invites: per user, so nobody can work through codes until one fits. */
+export const inviteLimiter = rateLimit({
+  ...common,
+  windowMs: 15 * 60_000,
+  limit: 30,
+  keyGenerator: (req) => req.userId ?? req.ip ?? 'anon',
+  message: { error: { code: 'rate_limited', message: 'Too many invite tries, try again in a few minutes' } },
+});

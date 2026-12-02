@@ -1,4 +1,4 @@
-// Construct Design · dot-amount, ported from the app (client/Sources/Finance/Design/DotAmount.swift), as on
+// Construct Design · dot-amount, ported from the app (client/Sources/VeyaMoney/Design/DotAmount.swift), as on
 // its splash screen. Its motion is tuned by hand: leave the timings.
 
 /**

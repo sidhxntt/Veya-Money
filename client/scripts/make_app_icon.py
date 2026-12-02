@@ -30,5 +30,5 @@ white = Image.new('RGBA', (N, N), (255, 255, 255, 255))
 img = Image.composite(white, img, halo)
 img = Image.composite(white, img, dots)
 img = img.resize((S, S), Image.LANCZOS).convert('RGB')   # no alpha: App Store icons must be opaque
-img.save('Sources/Finance/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png', optimize=True)
+img.save('Sources/VeyaMoney/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png', optimize=True)
 print('ok', img.size, img.mode)

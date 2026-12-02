@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["NQ55M2U74M.in.veyastudio.veyamoney"],
+        "components": [{ "/": "/invite/*", "comment": "Group invites" }]
+      }
+    ]
+  }
+}

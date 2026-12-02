@@ -78,18 +78,18 @@ authRouter.post('/apple', async (req, res) => {
   res.json({ ...(await startSession(user.id, input.deviceName)), user: publicUser(user), isNew: !existing });
 });
 
-// TODO(link-accounts): someone who signed up by phone and later taps "Continue with Apple/Google" gets a
-// second, empty account. Add POST /v1/me/link/apple and /v1/me/link/google (signed in) to attach the
-// sign-in to the current account, and offer it from Settings.
+// Someone who signed up one way links the other from Edit profile (POST /v1/me/link/apple and
+// /v1/me/link/google), so either button opens the same account.
 
 // ---------------------------------------------------------------- Google
 
 authRouter.post('/google', async (req, res) => {
   const input = body(req, z.object({
     idToken: z.string().min(20),
+    nonce: z.string().min(8).max(200).optional(),
     deviceName: z.string().max(80).optional(),
   }));
-  const google = await verifyGoogleToken(input.idToken);
+  const google = await verifyGoogleToken(input.idToken, input.nonce);
   const existing = await prisma.user.findUnique({ where: { googleSub: google.sub } });
   const user = existing ?? await prisma.user.create({
     data: { googleSub: google.sub, name: google.name ?? '', email: google.email ?? null },

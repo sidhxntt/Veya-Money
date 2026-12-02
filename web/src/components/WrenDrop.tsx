@@ -1,4 +1,4 @@
-// Wren's drop, ported from the app (client/Sources/Finance/Views/AI/WrenKit.swift, `WrenDrop`). The motion is the
+// Wren's drop, ported from the app (client/Sources/VeyaMoney/Views/AI/WrenKit.swift, `WrenDrop`). The motion is the
 // app's, tuned by hand: leave the physics. Here it plays the app's own loop on its own (listens, works, writes,
 // settles), small, so the two stage rings are off as on the app's Profile tile.
 import { useEffect, useRef } from "react";

@@ -1,12 +1,26 @@
-# Finance app: handoff for the next session
+# Veya Money: handoff for the next session
 
-Last updated: 15 Nov 2026. Read this before touching the code. It covers what the app is, how it's built, every rule the owner has set, what was just done, and what's still open.
+Last updated: 2 Dec 2026 (sections 0 and 2; the rest is from 15 Nov). Read this before touching the code. It covers what the app is, how it's built, every rule the owner has set, what was just done, and what's still open.
 
 ---
 
+## 0. Latest (2 Dec 2026)
+
+The repo moved to `~/Desktop/Code/Products/VeyaStudio/VeyaMoney`. The backend is connected (see `server/TODO.md` section 3 for what's wired). This session added:
+
+- **Sign-in is Apple or Google, no phone number.** The sign-in screen has Continue with Apple and Continue with Google (`Sync/GoogleSignIn.swift`, no Google SDK); debug builds add "Use the demo account". Onboarding is name, picture, age, UPI. Edit profile has Sign in with Apple / Google rows to link the other one (`ProfileSignInRow`). Google needs `GOOGLE_CLIENT_ID` in `project.yml` (see `server/TODO.md`).
+- **Face ID lock** (`App/AppLock.swift`): Settings › Privacy. Opens locked, locks again after a minute away (so paying in GPay and coming back doesn't ask), and covers the screen in the app switcher. Turning it on checks Face ID first. The switch syncs, and a copy in UserDefaults lets it lock before the account loads. `NSFaceIDUsageDescription` is in `project.yml`.
+- **Hide amounts** goes through `store.inr` everywhere, chart axis labels included. Anything you send someone (the balance card and its text, reminders) uses `store.inrShown`, the real figure.
+- **Log out** ends the session on the server and stops push to the phone (`SyncEngine.endSession`, then `store.logOut`).
+- **Legal**: the in-app Terms and Privacy Policy match the website's text, plus Help and Not financial advice screens (`.help`, `.disclaimer`), opened from Profile. Change the app and `web/src/legal/Legal.tsx` together.
+- **Remind** opens the share sheet with the message written (`Design/ShareOut.swift`); "Remind" on a person sends one message for all their groups.
+- **Receipts** upload to `/v1/uploads` and their key syncs (`receiptKey` on Txn and GroupExpense); `ReceiptPhoto` fetches one when it isn't on this phone.
+- **Sync safety**: Idempotency-Key on every write, `baseVersion` on records and group expense edits.
+- **App Store**: `Resources/PrivacyInfo.xcprivacy` (UserDefaults CA92.1; name, email, user ID, financial info, photos, Wren questions, all for app functionality, no tracking). Keep it in step with the App Store privacy answers.
+
 ## 1. What the app is
 
-- **Veya Money** (the name people see; the project, targets, bundle ID `com.invytt.finance` and the `finance://` links stay "Finance"; the assistant is **Wren**): an iOS-only personal finance + Splitwise-style app for India. **No money movement in the app**: UPI is only a deep-link handoff to GPay/PhonePe/Paytm/BHIM, then "Did the payment go through?".
+- **Veya Money** (the name people see; the project and targets are VeyaMoney, the bundle ID is `in.veyastudio.veyamoney` and links are `veyamoney://`; the assistant is **Wren**): an iOS-only personal finance + Splitwise-style app for India. **No money movement in the app**: UPI is only a deep-link handoff to GPay/PhonePe/Paytm/BHIM, then "Did the payment go through?".
 - The moat is **auto-logging** (bank SMS, Apple Pay, screenshots → Logger).
 - Three tabs (floating tab bar): **Goals & plans** (Plan), **Logger** (home), **Groups**.
 - **All data comes from the backend** (`../server`, `make up` from the repo root). There is no data in the app and no local cache: `Sync/SyncEngine.swift` signs in, loads everything into `AppStore`, then saves each change back. Offline = empty app with a "Can't reach the server · Retry" banner.
@@ -43,21 +57,21 @@ If remote tuning is ever needed, the first candidates to move server-side are th
 
 ## 2. Repo, build and environment
 
-- Path: `/Users/sidhxntt/Desktop/Code/Finance/client` (run `make` here or from the repo root)
+- Path: `/Users/sidhxntt/Desktop/Code/Products/VeyaStudio/VeyaMoney/client` (run `make` here or from the repo root)
 - **XcodeGen** project (`project.yml`). iOS 18, **Swift 6** (strict concurrency), iPhone only, portrait.
 - Packages: **Inject** (hot reload), **Lottie**.
 - Build/run: `make run` (runs `xcodegen generate` first, so **new files are picked up automatically**). `scripts/watch.sh` rebuilds on save. Simulator: iPhone 18 Pro (iOS 27).
 - The owner builds and runs on their side, usually with a second Claude session running `watch.sh`. **Code from the design session was never compiled there**, so compile errors are expected after big changes. Fix them in place.
 - Owner said: **forget git** (don't commit unless asked).
-- Info.plist: `NSCameraUsageDescription` added (in both `project.yml` and `Sources/Finance/Resources/Info.plist`).
+- Info.plist: `NSCameraUsageDescription` added (in both `project.yml` and `Sources/VeyaMoney/Resources/Info.plist`).
 
-### Key files (Sources/Finance)
+### Key files (Sources/VeyaMoney)
 
 | File | What's in it |
 |---|---|
 | `Models/Models.swift` | Category (12, with `symbol`, `color`, `swatch`), AccountKey, Person (`isGuest`), FinGroup, DayRange, ExpensePayment, ExpenseItem, GroupExpense, Settlement + SettlementKind, Debt, Txn, Bill, Subscription, Goal, Rule, AppSettings, SplitDefault, Currency |
 | `Models/Navigation.swift` | AppTab, GroupTab (activity/balances/insights), Route (pushed screens), AppSheet (sheets), MoneyMove, SettleTarget |
-| `Sync/APIClient.swift` | HTTP + session (Keychain, token refresh). Base URL from Info.plist `FinanceAPIURL` (`FINANCE_API_URL` build setting; `make phone` uses the Mac's LAN IP) |
+| `Sync/APIClient.swift` | HTTP + session (Keychain, token refresh). Base URL from Info.plist `VeyaMoneyAPIURL` (`VEYAMONEY_API_URL` build setting; `make phone` uses the Mac's LAN IP) |
 | `Sync/SyncEngine.swift` | Load on launch / foreground, then watch the store and push only what changed (personal records via `/v1/sync`, groups via `/v1/groups`). Store actions don't know about the server |
 | `Sync/SyncCoding.swift` | Rupees ↔ paise, app days (`day` + `monthsAgo`, `DayCalendar`) ↔ real dates, and the app-owned `extra` shapes kept on group rows |
 | `Store/AppStore.swift` | `@Observable @MainActor` single store: the calendar (today from the phone's clock), money maths, all actions. Also `ExpenseDraft`, `PersonBalance` at file bottom |
@@ -109,7 +123,7 @@ Design canvas (claude.ai artifact, Design type): `60304827-c499-42ec-9418-aad003
 - **Balances**: your balances (DebtRow), kitty card, Everyone (guests tagged, kitty "holds ₹"), Between others with **"I'll pay"** (pay on behalf), **Lend money**, **Across groups**.
 - **Insights** with a floating bar: **Overview** (stat tiles, month vs last month, spend by day (tap to select), running total, where it went, who paid, top places, whose turn to pay, paid vs used, share radar, who joins in, what you spent on, your share + "Of your Nov" gauge, biggest expense, **Settling up**: person-to-person plan *only when simplify is off*, who's up/down, settled so far, your balance, how long open). **Trip mode** page (pace, budget, budget burn, shareable trip wrap; off-state card with "Turn on"). **Simplify debts** page (savings dots + simplified payments; off-state card with "Turn on").
 
-**Group settings**: live preview, name, subtitle, background; Simplify, Default split, Count in my spending, **Group kitty**; Trip mode + budget + **who was there when** (per-member date range); Members (balance, remove when settled, add contacts); **Invite & share** (invite link (placeholder `finance.app/join/<id>`), invite QR sheet, **balance card** sheet (image + text), CSV export); Delete group (sticker button).
+**Group settings**: live preview, name, subtitle, background; Simplify, Default split, Count in my spending, **Group kitty**; Trip mode + budget + **who was there when** (per-member date range); Members (balance, remove when settled, add contacts); **Invite & share** (invite link from the server (`veyamoney://invite/<code>`, https once there is a domain), invite QR sheet, **balance card** sheet (image + text), CSV export); Delete group (sticker button).
 
 **Add / edit expense** (`AddGroupExpenseView(groupID:expenseID:)`): duplicate warning banner; amount card on the group pattern (category icon, description, big amount, **currency picker + editable rate**, date chips + app calendar sheet); scan receipt (VisionKit; device only) / from photo (PhotosPicker) with on-device OCR (`ReceiptReader`) filling amount + title; 12-category icon grid; Paid by (avatars, **+ Someone else** guest, kitty) or **Several payments** (person, ₹, method, label); Paid with (UPI/Cash/Card/Bank); Split: Equally / Exact ₹ / % / Shares / **Items** (prices, who had it, tax %, tip, discount), "One person owes it all", + Guest, presence-aware equal split; Note; bottom bar with your share + what's missing.
 
@@ -126,12 +140,12 @@ Design canvas (claude.ai artifact, Design type): `60304827-c499-42ec-9418-aad003
 - **Only this month on the home list.** `Txn.monthsAgo`; earlier months live in Past months (`LoggerMonthsView.swift`: month list, month-by-month chart, one month's page with summary, Where it went, Day by day calendar heat map, Where you spent most, payments). Months with nothing logged are skipped.
 - **Kinds of row** (`TxnKind`): expense, received / paidBack (settle-ups), income, refund (comes off its category), transfer (own accounts, never counted), atm (cash; counted when the cash is spent). Only `.expense` counts as spending (`isCounted`); refunds are subtracted in `spendByCategory`.
 - **Automatic capture** (`Store/AlertParser.swift`, `Store/LoggerStore.swift`): `AlertParser.parse` reads Indian bank SMS/emails (amount, debit/credit, account last 4, VPA/merchant, Avl bal, ATM, refund, salary, interest, card bill, self-transfer). `MerchantNames.clean` turns VPAs/UPI strings into names and guesses a category. `ingest` applies rules (with `Rule.autoConfirm` to skip review or auto-split), catches duplicates (same amount ±1 day, or a recurring entry now confirmed), updates `balances`, and ties credits to the money plan's incomes (`plannedIncomeIndex`).
-- **Shortcuts / Siri** (`App/FinanceIntents.swift`): Log bank alert (Message automation), Log Apple Pay payment (Wallet automation), Log payment screenshot (Vision OCR), Log an expense, Log money in, plus App Shortcuts phrases. They use `AppStore.shared`.
-- **Widgets** (`Sources/FinanceWidgets`, new app-extension target in project.yml): Quick log small/medium/lock screen, opening `finance://add|income|review|months|week` (handled by `AppStore.handle(_:)`). The Makefile re-signs the .appex too.
+- **Shortcuts / Siri** (`App/VeyaMoneyIntents.swift`): Log bank alert (Message automation), Log Apple Pay payment (Wallet automation), Log payment screenshot (Vision OCR), Log an expense, Log money in, plus App Shortcuts phrases. They use `AppStore.shared`.
+- **Widgets** (`Sources/VeyaMoneyWidgets`, new app-extension target in project.yml): Quick log small/medium/lock screen, opening `veyamoney://add|income|review|months|week` (handled by `AppStore.handle(_:)`). The Makefile re-signs the .appex too.
 - **Manual entry** (`AddExpenseView.swift`): Spent / Money in, date (6 months back), scan bill, screenshot, paste alert, 12 categories or 7 income types, paid with, split into categories (`Txn.parts`), split with a group, don't count (reason), repeat every month (`Recurring`, run by `runRecurring()` at launch), note + receipt, part of income to a goal. Edit uses the same screen (`.editTxn`).
 - **Review inbox**: paste an alert / pick a screenshot at the top; money in can be income, a refund, someone paying you back (records a group settle-up), or a transfer.
 - **Home**: Money in / Spent / Left / Cash card, filters All / Personal / Shared / Money in, Past months button. Weekly summary screen (`WeeklySummaryView.swift`), recurring list (`RecurringView`), unusual-spend / weekly / low-balance notifications (`loggerNotifications`).
-- **Not possible without a server**: email forwarding to a Finance address and Account Aggregator statements; both are marked "Coming soon" in Settings with the on-device alternative.
+- **Not possible without a server**: email forwarding to a Veya Money address and Account Aggregator statements; both are marked "Coming soon" in Settings with the on-device alternative.
 - **Shared with the money plan (Goals & plans, `Store/MoneyPlan.swift`)**: planned incomes and EMIs live in `planner`. Logger shows EMI rows with `emiLabel` (billID `emi-<id>`) and ticks planned incomes off when their credit arrives.
 
 ## 6. Still not done / known gaps

@@ -1,6 +1,6 @@
 # Veya Money Design
 
-The source of truth for how Veya Money (the Finance iOS app) looks, written from the shipped SwiftUI code. Shared tokens and components live in `client/Sources/Finance/Design/` (`Theme.swift`, `Components.swift`, `Blip.swift` and the Construct Design ports); each tab's world lives in its own kit: `Views/Plan/KneadKit.swift` (Plan, "Knead"), `Views/Logger/TillHome.swift` and `TillLedger.swift` (Logger, "Till" and "Ledger"), `Views/Groups/AlmanacKit.swift` (Groups, "Almanac"), `Views/Settings/ProfileEmber.swift` (Profile and Settings, "Ember") and `Views/AI/WrenKit.swift` (Wren, "Wren"). If the design changes, update this file and the tokens together.
+The source of truth for how Veya Money (the iOS app) looks, written from the shipped SwiftUI code. Shared tokens and components live in `client/Sources/VeyaMoney/Design/` (`Theme.swift`, `Components.swift`, `Blip.swift` and the Construct Design ports); each tab's world lives in its own kit: `Views/Plan/KneadKit.swift` (Plan, "Knead"), `Views/Logger/TillHome.swift` and `TillLedger.swift` (Logger, "Till" and "Ledger"), `Views/Groups/AlmanacKit.swift` (Groups, "Almanac"), `Views/Settings/ProfileEmber.swift` (Profile and Settings, "Ember") and `Views/AI/WrenKit.swift` (Wren, "Wren"). If the design changes, update this file and the tokens together.
 
 ## The shape of the app
 
@@ -101,7 +101,7 @@ Sizes in use, by world (all pt):
 ### Fonts
 
 - **SF Pro** is the system face; nothing to bundle.
-- **Red Hat Display ExtraBold** is bundled at `client/Sources/Finance/Resources/Fonts/RedHatDisplay-ExtraBold.ttf` (SIL OFL, licence beside it), registered in `Info.plist` and `project.yml` under `UIAppFonts`, and loaded by PostScript name `"RedHatDisplay-ExtraBold"`.
+- **Red Hat Display ExtraBold** is bundled at `client/Sources/VeyaMoney/Resources/Fonts/RedHatDisplay-ExtraBold.ttf` (SIL OFL, licence beside it), registered in `Info.plist` and `project.yml` under `UIAppFonts`, and loaded by PostScript name `"RedHatDisplay-ExtraBold"`.
 - **Parkinsans is not bundled.** No font file, `UIAppFonts` entry or `.custom("Parkinsans…")` call exists in the source as of this writing. If it's added, register it in both `Info.plist` and `project.yml`, give it a helper in the kit that owns it, and add a row to this table.
 
 ### Rules

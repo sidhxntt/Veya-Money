@@ -532,8 +532,8 @@ const FAQS: [string, string][] = [
   ["I pay with GPay, PhonePe and Paytm. Will those show up?", "Yes. Whichever app you pay with, your bank sends an alert for the debit, and that alert is what Veya reads. You can also share a payment screenshot."],
   ["What about cash?", "Log it in a few taps with the keypad and its quick amounts, or scan the bill."],
   ["Who can see my spending?", "Only you. People in a group see that group's expenses and your share of them, nothing else. Your data is never sold or shared with advertisers, and you can export it or delete your account at any time."],
-  ["What does Wren see when I ask it something?", "A short summary your phone puts together: this month's spending by category, your plan, goals and bills due. Never your messages or statements."],
-  ["Can I split with friends who don't have the app?", "Yes. Invite them with a link or a QR code, and they can join and see balances. Settling up opens your UPI app (GPay, PhonePe, Paytm or BHIM); Veya never moves money itself."],
+  ["What does Wren see when I ask it something?", "Your iPhone answers what it can on its own. For the rest, Wren gets a short summary your phone puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements."],
+  ["Can I split with friends who don't have the app?", "Yes. Add them to a group by name and keep track for them. When they get the app, an invite link or QR code lets them join and pick who they are. Settling up opens your UPI app (GPay, PhonePe, Paytm or BHIM); Veya never moves money itself."],
   ["Is it on Android?", "No. Veya Money is an iPhone app, for iOS 18 and later."],
 ];
 /** One answer open at a time. Opening and closing are one motion: the row's height eases open (grid rows 0fr to 1fr,

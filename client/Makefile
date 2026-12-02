@@ -1,6 +1,6 @@
-PROJECT      := Finance.xcodeproj
-SCHEME       := Finance
-BUNDLE_ID    := com.invytt.finance
+PROJECT      := VeyaMoney.xcodeproj
+SCHEME       := VeyaMoney
+BUNDLE_ID    := in.veyastudio.veyamoney
 DEVICE       ?= iPhone 18 Pro
 CONFIGURATION ?= Debug
 DERIVED_DATA := .build
@@ -15,9 +15,9 @@ XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration 
 
 .PHONY: generate build sign run boot install launch watch clean simulators phone devices
 
-## Regenerate Finance.xcodeproj from project.yml.
+## Regenerate VeyaMoney.xcodeproj from project.yml.
 ## One at a time: two runs at once (make watch plus a make build elsewhere) both write
-## Finance.xcodeproj and the second fails with "File exists". A lock older than a minute is left
+## VeyaMoney.xcodeproj and the second fails with "File exists". A lock older than a minute is left
 ## over from a killed run and is taken over.
 generate:
 	@mkdir -p $(DERIVED_DATA); lock=$(DERIVED_DATA)/xcodegen.lock; \
@@ -101,7 +101,7 @@ print(p[0]["hardwareProperties"]["udid"] if p else "")' 2>/dev/null); \
 	  exit 1; \
 	fi; \
 	echo "→ building for iPhone $$dev (backend at $(PHONE_API_URL))"; \
-	$(XCODEBUILD) -destination "id=$$dev" -allowProvisioningUpdates $(ASC_AUTH) FINANCE_API_URL=$(PHONE_API_URL) build \
+	$(XCODEBUILD) -destination "id=$$dev" -allowProvisioningUpdates $(ASC_AUTH) VEYAMONEY_API_URL=$(PHONE_API_URL) build \
 	  || { echo "✗ build or signing failed. \"No Accounts\" means Xcode has no Apple ID: Xcode > Settings > Accounts, add one on team NQ55M2U74M (or pass ASC_KEY_ID + ASC_ISSUER)."; exit 1; }; \
 	locked=$$(xcrun devicectl device info lockState --device "$$dev" --json-output $(DERIVED_DATA)/lock.json >/dev/null 2>&1; \
 	  python3 -c 'import json;r=json.load(open("$(DERIVED_DATA)/lock.json")).get("result",{});print("yes" if r.get("passcodeRequired") else "no")' 2>/dev/null); \

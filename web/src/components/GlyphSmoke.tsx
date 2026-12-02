@@ -1,4 +1,4 @@
-// Construct Design · glyph smoke, ported from the app (client/Sources/Finance/Design/GlyphSmoke.swift).
+// Construct Design · glyph smoke, ported from the app (client/Sources/VeyaMoney/Design/GlyphSmoke.swift).
 // Its motion is tuned by hand: leave the physics.
 
 /**

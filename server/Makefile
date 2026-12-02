@@ -9,7 +9,7 @@ env:         ## Create .env from .env.example (once)
 
 up: env      ## Start everything (API on :3000). The API seeds the demo account itself on start.
 	docker compose up -d --build
-	@echo "\nAPI      http://localhost:3000/health\nMinIO    http://localhost:9001  (finance / finance-secret)\nSign in  +91 98765 43210, code 123456"
+	@echo "\nAPI      http://localhost:3000/health\nMinIO    http://localhost:9001  (veyamoney / veyamoney-secret)\nSign in  +91 98765 43210, code 123456"
 
 down:        ## Stop and remove containers (keeps data)
 	docker compose down
@@ -39,7 +39,7 @@ seed-export: ## Save the demo account as it is now into prisma/seed-data.json
 	docker compose exec api npm run db:export
 
 wipe:        ## Empty the demo account but keep the user: removes its records and groups (make seed brings them back)
-	docker compose exec -T postgres psql -U finance finance -v ON_ERROR_STOP=1 -c "$(WIPE_SQL)"
+	docker compose exec -T postgres psql -U veyamoney veyamoney -v ON_ERROR_STOP=1 -c "$(WIPE_SQL)"
 
 reset:       ## Wipe all data (Postgres, Redis, MinIO) and start fresh
 	docker compose down -v
@@ -52,7 +52,7 @@ typecheck:   ## Type-check
 	docker compose exec api npm run typecheck
 
 psql:        ## Open psql
-	docker compose exec postgres psql -U finance finance
+	docker compose exec postgres psql -U veyamoney veyamoney
 
 redis:       ## Open redis-cli
 	docker compose exec redis redis-cli
@@ -64,7 +64,7 @@ tools:       ## Start Adminer on http://localhost:8080
 	docker compose --profile tools up -d adminer
 
 image:       ## Build the production image
-	docker build --target prod -t finance-api .
+	docker build --target prod -t veyamoney-api .
 
 # Records are marked deleted (not removed) and moved past every sync cursor, so the app drops them on its
 # next pull. The _seed marker stays, so the API doesn't reseed the account on its next start.

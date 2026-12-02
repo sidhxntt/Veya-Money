@@ -32,11 +32,26 @@ describe('devices and uploads', () => {
   it('hands out an upload URL under your own folder, and guards other people\'s receipts', async () => {
     const a = await signIn();
     const b = await signIn();
-    const up = await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/jpeg' }).expect(201);
+    const up = await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/jpeg', size: 123_456 }).expect(201);
     expect(up.body.key).toMatch(new RegExp(`^receipts/${a.userId}/[0-9a-f-]{36}\\.jpg$`));
     expect(up.body.uploadUrl).toContain('X-Amz-Signature');
     await api().get(`/v1/uploads/url?key=${encodeURIComponent(up.body.key)}`).set(a.auth).expect(200);
     await api().get(`/v1/uploads/url?key=${encodeURIComponent(up.body.key)}`).set(b.auth).expect(403);
+  });
+
+  it('signs the file size into the upload URL, and takes 1 byte to 10 MB', async () => {
+    const a = await signIn();
+    const up = await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/png', size: 2048 }).expect(201);
+    expect(up.body.size).toBe(2048);
+    const signed = new URL(up.body.uploadUrl).searchParams.get('X-Amz-SignedHeaders') ?? '';
+    expect(signed.split(';')).toContain('content-length');
+
+    await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/png', size: 10 * 1024 * 1024 }).expect(201);
+    await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/png' }).expect(400);
+    await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/png', size: 0 }).expect(400);
+    await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/png', size: 1.5 }).expect(400);
+    const big = await api().post('/v1/uploads').set(a.auth).send({ contentType: 'image/png', size: 10 * 1024 * 1024 + 1 }).expect(400);
+    expect(JSON.stringify(big.body.error.details)).toContain('up to 10 MB');
   });
 
   it('Wren says it is not set up when there is no key', async () => {
@@ -67,5 +82,24 @@ describe('daily reminders', () => {
     await api().post('/v1/sync/push').set(s.auth).send({ changes: [{ entity: 'bill', id: 'eom', op: 'upsert', data: { name: 'Card', amount: 100, due: 31 } }] }).expect(200);
     const due = (await runDailyReminders(new Date('2026-11-30T04:00:00Z'))).filter((d) => d.userId === s.userId);
     expect(due).toEqual([expect.objectContaining({ id: 'eom', when: 'today' })]);
+  });
+
+  it('reads bills a page at a time and finds the same ones', async () => {
+    const s = await signIn();
+    const changes = Array.from({ length: 7 }, (_, i) => ({
+      entity: i % 2 ? 'emi' : 'bill', id: `p${i}`, op: 'upsert',
+      data: i % 2 ? { name: `EMI ${i}`, amount: 100, day: 12, monthsLeft: 2 } : { name: `Bill ${i}`, amount: 100, due: 12 },
+    }));
+    await api().post('/v1/sync/push').set(s.auth).send({ changes }).expect(200);
+    const when = new Date('2026-11-12T04:00:00Z');
+    const mine = (due: Awaited<ReturnType<typeof runDailyReminders>>) => due.filter((d) => d.userId === s.userId).map((d) => d.id).sort();
+    const all = await runDailyReminders(when);
+    expect(mine(all)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
+    // Pages of 2 and 3 see every row exactly once, across every user.
+    for (const size of [2, 3]) {
+      const paged = await runDailyReminders(when, size);
+      expect(mine(paged)).toEqual(mine(all));
+      expect(paged.length).toBe(all.length);
+    }
   });
 });

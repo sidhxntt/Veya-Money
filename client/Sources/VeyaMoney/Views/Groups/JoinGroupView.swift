@@ -1,0 +1,112 @@
+import SwiftUI
+
+/// Opened from an invite link (veyamoney://invite/CODE or https://<domain>/invite/CODE): the group, then
+/// "which one is you?" from the people nobody has joined as yet, or join as someone new.
+struct JoinGroupSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let code: String
+    @State private var preview: SyncEngine.InvitePreview?
+    @State private var failed: String?
+    /// The person you say you are; nil joins as someone new.
+    @State private var pick: String?
+    @State private var joining = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let preview {
+                SheetHeader(title: "Join \(preview.groupName)",
+                            subtitle: preview.alreadyMember ? "You\u{2019}re already in this group." : "Pick who you are, so your share of what\u{2019}s been added comes with you.")
+                card(preview)
+                if preview.alreadyMember {
+                    PrimaryButton(title: "Open the group") { open(preview.groupID) }
+                } else {
+                    PrimaryButton(title: joining ? "Joining\u{2026}" : "Join group", enabled: !joining) { join(preview) }
+                }
+            } else if let failed {
+                SheetHeader(title: "Can\u{2019}t open this invite", subtitle: failed)
+                PrimaryButton(title: "Try again") { Task { await load() } }
+            } else {
+                SheetHeader(title: "Opening the invite\u{2026}")
+                ProgressView().tint(Theme.ink).frame(maxWidth: .infinity, minHeight: 120)
+            }
+            Button("Cancel") { dismiss() }
+                .font(Almanac.font(15, .semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        .padding(20)
+        .fitsSheetToContent()
+        .task { await load() }
+    }
+
+    private func card(_ preview: SyncEngine.InvitePreview) -> some View {
+        let outer = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        let open = preview.members.filter { !$0.claimed }
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(open.isEmpty ? "Everyone here has joined" : "Which one is you?")
+                .font(Almanac.font(15, .semibold))
+                .foregroundStyle(Theme.ink)
+            FlowLayout(spacing: 8) {
+                ForEach(open) { member in chip(member.name, on: pick == member.id) { pick = member.id } }
+                chip("I\u{2019}m not on the list", on: pick == nil) { pick = nil }
+            }
+            .disabled(preview.alreadyMember)
+            let joined = preview.members.filter(\.claimed).map(\.name)
+            if !joined.isEmpty {
+                Text("Already in: \(joined.joined(separator: ", "))")
+                    .font(Almanac.font(13, .medium))
+                    .foregroundStyle(Theme.ink.opacity(0.75))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AlmanacTintFill(group: preview.colorIndex).clipShape(outer))
+        .sticker(outer)
+    }
+
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Almanac.font(14, .semibold))
+                .foregroundStyle(on ? Theme.onInk : Theme.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .background(Capsule().fill(on ? Theme.ink : Theme.card))
+                .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func load() async {
+        failed = nil
+        do { preview = try await SyncEngine.shared.invite(code) } catch { failed = SyncEngine.describe(error) }
+    }
+
+    private func join(_ preview: SyncEngine.InvitePreview) {
+        joining = true
+        Task { @MainActor in
+            defer { joining = false }
+            do {
+                let groupID = try await SyncEngine.shared.acceptInvite(code, as: pick)
+                store.showToast("You joined \(preview.groupName)")
+                open(groupID.isEmpty ? preview.groupID : groupID)
+            } catch {
+                store.showToast(SyncEngine.describe(error))
+            }
+        }
+    }
+
+    private func open(_ groupID: String) {
+        dismiss()
+        guard store.groups[groupID] != nil else { return }
+        store.selectedGroupID = groupID
+        store.goTab(.groups)
+        store.push(.group(groupID))
+    }
+}

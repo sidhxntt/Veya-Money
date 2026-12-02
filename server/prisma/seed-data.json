@@ -26,6 +26,7 @@
         "category": "Other",
         "personID": "arjun",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "settlementID": "7f3ae485-cc27-4f8a-907c-beb7ac98d904"
       }
@@ -49,6 +50,7 @@
         "category": "Other",
         "personID": "aman",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "settlementID": "fb65e11f-4a58-458b-9f00-f9646ab175d2"
       }
@@ -82,6 +84,7 @@
         "status": "logged",
         "category": "Shopping",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -102,6 +105,7 @@
         "status": "logged",
         "category": "Travel",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -122,6 +126,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "recurringID": "rc3"
       }
@@ -157,6 +162,7 @@
         "category": "Other",
         "personID": "rahul",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -177,6 +183,7 @@
         "status": "logged",
         "category": "Travel",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -195,11 +202,12 @@
         "minute": 420,
         "source": "ICICI SMS",
         "status": "logged",
-        "rawText": "Dear Customer, Rs 312.00 credited to your A/c XX0937 on 01-Nov-26 towards interest. Avl Bal Rs 23,722.00 -ICICI Bank",
         "category": "Other",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "incomeType": "Interest",
-        "notSpending": false
+        "notSpending": false,
+        "rawHash": "f1fc9b97f18c1c4cf65834963988191fa1bbf7843ddb83141883ed30835892c0"
       }
     },
     {
@@ -219,6 +227,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -265,6 +274,7 @@
         "status": "review",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "suggestedGroupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02"
       }
@@ -287,6 +297,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "a705925c-a199-4a43-b189-e7185da48bea"
       }
@@ -306,10 +317,11 @@
         "minute": 1110,
         "source": "HDFC SMS",
         "status": "logged",
-        "rawText": "Rs.2000.00 withdrawn at ATM HDFC KORAMANGALA from A/c XX4821 on 06-11-26. Avl bal Rs 96,220.00",
         "category": "Other",
         "monthsAgo": 0,
-        "notSpending": false
+        "inMonth": "2026-11",
+        "notSpending": false,
+        "rawHash": "50e6ae626310e5d3c7d7e29f39346ef6f7f5b1d340716a1b08b5555ff7a6e1aa"
       }
     },
     {
@@ -330,6 +342,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "d98549e3-b885-495f-ba1f-29a409e889fd"
       }
@@ -352,6 +365,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Groceries",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "0e5e3a25-f88c-4e7a-a4c7-be3dcea62dd5"
       }
@@ -390,6 +404,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "02e2f7b8-736a-43c8-822b-6db3387f460e"
       }
@@ -407,12 +422,14 @@
           "hdfc": {
             "day": 12,
             "amount": 8432000,
-            "monthsAgo": 0
+            "monthsAgo": 0,
+            "inMonth": "2026-11"
           },
           "icici": {
             "day": 12,
             "amount": 2341000,
-            "monthsAgo": 0
+            "monthsAgo": 0,
+            "inMonth": "2026-11"
           }
         },
         "notifyAI": true,
@@ -468,6 +485,7 @@
         "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
         "category": "Stay",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "f6ea6e49-8e8a-4d7d-a43d-ba67f5d6340b"
       }
@@ -538,6 +556,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "incomeType": "Salary",
         "notSpending": false
       }
@@ -560,6 +579,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Bills",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "3ea8801f-3992-468e-adfc-0afb92cdd8c4"
       }
@@ -581,6 +601,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -601,6 +622,7 @@
         "status": "review",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -622,6 +644,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Drinks",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "fe597b83-5559-4418-a56a-b7c22d96f625"
       }
@@ -643,6 +666,7 @@
         "status": "logged",
         "category": "Health",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -663,6 +687,7 @@
         "status": "logged",
         "category": "Drinks",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -684,6 +709,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Groceries",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "56112150-4705-4321-9350-6578c9fce9fd"
       }
@@ -705,6 +731,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 5,
+        "inMonth": "2026-06",
         "notSpending": false
       }
     },
@@ -723,10 +750,11 @@
         "minute": 655,
         "source": "HDFC SMS",
         "status": "logged",
-        "rawText": "Rs.10000.00 debited from A/c XX4821 on 02-11-26 to A/c XX0937 (IMPS). Avl bal Rs 1,04,320.00 -HDFC Bank",
         "category": "Other",
         "monthsAgo": 0,
-        "notSpending": false
+        "inMonth": "2026-11",
+        "notSpending": false,
+        "rawHash": "9f5aa58b2162a2b4dafdb70a21be9d6a20ea76ab99f00bc4c33757ff3d7800c5"
       }
     },
     {
@@ -747,6 +775,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "bf3047ec-93c9-4d31-952b-85331b6a2b79"
       }
@@ -768,6 +797,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -789,6 +819,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "2125eeaa-0404-4dd9-9f3a-67b7420fb108"
       }
@@ -823,6 +854,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "522a9708-37e7-485d-b8ac-ab49ff529970"
       }
@@ -881,6 +913,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -912,6 +945,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -932,6 +966,7 @@
         "status": "logged",
         "category": "Fun",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -967,6 +1002,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Stay",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "6ae670ee-c38c-40dc-9e79-48cc7bf42705"
       }
@@ -1085,6 +1121,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "ce87319b-7ae7-49ca-90f6-e0ba1cb9ee30"
       }
@@ -1104,10 +1141,11 @@
         "minute": 900,
         "source": "HDFC SMS",
         "status": "logged",
-        "rawText": "Refund of Rs 499.00 from AMAZON PAY credited to A/c XX4821 on 10-11-26. Avl bal Rs 86,819.00 -HDFC Bank",
         "category": "Shopping",
         "monthsAgo": 0,
-        "notSpending": false
+        "inMonth": "2026-11",
+        "notSpending": false,
+        "rawHash": "1826e9ed30e0fcb218413490e86b0a1e1a563f53613d18819930d6b23be8212c"
       }
     },
     {
@@ -1127,6 +1165,7 @@
         "status": "logged",
         "category": "Health",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -1159,6 +1198,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Groceries",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "9116bd20-c37e-4590-a0e4-7b7daa0dc08f"
       }
@@ -1180,6 +1220,7 @@
         "status": "logged",
         "category": "Fuel",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -1200,6 +1241,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 5,
+        "inMonth": "2026-06",
         "notSpending": false
       }
     },
@@ -1220,6 +1262,7 @@
         "status": "logged",
         "category": "Shopping",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -1269,6 +1312,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Bills",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "dd73e42d-c418-452f-ae78-0ec9308e34fc"
       }
@@ -1301,6 +1345,7 @@
         "status": "logged",
         "category": "Shopping",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -1333,6 +1378,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -1354,6 +1400,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Other",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "b88915a3-4358-4bdf-933b-fbad67bddae5"
       }
@@ -1375,6 +1422,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -1415,6 +1463,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -1435,6 +1484,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -1455,6 +1505,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -1475,6 +1526,7 @@
         "status": "logged",
         "category": "Shopping",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -1495,6 +1547,7 @@
         "status": "logged",
         "category": "Travel",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -1516,6 +1569,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "d11a1389-1f1e-474f-9546-90f329d15232"
       }
@@ -1538,6 +1592,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "9fc3b8c9-e3d1-4400-9c94-cd4c558feaa9"
       }
@@ -1560,6 +1615,7 @@
         "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
         "category": "Fuel",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "780c284a-4c9b-4545-9b74-85ccdf7a2ca0"
       }
@@ -1582,6 +1638,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "bbcf8062-2a17-4e3d-9c58-0eca608a3efb"
       }
@@ -1603,6 +1660,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "incomeType": "Salary",
         "notSpending": false
       }
@@ -1625,6 +1683,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Fun",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "8b58abbe-ac1e-46b9-bbac-35e12da3676e"
       }
@@ -1646,6 +1705,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -1667,6 +1727,7 @@
         "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
         "category": "Fun",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "b078a464-57d9-4ee3-a6f6-c5677a3655d9"
       }
@@ -1696,6 +1757,7 @@
         "status": "logged",
         "category": "Gifts",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -1716,6 +1778,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -1756,6 +1819,7 @@
         "status": "logged",
         "category": "Fuel",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -1788,6 +1852,7 @@
         "status": "review",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -1809,6 +1874,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "55ec7854-90c4-4863-8c01-a4dacac1c10c"
       }
@@ -1831,6 +1897,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "c7c8ec36-c82e-486b-8ae9-9c8ac9a72024"
       }
@@ -1852,6 +1919,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "incomeType": "Salary",
         "notSpending": false
       }
@@ -1913,6 +1981,7 @@
         "status": "review",
         "category": "Groceries",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "suggestedGroupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de"
       }
@@ -1934,6 +2003,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -1954,6 +2024,7 @@
         "status": "logged",
         "category": "Shopping",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -1987,6 +2058,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "b62f958b-497a-42b4-92f6-b07fda33f4c7"
       }
@@ -2029,6 +2101,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "incomeType": "Freelance",
         "notSpending": false
       }
@@ -2051,6 +2124,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "f1aacdb5-ac45-4842-8034-3196e8ebfb61"
       }
@@ -2072,6 +2146,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "incomeType": "Freelance",
         "notSpending": false
       }
@@ -2095,6 +2170,7 @@
         "category": "Other",
         "personID": "neha",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "settlementID": "a6d29d74-5fa0-4b56-9729-2de09903ca57"
       }
@@ -2116,6 +2192,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -2137,6 +2214,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Bills",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "4bffbc1d-38bf-4f68-9ed6-f9371ae10283"
       }
@@ -2159,6 +2237,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Bills",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "3df6ddf7-e8f0-4c30-b652-c50840709cf0"
       }
@@ -2178,11 +2257,12 @@
         "minute": 545,
         "source": "HDFC SMS",
         "status": "logged",
-        "rawText": "Rs 1,10,000.00 credited to A/c XX4821 on 01-11-26 by NEFT from ACME TECHNOLOGIES PVT LTD SALARY NOV. Avl bal Rs 1,14,320.00 -HDFC Bank",
         "category": "Other",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "incomeType": "Salary",
-        "notSpending": false
+        "notSpending": false,
+        "rawHash": "70f735cb99992487c6f0a03f558cae2748822d98e4656ef5aec7d470ea89c35c"
       }
     },
     {
@@ -2230,6 +2310,7 @@
         "status": "logged",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -2267,6 +2348,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "c7802684-ba32-4584-a3ad-7420e9a69def"
       }
@@ -2288,6 +2370,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -2325,6 +2408,7 @@
         "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
         "category": "Travel",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "292421dd-759e-4e17-9662-42a82de87c18"
       }
@@ -2347,6 +2431,7 @@
         "groupID": "20b902ca-3ea3-4bea-990e-c347aaf45805",
         "category": "Food",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "c2355766-7919-43a2-a112-7132843a4897"
       }
@@ -2369,6 +2454,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false
       }
     },
@@ -2390,6 +2476,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "c8f03d7a-ede0-4e62-9100-53fae7a8dfcc"
       }
@@ -2411,6 +2498,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 5,
+        "inMonth": "2026-06",
         "incomeType": "Salary",
         "notSpending": false
       }
@@ -2444,6 +2532,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 2,
+        "inMonth": "2026-09",
         "notSpending": false
       }
     },
@@ -2465,6 +2554,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Other",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "8335b943-e7b5-4650-8169-367839b03a31"
       }
@@ -2486,6 +2576,7 @@
         "status": "logged",
         "category": "Travel",
         "monthsAgo": 5,
+        "inMonth": "2026-06",
         "notSpending": false
       }
     },
@@ -2507,6 +2598,7 @@
         "groupID": "b15336c2-8bbd-4882-b02b-f9a7905bec02",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "afd2928d-f8c3-418e-b374-0f4cd19ef8e2"
       }
@@ -2539,12 +2631,13 @@
         "minute": 1150,
         "source": "ICICI SMS",
         "status": "review",
-        "rawText": "Rs 1,500.00 credited to A/c XX0937 from VPA kabir.r@okaxis (UPI Ref 431298776512). Avl Bal Rs 23,410.00 -ICICI",
         "category": "Other",
         "personID": "kabir",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "incomeType": "Other",
-        "notSpending": false
+        "notSpending": false,
+        "rawHash": "938ca5bfeb12359dff80c9d8e6794c15c8eddd78020d41190b45c8afad96edf1"
       }
     },
     {
@@ -2565,6 +2658,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Groceries",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "acfb4fa0-554b-47a3-849d-34a5a58b091c"
       }
@@ -2599,6 +2693,7 @@
         "groupID": "2a27b192-f3da-4ee4-97e2-f8efc0c4e0de",
         "category": "Bills",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false,
         "groupExpenseID": "e7951ca4-eb6e-470f-8f56-a8659040a5f8"
       }
@@ -2620,6 +2715,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 3,
+        "inMonth": "2026-08",
         "notSpending": false
       }
     },
@@ -2640,6 +2736,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 1,
+        "inMonth": "2026-10",
         "notSpending": false
       }
     },
@@ -2660,6 +2757,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 5,
+        "inMonth": "2026-06",
         "notSpending": false
       }
     },
@@ -2681,6 +2779,7 @@
         "groupID": "96373463-b270-4ced-9186-34081eca179b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "67febcff-d225-4397-ba97-1d582bfd3339"
       }
@@ -2719,6 +2818,7 @@
         "groupID": "40bce78f-ae99-4e43-bd12-fc452f314d9b",
         "category": "Shopping",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "5e0cf75f-61e5-44bc-9cd5-776734173761"
       }
@@ -2741,6 +2841,7 @@
         "groupID": "40bce78f-ae99-4e43-bd12-fc452f314d9b",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "5e928933-97be-4e97-bb01-72b6ce86be43"
       }
@@ -2763,6 +2864,7 @@
         "groupID": "4b023fc6-dbca-4ee7-8290-7eebe34975c8",
         "category": "Food",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "c3b719d7-67cc-4b1e-a3d0-644d1b4e6ca7"
       }
@@ -2785,6 +2887,7 @@
         "groupID": "5db201b9-41e6-428c-9745-7bc4cfa1f351",
         "category": "Travel",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "3199950d-754a-4fac-996d-a46c6075a689"
       }
@@ -2807,6 +2910,7 @@
         "groupID": "b6e9cdd4-1ec3-4c05-9279-0043f4426d4d",
         "category": "Gifts",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "9c62e65d-7a88-4ebc-b4e5-f44e2990c27e"
       }
@@ -2829,6 +2933,7 @@
         "groupID": "c866f869-3e7a-482e-92ad-2b597d89a25e",
         "category": "Other",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "499893f7-5dee-4395-829f-c33691ea2c50"
       }
@@ -2851,6 +2956,7 @@
         "groupID": "f5172d3d-a044-42c4-997a-6b105dc9f40d",
         "category": "Health",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "notSpending": false,
         "groupExpenseID": "6df927a4-9897-46c2-8675-a1ef039a39a3"
       }
@@ -2872,6 +2978,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 0,
+        "inMonth": "2026-11",
         "incomeType": "Freelance",
         "notSpending": false
       }
@@ -2893,6 +3000,7 @@
         "status": "logged",
         "category": "Travel",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     },
@@ -2913,6 +3021,7 @@
         "status": "logged",
         "category": "Groceries",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     },
@@ -2933,6 +3042,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     },
@@ -2953,6 +3063,7 @@
         "status": "logged",
         "category": "Fuel",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     },
@@ -2973,6 +3084,7 @@
         "status": "logged",
         "category": "Shopping",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     },
@@ -2993,6 +3105,7 @@
         "status": "logged",
         "category": "Other",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "incomeType": "Salary",
         "notSpending": false
       }
@@ -3014,6 +3127,7 @@
         "status": "logged",
         "category": "Food",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     },
@@ -3034,6 +3148,7 @@
         "status": "logged",
         "category": "Bills",
         "monthsAgo": 4,
+        "inMonth": "2026-07",
         "notSpending": false
       }
     }
@@ -3813,7 +3928,8 @@
           "extra": {
             "day": 30,
             "kind": "settle",
-            "monthsAgo": 1
+            "monthsAgo": 1,
+            "inMonth": "2026-10"
           }
         },
         {
@@ -3826,7 +3942,8 @@
           "extra": {
             "day": 2,
             "kind": "settle",
-            "monthsAgo": 0
+            "monthsAgo": 0,
+            "inMonth": "2026-11"
           }
         },
         {
@@ -3839,7 +3956,8 @@
           "extra": {
             "day": 30,
             "kind": "settle",
-            "monthsAgo": 1
+            "monthsAgo": 1,
+            "inMonth": "2026-10"
           }
         },
         {
@@ -3852,7 +3970,8 @@
           "extra": {
             "day": 2,
             "kind": "settle",
-            "monthsAgo": 0
+            "monthsAgo": 0,
+            "inMonth": "2026-11"
           }
         }
       ]
@@ -4677,7 +4796,8 @@
           "extra": {
             "day": 31,
             "kind": "settle",
-            "monthsAgo": 1
+            "monthsAgo": 1,
+            "inMonth": "2026-10"
           }
         },
         {
@@ -4690,7 +4810,8 @@
           "extra": {
             "day": 31,
             "kind": "settle",
-            "monthsAgo": 1
+            "monthsAgo": 1,
+            "inMonth": "2026-10"
           }
         }
       ]
@@ -5238,7 +5359,8 @@
           "extra": {
             "day": 11,
             "kind": "settle",
-            "monthsAgo": 0
+            "monthsAgo": 0,
+            "inMonth": "2026-11"
           }
         }
       ]

@@ -7,7 +7,7 @@ import pg from 'pg';
  * deploy` applies, so the tests see exactly the production schema.
  */
 export default async function setup() {
-  const url = process.env.DATABASE_URL ?? 'postgres://finance:finance@localhost:5432/finance_test';
+  const url = process.env.DATABASE_URL ?? 'postgres://veyamoney:veyamoney@localhost:5432/veyamoney_test';
   if (!/_test\b/.test(url)) throw new Error(`Refusing to wipe ${url}: tests need a *_test database`);
   const client = new pg.Client({ connectionString: url });
   await client.connect();

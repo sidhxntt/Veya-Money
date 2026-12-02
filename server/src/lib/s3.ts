@@ -20,8 +20,12 @@ function need(client: S3Client | null): S3Client {
   return client;
 }
 
-export const uploadUrl = (key: string, contentType: string) =>
-  getSignedUrl(need(publicClient), new PutObjectCommand({ Bucket: config.S3_BUCKET, Key: key, ContentType: contentType }), { expiresIn: 300 });
+/** The size is signed into the URL, so storage refuses a file of any other size. */
+export const uploadUrl = (key: string, contentType: string, size: number) =>
+  getSignedUrl(need(publicClient), new PutObjectCommand({ Bucket: config.S3_BUCKET, Key: key, ContentType: contentType, ContentLength: size }), {
+    expiresIn: 300,
+    signableHeaders: new Set(['content-length']),
+  });
 
 export const downloadUrl = (key: string) =>
   getSignedUrl(need(publicClient), new GetObjectCommand({ Bucket: config.S3_BUCKET, Key: key }), { expiresIn: 3600 });

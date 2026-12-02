@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join a group on Veya Money</title>
+<link rel="icon" href="/favicon.ico">
+<!-- Opened from a group invite (https://<site>/invite/CODE) on a phone without the app, or in a browser.
+     With the app installed, iOS opens the app instead (see /.well-known/apple-app-site-association). -->
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F6F5F2;font:16px/1.5 -apple-system,system-ui,sans-serif;color:#111317}
+  .card{max-width:340px;margin:24px;padding:28px;background:#fff;border:2.5px solid #111317;border-radius:28px;box-shadow:5px 5px 0 #111317;text-align:center}
+  h1{font-size:24px;line-height:1.2;margin:0 0 8px}
+  p{margin:0 0 20px;color:#4B505A}
+  .btn{display:block;margin-top:10px;padding:15px;border-radius:999px;background:#111317;color:#fff;font-weight:600;text-decoration:none;border:2px solid #111317}
+  .ghost{background:#fff;color:#111317}
+  .chip{display:inline-block;margin-bottom:14px;padding:4px 12px;border-radius:999px;background:#C8F169;border:2px solid #111317;font-weight:800;font-size:13px}
+  .code{font:600 13px ui-monospace,monospace;color:#4B505A;margin-top:14px}
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="chip">Veya Money</span>
+  <h1 id="title">Join a group on Veya Money</h1>
+  <p id="body">You've been invited to split expenses in a group. Open the invite in the app to pick who you are and join.</p>
+  <a class="btn" id="open" href="/">Open in Veya Money</a>
+  <a class="btn ghost" href="/#download">Get the app</a>
+  <div class="code" id="code"></div>
+</div>
+<script>
+  // The invite code from /invite/CODE: letters and digits only.
+  var code = (location.pathname.split("/")[2] || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+  if (code) {
+    document.getElementById("open").href = "veyamoney://invite/" + code;
+    document.getElementById("code").textContent = "Invite code " + code;
+  } else {
+    document.getElementById("title").textContent = "This invite link is incomplete";
+    document.getElementById("body").textContent = "Ask whoever sent it for a new link.";
+    document.getElementById("open").style.display = "none";
+  }
+</script>
+</body>
+</html>

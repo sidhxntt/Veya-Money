@@ -7,7 +7,7 @@ export interface PushJob {
   userIds: string[];
   title: string;
   body: string;
-  /** Deep link the app opens, e.g. finance://group/<id>. */
+  /** Deep link the app opens, e.g. veyamoney://group/<id>. */
   link?: string;
   /** Collapses repeats of the same notification on the device. */
   collapseId?: string;

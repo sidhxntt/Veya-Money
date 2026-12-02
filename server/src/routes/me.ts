@@ -2,12 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { User } from '../generated/prisma/client.js';
 import { prisma } from '../lib/db.js';
-import { revokeAppleToken } from '../lib/apple.js';
+import { exchangeAppleCode, revokeAppleToken, verifyAppleToken } from '../lib/apple.js';
+import { verifyGoogleToken } from '../lib/google.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { normalisePhone } from '../lib/phone.js';
 import { deletePrefix } from '../lib/s3.js';
-import { unseal } from '../lib/seal.js';
+import { seal, unseal } from '../lib/seal.js';
 import { passOwnership } from '../services/groups.js';
 import { checkOtp, requestOtp } from '../services/otp.js';
 import { authLimiter } from '../middleware/rateLimit.js';
@@ -78,6 +79,47 @@ meRouter.post('/phone/verify', authLimiter, async (req, res) => {
   await prisma.$executeRaw`
     UPDATE group_members SET phone = ${phone}, seq = nextval('group_seq'), updated_at = now()
     WHERE user_id = ${user.id}::uuid AND left_at IS NULL`;
+  res.json({ user: publicUser(user) });
+});
+
+// ---------------------------------------------------------------- link Sign in with Apple
+
+/**
+ * Attaches Sign in with Apple to the account you're signed in to (say you signed up with your number),
+ * so "Continue with Apple" opens this account instead of making a second, empty one.
+ */
+meRouter.post('/link/apple', authLimiter, async (req, res) => {
+  const input = body(req, z.object({
+    identityToken: z.string().min(20),
+    authorizationCode: z.string().min(10).optional(),
+    nonce: z.string().min(8).max(200).optional(),
+  }));
+  const apple = await verifyAppleToken(input.identityToken, input.nonce);
+  const owner = await prisma.user.findUnique({ where: { appleSub: apple.sub }, select: { id: true } });
+  if (owner && owner.id !== me(req)) {
+    throw new HttpError(409, 'apple_in_use', 'This Apple Account is already on another Veya Money account.');
+  }
+  const refresh = input.authorizationCode ? await exchangeAppleCode(input.authorizationCode) : null;
+  const user = await prisma.user.update({
+    where: { id: me(req) },
+    data: { appleSub: apple.sub, ...(apple.email ? { email: apple.email } : {}), ...(refresh ? { appleRefreshToken: seal(refresh) } : {}) },
+  });
+  res.json({ user: publicUser(user) });
+});
+
+/** The same for Google: "Continue with Google" then opens this account. */
+meRouter.post('/link/google', authLimiter, async (req, res) => {
+  const input = body(req, z.object({ idToken: z.string().min(20), nonce: z.string().min(8).max(200).optional() }));
+  const google = await verifyGoogleToken(input.idToken, input.nonce);
+  const owner = await prisma.user.findUnique({ where: { googleSub: google.sub }, select: { id: true } });
+  if (owner && owner.id !== me(req)) {
+    throw new HttpError(409, 'google_in_use', 'This Google account is already on another Veya Money account.');
+  }
+  const current = await prisma.user.findUniqueOrThrow({ where: { id: me(req) }, select: { email: true } });
+  const user = await prisma.user.update({
+    where: { id: me(req) },
+    data: { googleSub: google.sub, ...(!current.email && google.email ? { email: google.email } : {}) },
+  });
   res.json({ user: publicUser(user) });
 });
 
