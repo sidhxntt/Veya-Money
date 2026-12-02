@@ -1,0 +1,290 @@
+# Grafana-managed alert rules for `make observe` (Grafana loads them at start; they show under
+# Alerting › Alert rules, folder "Veya Money"). Metric names come from src/lib/metrics.ts.
+# Grafana Cloud gets the same rules from ops/grafana-cloud/alert-rules.yaml: change both together.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: Veya Money API
+    folder: Veya Money
+    interval: 1m
+    rules:
+      - uid: vm-http-5xx-share
+        title: "Server errors above 1%"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "((sum(rate(veyamoney_http_requests_total{job=\"api\",status=~\"5..\"}[5m])) or vector(0)) / sum(rate(veyamoney_http_requests_total{job=\"api\"}[5m]))) and on() (sum(increase(veyamoney_http_requests_total{job=\"api\",status=~\"5..\"}[5m])) >= 3)"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.01] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 4
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 1% of API requests are failing with a 5xx."
+          description: "Over 1% of requests (and at least 3) answered 5xx for 5 minutes. Look at the \"Server errors (5xx share)\" and \"Requests per second\" panels to see which route, then the \"Errors and warnings\" logs panel (each error carries a requestId) and Sentry for the stack. A Postgres or Redis outage shows up here first; check /health."
+        isPaused: false
+      - uid: vm-http-p95-latency
+        title: "Requests slow (p95 over 1 s)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "histogram_quantile(0.95, sum by (le) (rate(veyamoney_http_request_duration_seconds_bucket{job=\"api\",route!~\"/metrics|/v1/ai/chat|/v1/ai/chat/stream\"}[5m])))"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [1] }
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The slowest 5% of API requests take over a second."
+          description: "p95 latency has been above 1 s for 10 minutes (Wren's routes are left out: they wait on Claude). The \"Slowest routes (95th percentile)\" panel shows which route. Then check \"Postgres connections\" (requests waiting for a connection), \"Event loop lag\" and \"Memory\", and the slow route's log lines."
+        isPaused: false
+      - uid: vm-db-pool-waiting
+        title: "Requests waiting for a Postgres connection"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "max by (job) (veyamoney_db_pool_connections{state=\"waiting\"})"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 6
+        labels:
+          severity: warning
+        annotations:
+          summary: "The {{ $labels.job }} has had queries queued for a database connection for 5 minutes."
+          description: "Every pooled connection is busy, so queries wait. See the \"Postgres connections\" panel: raise DB_POOL_SIZE if the database plan allows more connections, or find the slow queries (the \"Slowest routes\" panel, Postgres's pg_stat_activity). Check the database host is healthy."
+        isPaused: false
+      - uid: vm-wren-errors
+        title: "Wren errors"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "sum(increase(veyamoney_wren_requests_total{result=\"error\"}[10m]))"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [3] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 12
+        labels:
+          severity: warning
+        annotations:
+          summary: "Wren failed more than 3 times in 10 minutes."
+          description: "Calls to Anthropic are failing (the app falls back to its on-device answers). See the \"Wren answers\" panel and the \"anthropic error\" lines in the logs: the status says whether it is the key (401), credit or rate limits (429), or an Anthropic outage (5xx, check status.anthropic.com)."
+        isPaused: false
+      - uid: vm-api-down
+        title: "API down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "min(up{job=\"api\"})"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus has not been able to scrape the API for 2 minutes."
+          description: "The API is down or unreachable. Check the process or container (it restarts if /health fails), its last log lines, and /health (Postgres or Redis down makes it unhealthy). No data at all means the scraper itself (Prometheus locally, Alloy live) has stopped."
+        isPaused: false
+      - uid: vm-event-loop-lag
+        title: "Event loop lag high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "max by (job) (veyamoney_nodejs_eventloop_lag_p99_seconds)"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.2] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 16
+        labels:
+          severity: warning
+        annotations:
+          summary: "The {{ $labels.job }}'s event loop is stalling (p99 lag over 0.2 s)."
+          description: "Something is blocking Node's event loop for over 200 ms, which delays every request. See the \"Event loop lag\" and \"Memory\" panels (garbage collection under memory pressure looks like this), and which routes slowed down at the same time in \"Slowest routes\". Large sync pushes or JSON bodies are the usual suspects."
+        isPaused: false
+  - orgId: 1
+    name: Veya Money worker
+    folder: Veya Money
+    interval: 1m
+    rules:
+      - uid: vm-jobs-failing
+        title: "Background jobs failing"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "sum by (queue) (increase(veyamoney_jobs_total{job=\"worker\",result=\"failed\"}[15m]))"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "Jobs in the {{ $labels.queue }} queue failed in the last 15 minutes."
+          description: "A push, reminder or cleanup job threw (each try counts; jobs retry 3 times with backoff). See the \"Jobs finished\" panel, the worker's \"job failed\" log lines, Sentry (it gets the ones that ran out of retries), and /admin/jobs for the error of each failed job."
+        isPaused: false
+      - uid: vm-jobs-failed-waiting
+        title: "Failed jobs waiting"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "max by (queue) (veyamoney_queue_jobs{job=\"worker\",state=\"failed\"})"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        dashboardUid: veyamoney
+        panelId: 8
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.queue }} has jobs that ran out of retries."
+          description: "These jobs failed 3 times and are parked in the failed list (BullMQ keeps up to 1,000 per queue), so the alert stays on until they are dealt with. Open /admin/jobs (ADMIN_TOKEN) to read each error, fix the cause, then POST /admin/jobs/<queue>/<id>/retry. \"Queued jobs\" on the dashboard shows the count."
+        isPaused: false
+      - uid: vm-worker-down
+        title: "Worker down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "min(up{job=\"worker\"})"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus has not been able to scrape the worker for 2 minutes."
+          description: "The worker is down, so pushes, bill reminders (09:00 IST) and cleanup (03:30 IST) are not running; jobs pile up in Redis until it is back. Check the worker process and its last log lines (it exits at once if REDIS_URL is missing). No data at all means the scraper itself has stopped."
+        isPaused: false

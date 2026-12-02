@@ -66,7 +66,7 @@ Each screen modifier sets `.environment(\.colorScheme, .dark)`, an inline naviga
 
 `Theme.personPalette` holds six soft avatar swatches (`Swatch(bg:fg:)`): peach `#FFE2B8`/`#7A4300`, mint `#D7F7E8`/`#0B5A37`, blue `#DCE6FF`/`#1E3A8A`, lilac `#EDE5FF`/`#4B2A99`, rose `#FFDCDC`/`#8A1C1C`, butter `#FFF4B8`/`#5C4A00`. `settledSwatch`, `owedSwatch` and `subSwatch` reuse mint, rose and lilac.
 
-`Theme.sourceColor(_:)` colours the dot that says where a payment was captured: HDFC SMS `#2F6BFF`, ICICI SMS `#6FA3FF`, Apple Pay / Card `#111317`, Screenshot `#3DDC97`, Bill scan `#FFB547`, Group `#FFC94D`, any UPI app `#7C5CFF`, anything else `#B4B9C2`.
+`Theme.sourceColor(_:)` colours the dot that says where a payment was captured: HDFC SMS `#2F6BFF`, ICICI SMS `#6FA3FF`, Card `#111317`, Screenshot `#3DDC97`, Bill scan `#FFB547`, Group `#FFC94D`, any UPI app `#7C5CFF`, anything else `#B4B9C2`.
 
 `Theme.outline` is `2` (pt): the sticker outline width in the light look.
 

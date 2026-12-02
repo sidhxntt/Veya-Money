@@ -1,0 +1,3 @@
+# No plugins to provision. The folder exists so Grafana does not log "no such file or directory" at start.
+apiVersion: 1
+apps: []

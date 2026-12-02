@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { Prisma } from '../generated/prisma/client.js';
 import { HttpError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { reportError } from '../lib/sentry.js';
 
 export function notFoundHandler(_req: Request, res: Response) {
   res.status(404).json({ error: { code: 'not_found', message: 'No such endpoint' } });
@@ -20,5 +21,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return res.status(400).json({ error: { code: 'bad_json', message: 'Body is not valid JSON' } });
   }
   logger.error({ err, path: req.path, requestId: req.id }, 'unhandled error');
+  // Only the unexpected ones reach Sentry: everything above is a 4xx the app handles.
+  reportError(err, req);
   res.status(500).json({ error: { code: 'internal', message: 'Something went wrong', requestId: req.id } });
 }

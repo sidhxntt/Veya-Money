@@ -19,11 +19,12 @@ const DOCS: Record<LegalKey, Doc> = {
     lead: "What Veya Money collects, where it lives, and what you control.",
     sections: [
       ["What we collect", "Your name, whether you sign in with Apple or Google (and the email address they share, if any), your UPI ID if you add it, the payments you log, your plans and goals, and the groups you share."],
-      ["Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, an Apple Pay tap, a screenshot you share or an alert you paste. They are read on your iPhone, and the message text stays there. Only the payment it describes is kept (the amount, the name, the category and the day), with a fingerprint of the message so the same alert isn't logged twice."],
+      ["Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, a screenshot you share or an alert you paste. They are read on your iPhone, and the message text stays there. Only the payment it describes is kept (the amount, the name, the category and the day), with a fingerprint of the message so the same alert isn't logged twice."],
       ["No bank login", "Veya Money never asks for your net banking password, card details or UPI PIN, and it never moves money. Settling up opens your own UPI app."],
       ["Where it's kept", "What you log is saved to your account on Veya Money's servers, so it is there when you sign in on another iPhone. Receipt photos you add are kept with it."],
       ["Wren", "Questions your iPhone can answer, it answers on its own. For the rest, it sends the question with a short summary it puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements. Those answers are written by Claude, an AI model made by Anthropic, through our server."],
       ["Who can see it", "People in a group see the expenses in that group and your share of them. Nobody sees your personal payments."],
+      ["Crash reports", "When the app crashes or a sync fails, Veya Money sends a report to Sentry, the service we use to find and fix bugs. It says what went wrong and where, with the app and iOS version, your iPhone model and your account's id number. Never your payments, amounts, names, messages or contacts."],
       ["Never sold", "We never sell your data, and we never share it with advertisers."],
       ["Your choices", "Turn any auto-logging source off, lock the app with Face ID, hide amounts, download any month as a CSV statement, or delete your account. Deleting it removes your personal data, sessions, devices and receipt photos. In groups your name, phone and UPI ID are wiped; the amounts stay, so everyone else's balances still add up."],
     ],
@@ -60,7 +61,6 @@ const DOCS: Record<LegalKey, Doc> = {
     lead: "Getting set up, fixing a payment, and your data.",
     sections: [
       ["Bank SMS", "In the app, tap Live at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself."],
-      ["Apple Pay", "Add a Wallet automation in Shortcuts with Veya Money's Log Apple Pay action. Every tap at a counter logs itself."],
       ["Screenshots and alert emails", "Share a UPI payment screenshot to Veya Money from the share sheet. Forwarding alert emails is coming soon; for now, copy an alert email and paste it in To review."],
       ["A payment looks wrong", "Open it to change the name, the amount or the category. Anything Veya Money wasn't sure about waits in To review, and Rules can sort payments like it for you next time."],
       ["Log faster", "Say “Log an expense in Veya Money” to Siri, or add a widget to your home or lock screen to log in one tap."],

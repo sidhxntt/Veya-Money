@@ -29,7 +29,7 @@ enum OfflineCache {
             values.isExcludedFromBackup = true
             try url.setResourceValues(values)
         } catch {
-            print("[sync] couldn't keep the offline copy: \(error.localizedDescription)")
+            Log.sync.error("Couldn't keep the offline copy: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
         }
     }
 

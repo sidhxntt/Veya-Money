@@ -66,9 +66,7 @@ extension AppStore {
     func recurringKey(_ title: String) -> String { MerchantNames.key(recurringName(title)) }
 
     private func sameThing(_ a: String, _ b: String) -> Bool {
-        let x = recurringKey(a), y = recurringKey(b)
-        guard x.count >= 3, y.count >= 3 else { return false }
-        return x.contains(y) || y.contains(x)
+        MerchantNames.sameMerchant(recurringName(a), recurringName(b))
     }
 
     /// Within 15%, so a small price change still matches.
@@ -79,9 +77,11 @@ extension AppStore {
     // MARK: - Linking a payment
 
     /// If a new payment is a bill, EMI, subscription or monthly entry, ticks it off and links them.
-    /// Returns a line for the toast, or nil when nothing matched.
-    func linkRecurring(_ id: String) -> String? {
-        guard let t = txn(id), t.kind == .expense, t.groupID == nil, t.billID == nil, t.recurringID == nil else { return nil }
+    /// Returns a line for the toast, or nil when nothing matched. `emi`: the bank called it an EMI, so
+    /// an unpaid EMI of almost the same amount (within 2%) is it, whatever name the bank wrote.
+    func linkRecurring(_ id: String, emi isEMI: Bool = false) -> String? {
+        guard let t = txn(id), t.kind == .expense, t.groupID == nil, t.billID == nil, t.recurringID == nil,
+              t.monthsAgo == 0 else { return nil }
 
         if let index = bills.firstIndex(where: { !$0.paid && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) }) {
             let bill = bills[index]
@@ -102,7 +102,8 @@ extension AppStore {
             return "\(bill.name) paid · ticked off in Bills" + (changed ? " · amount is now \(inr(t.total))" : "")
         }
 
-        if let index = planner.emis.firstIndex(where: { !$0.paidThisMonth && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) }) {
+        if let index = planner.emis.firstIndex(where: { !$0.paidThisMonth && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) })
+            ?? (isEMI ? planner.emis.firstIndex(where: { !$0.paidThisMonth && Ledger.close(t.total, $0.amount, percent: 2) }) : nil) {
             let emi = planner.emis[index]
             planner.emis[index].paidThisMonth = true
             planner.emis[index].monthsLeft = max(0, emi.monthsLeft - 1)

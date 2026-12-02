@@ -11,7 +11,7 @@ const W = 393;
 const INK = "#F5F5F7", INK2 = "#8F9099", INK3 = "#5A5B63", GROUND = "#0A0A0C";
 
 export type Cat = "food" | "drinks" | "groceries" | "travel" | "bills" | "shopping" | "fun" | "health";
-export type Src = "HDFC SMS" | "Apple Pay" | "HDFC Email" | "Screenshot" | "UPI";
+export type Src = "HDFC SMS" | "Bill scan" | "HDFC Email" | "Screenshot" | "UPI";
 export type Pay = { id: string | number; who: string; amt: number; src: Src; cat: Cat; time: string; share?: { of: number; group: string; by: string } };
 
 const LABEL: Record<Cat, string> = { food: "Food", drinks: "Drinks", groceries: "Groceries", travel: "Travel", bills: "Bills", shopping: "Shopping", fun: "Fun", health: "Health" };
@@ -30,7 +30,7 @@ const CAT_ICON: Record<Cat, string> = {
 /* where it was caught: TxnIcon.sourceSymbol, as a small line glyph */
 const SRC_ICON: Record<Src, string> = {
   "HDFC SMS": "M4.5 5.5h15v10h-9l-4 3.4v-3.4h-2z",
-  "Apple Pay": "M8 8.2a5.4 5.4 0 0 1 0 7.6M11.6 5.8a9 9 0 0 1 0 12.4M15.2 3.4a12.4 12.4 0 0 1 0 17.2",
+  "Bill scan": "M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5M8.5 10h7M8.5 14h7",
   "HDFC Email": "M3.6 6h16.8v12H3.6zM3.8 6.4l8.2 6.4 8.2-6.4",
   Screenshot: "M4 5.4h16v13.2H4zM4.4 15.8l4.6-4.4 3.6 3.4 2.6-2.4 4.4 4M15.2 9.2a.4.4 0 1 0 0-.1",
   UPI: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.4M14 17h6M17.6 14H20M14 20h2.4",
@@ -45,7 +45,7 @@ const EARLIER: [string, Pay[]][] = [
   ["Yesterday", [
     { id: "y1", who: "Uber", amt: 286, src: "HDFC SMS", cat: "travel", time: "11:52 PM" },
     { id: "y2", who: "Toit", amt: 1450, src: "UPI", cat: "drinks", time: "9:14 PM", share: { of: 5800, group: "Friday plans", by: "A" } },
-    { id: "y3", who: "Zepto", amt: 742, src: "Apple Pay", cat: "groceries", time: "6:30 PM" },
+    { id: "y3", who: "Zepto", amt: 742, src: "Screenshot", cat: "groceries", time: "6:30 PM" },
     { id: "y4", who: "Airtel", amt: 599, src: "HDFC Email", cat: "bills", time: "10:05 AM" },
   ]],
   ["26 Nov", [
@@ -55,7 +55,7 @@ const EARLIER: [string, Pay[]][] = [
 ];
 /* what was already logged today before the page began */
 const EARLY_TODAY: Pay[] = [
-  { id: "t1", who: "Third Wave Coffee", amt: 280, src: "Apple Pay", cat: "drinks", time: "8:55 AM" },
+  { id: "t1", who: "Third Wave Coffee", amt: 280, src: "UPI", cat: "drinks", time: "8:55 AM" },
   { id: "t2", who: "Namma Metro", amt: 60, src: "HDFC SMS", cat: "travel", time: "8:20 AM" },
 ];
 

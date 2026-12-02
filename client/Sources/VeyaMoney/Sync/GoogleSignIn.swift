@@ -52,8 +52,10 @@ final class GoogleSignIn: NSObject {
                 if let url {
                     continuation.resume(returning: url)
                 } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+                    Log.auth.info("Google sign-in closed")
                     continuation.resume(throwing: CancellationError())
                 } else {
+                    Log.auth.error("Google sign-in sheet failed (\((error as NSError?)?.code ?? 0, privacy: .public))")
                     continuation.resume(throwing: GoogleSignInError.failed)
                 }
             }
@@ -65,7 +67,10 @@ final class GoogleSignIn: NSObject {
 
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard items.first(where: { $0.name == "state" })?.value == state,
-              let code = items.first(where: { $0.name == "code" })?.value else { throw GoogleSignInError.failed }
+              let code = items.first(where: { $0.name == "code" })?.value else {
+            Log.auth.error("Google sign-in came back without a code, or with the wrong state")
+            throw GoogleSignInError.failed
+        }
 
         // The code for an ID token. An iOS client has no secret: the PKCE verifier proves it's us.
         var exchange = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
@@ -77,9 +82,12 @@ final class GoogleSignIn: NSObject {
             .init(name: "grant_type", value: "authorization_code"), .init(name: "code_verifier", value: verifier),
         ]
         exchange.httpBody = form.percentEncodedQuery?.data(using: .utf8)
-        let (data, _) = try await URLSession.shared.data(for: exchange)
+        let (data, response) = try await URLSession.shared.data(for: exchange)
         guard let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let idToken = reply["id_token"] as? String else { throw GoogleSignInError.failed }
+              let idToken = reply["id_token"] as? String else {
+            Log.auth.error("Google's token exchange failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public))")
+            throw GoogleSignInError.failed
+        }
         return Result(idToken: idToken, nonce: nonce)
     }
 

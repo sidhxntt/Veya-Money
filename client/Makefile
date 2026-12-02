@@ -1,3 +1,4 @@
+SHELL := /bin/bash
 PROJECT      := VeyaMoney.xcodeproj
 SCHEME       := VeyaMoney
 BUNDLE_ID    := in.veyastudio.veyamoney
@@ -13,7 +14,7 @@ SIMCTL       := xcrun simctl
 SIM_ID       := $(shell ./scripts/sim-id.sh "$(DEVICE)")
 XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) -derivedDataPath $(DERIVED_DATA)
 
-.PHONY: generate build sign run boot install launch watch clean simulators phone devices
+.PHONY: generate build test-app sign run boot install launch watch clean simulators phone devices
 
 ## Regenerate VeyaMoney.xcodeproj from project.yml.
 ## One at a time: two runs at once (make watch plus a make build elsewhere) both write
@@ -27,10 +28,24 @@ generate:
 	trap 'rmdir $$lock 2>/dev/null' EXIT INT TERM; \
 	xcodegen generate
 
+## One xcodebuild at a time: two at once share .build and fail with "database is locked". A lock older
+## than 20 minutes is left over from a killed run and is taken over.
+LOCKED = mkdir -p $(DERIVED_DATA); lock=$(DERIVED_DATA)/xcodebuild.lock; \
+	until mkdir $$lock 2>/dev/null; do \
+	  [ -n "$$(find $$lock -maxdepth 0 -mmin +20 2>/dev/null)" ] && rmdir $$lock; sleep 2; \
+	done; \
+	trap 'rmdir $$lock 2>/dev/null' EXIT INT TERM;
+
 ## Build the app for the simulator
 build: generate
-	$(XCODEBUILD) -destination "platform=iOS Simulator,id=$(SIM_ID)" build
+	@$(LOCKED) $(XCODEBUILD) -destination "platform=iOS Simulator,id=$(SIM_ID)" build
 	@$(MAKE) --no-print-directory sign
+
+## Run the unit tests (Tests/VeyaMoneyTests) on the simulator. ONLY=AlertParserTests runs one suite.
+test-app: generate
+	@$(LOCKED) $(XCODEBUILD) -destination "platform=iOS Simulator,id=$(SIM_ID)" \
+	  $(if $(ONLY),-only-testing:VeyaMoneyTests/$(ONLY)) test 2>&1 | \
+	  grep -E "error:|✘|✔ Test run|Test run with|passed after|failed after|\*\* TEST" ; exit $${PIPESTATUS[0]}
 
 ## Re-sign the bundle. Incremental builds can leave the app unsigned once a
 ## framework is embedded, and the simulator then refuses to launch it with

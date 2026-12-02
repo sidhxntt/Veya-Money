@@ -164,7 +164,8 @@ struct AddExpenseView: View {
         amountText = String(t.total)
         category = t.category
         incomeType = t.incomeType ?? .other
-        method = PayMethod(rawValue: t.source) ?? (t.source == "Cash" ? .cash : t.source == "Apple Pay" ? .card : .upi)
+        // An "Apple Pay" row from an older version was a card tap.
+        method = PayMethod(rawValue: t.source) ?? (t.source == "Cash" ? .cash : AccountKey.legacySources.contains(t.source) ? .card : .upi)
         date = store.date(day: t.day, monthsAgo: t.monthsAgo)
         note = t.note
         receipt = t.receipt
@@ -418,8 +419,9 @@ struct AddExpenseView: View {
     private func readScreenshot(_ data: Data) async {
         withAnimation(.snappy) { reading = true }
         let lines = await ScreenshotReader.lines(from: data)
-        // Not a payment app's screenshot: read it as a photo of a bill instead.
-        if AlertParser.parseScreenshot(lines) == nil, let image = UIImage(data: data) {
+        // Not a payment app's screenshot: read it as a photo of a bill instead. A payment app's screen that
+        // didn't read (failed, pending, a history list) isn't a bill.
+        if AlertParser.parseScreenshot(lines) == nil, !Ledger.isPaymentAppScreen(lines), let image = UIImage(data: data) {
             let found = await ReceiptReader.read(data)
             withAnimation(.snappy) { reading = false }
             guard found.amount != nil else {
@@ -432,7 +434,7 @@ struct AddExpenseView: View {
         withAnimation(.snappy) {
             reading = false
             guard let alert = AlertParser.parseScreenshot(lines) else {
-                fillMessage = "Couldn't find a payment in that screenshot."
+                fillMessage = Ledger.screenshotProblem(lines) ?? "Couldn't find a payment in that screenshot."
                 return
             }
             apply(alert)
@@ -462,7 +464,7 @@ struct AddExpenseView: View {
         } else {
             kind = .expense
             if let guess = store.ruleFor(alert.name)?.category ?? MerchantNames.category(for: alert.name) { category = guess }
-            method = alert.app != nil ? .upi : (alert.account == .applePay ? .card : .upi)
+            method = .upi
         }
     }
 

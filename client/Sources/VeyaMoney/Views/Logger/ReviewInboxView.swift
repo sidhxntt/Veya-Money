@@ -213,6 +213,7 @@ private struct ReviewDeck: View {
     @State private var sorted = 0
     @State private var thrown = 0
     @State private var paybackFor: Txn?
+    @State private var settleFor: Txn?
 
     // The design's measures and motion: leave them.
     private static let cardW: CGFloat = 264
@@ -304,6 +305,17 @@ private struct ReviewDeck: View {
                 }
             }
         }
+        .confirmationDialog("Which group did you settle?", isPresented: Binding(get: { settleFor != nil }, set: { if !$0 { settleFor = nil } }),
+                            titleVisibility: .visible, presenting: settleFor) { txn in
+            if let person = txn.personID {
+                ForEach(store.debtsIOwe(to: person), id: \.groupID) { owed in
+                    Button("\(store.groups[owed.groupID]?.name ?? "Group") · you owe \(store.inr(owed.amount))") {
+                        withAnimation(Self.rise) { store.markPaidThem(txn.id, groupID: owed.groupID, person: person) }
+                        sorted += 1
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Answers
@@ -323,6 +335,16 @@ private struct ReviewDeck: View {
             }
             let personal = ReviewChoice(word: "Personal", title: "Personal", symbol: "person.fill") { store.keepPersonal(txn.id) }
             let more = ReviewChoice(word: "", title: "Open the payment", symbol: "ellipsis", leaves: false) { store.push(.transaction(txn.id)) }
+            // Paying a friend you owe in a group: most likely settling up.
+            let owe = txn.personID.map { store.debtsIOwe(to: $0) } ?? []
+            if let person = txn.personID, !owe.isEmpty {
+                let settle = owe.count == 1
+                    ? ReviewChoice(word: "Paid back", title: "I paid them back", symbol: "arrow.uturn.right") {
+                        store.markPaidThem(txn.id, groupID: owe[0].groupID, person: person)
+                    }
+                    : ReviewChoice(word: "Paid back", title: "I paid them back", symbol: "arrow.uturn.right", leaves: false) { settleFor = txn }
+                return (settle, personal, more)
+            }
             return (split, personal, more)
         case .payment(let txn):
             let refund = txn.kind == .refund
@@ -398,8 +420,10 @@ private struct ReviewDeck: View {
             let date = "\(store.dayLabel(txn.day, monthsAgo: txn.monthsAgo)), \(store.timeLabel(txn.minute))"
             if txn.kind == .expense {
                 let suggested = txn.suggestedGroupID.flatMap { store.groups[$0] }
+                let owe = txn.personID.map { store.debtsIOwe(to: $0).reduce(0) { $0 + $1.amount } } ?? 0
+                let settling = txn.personID.flatMap { owe > 0 ? "You owe \(store.name($0)) \(store.inr(owe)). From \(txn.source)." : nil }
                 return Look(kind: txn.category.label, date: date, line: "\(store.inr(txn.total)) at \(txn.title)",
-                            quote: suggested.map { "Looks like \($0.name). From \(txn.source)." } ?? "From \(txn.source).",
+                            quote: settling ?? suggested.map { "Looks like \($0.name). From \(txn.source)." } ?? "From \(txn.source).",
                             symbol: txn.category.symbol, card: suggested.map { Almanac.tint(group: $0.colorIndex) } ?? Self.card(for: txn.category),
                             raw: txn.rawText, receipt: txn.receipt)
             }

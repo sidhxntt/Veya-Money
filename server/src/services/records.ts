@@ -10,7 +10,7 @@ const optMoney = paise.optional();
 const dayOfMonth = z.number().int().min(1).max(31);
 
 export const ENTITIES = {
-  /** A payment or money in, from SMS / Apple Pay / screenshot / by hand. */
+  /** A payment or money in, from SMS / email / screenshot / bill scan / by hand. */
   txn: z.object({ total: money, share: optMoney, kind: z.string(), category: z.string().optional() }).passthrough(),
   bill: z.object({ name: z.string().min(1), amount: money, due: dayOfMonth, paid: z.boolean().optional() }).passthrough(),
   subscription: z.object({ name: z.string().min(1), amount: money }).passthrough(),

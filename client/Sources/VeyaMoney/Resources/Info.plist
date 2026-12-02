@@ -57,6 +57,10 @@
 	<string>Hold to talk to Wren. It listens only while you hold.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Wren turns what you say into a question about your money.</string>
+	<key>SentryDSN</key>
+	<string>$(SENTRY_DSN)</string>
+	<key>SentryDebugEnabled</key>
+	<string>$(SENTRY_DEBUG_ENABLED)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>RedHatDisplay-ExtraBold.ttf</string>

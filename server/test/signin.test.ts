@@ -1,9 +1,9 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
 import { prisma } from '../src/lib/db.js';
 import { unseal } from '../src/lib/seal.js';
-import { api, newPhone, signIn, uuid } from './helpers.js';
+import { api, signIn, uuid } from './helpers.js';
 
 // Apple's and Google's public keys are swapped for a local key, so tokens signed here verify for real.
 const keys = vi.hoisted(() => ({ privateKey: null as unknown as CryptoKey }));
@@ -31,11 +31,11 @@ afterEach(() => {
 });
 
 describe('Sign in with Apple', () => {
-  it('creates an account, keeps the email, and asks for a phone number', async () => {
+  it('creates an account and keeps the email', async () => {
     const sub = `apple-${uuid()}`;
     const token = await appleToken({ sub, email: 'a@privaterelay.appleid.com', email_verified: 'true' });
     const res = await api().post('/v1/auth/apple').send({ identityToken: token, name: 'Aarav' }).expect(200);
-    expect(res.body).toMatchObject({ isNew: true, user: { name: 'Aarav', email: 'a@privaterelay.appleid.com', hasApple: true, needsPhone: true } });
+    expect(res.body).toMatchObject({ isNew: true, user: { name: 'Aarav', email: 'a@privaterelay.appleid.com', hasApple: true } });
     const again = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }) }).expect(200);
     expect(again.body).toMatchObject({ isNew: false, user: { id: res.body.user.id } });
   });
@@ -49,7 +49,7 @@ describe('Sign in with Apple', () => {
     await api().post('/v1/auth/apple').send({ identityToken: await appleToken({}) }).expect(400);
   });
 
-  it('links Apple to a phone account, so Continue with Apple opens it', async () => {
+  it('links Apple to an account, so Continue with Apple opens it', async () => {
     const { auth, userId } = await signIn();
     const sub = `apple-${uuid()}`;
     const linked = await api().post('/v1/me/link/apple').set(auth).send({ identityToken: await appleToken({ sub }) }).expect(200);
@@ -146,7 +146,7 @@ describe('Google sign-in', () => {
     const sub = `g-${uuid()}`;
     const res = await api().post('/v1/auth/google')
       .send({ idToken: await googleToken({ sub, email: 'aarav@gmail.com', email_verified: true, name: 'Aarav K' }) }).expect(200);
-    expect(res.body).toMatchObject({ isNew: true, user: { name: 'Aarav K', email: 'aarav@gmail.com', hasGoogle: true, needsPhone: true } });
+    expect(res.body).toMatchObject({ isNew: true, user: { name: 'Aarav K', email: 'aarav@gmail.com', hasGoogle: true } });
     await api().post('/v1/auth/google').send({ idToken: await googleToken({ sub }, 'other-app') }).expect(401);
   });
 
@@ -167,33 +167,5 @@ describe('Google sign-in', () => {
     expect(res.body).toMatchObject({ isNew: false, user: { id: userId } });
     const other = await signIn();
     await api().post('/v1/me/link/google').set(other.auth).send({ idToken: await googleToken({ sub }) }).expect(409);
-  });
-});
-
-describe('adding a phone number', () => {
-  let session: { auth: Record<string, string>; userId: string };
-  beforeAll(async () => {
-    const res = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({}), name: 'Kiara' }).expect(200);
-    session = { auth: { Authorization: `Bearer ${res.body.accessToken}` }, userId: res.body.user.id };
-  });
-
-  it('verifies the code, saves the number and updates your groups', async () => {
-    const gid = uuid();
-    const mid = uuid();
-    await api().post('/v1/groups').set(session.auth).send({ id: gid, myMemberId: mid, name: 'Flat' }).expect(201);
-    const phone = newPhone();
-    await api().post('/v1/me/phone/request').set(session.auth).send({ phone }).expect(200);
-    await api().post('/v1/me/phone/verify').set(session.auth).send({ phone, code: '000000' }).expect(400);
-    const res = await api().post('/v1/me/phone/verify').set(session.auth).send({ phone, code: '123456' }).expect(200);
-    expect(res.body.user).toMatchObject({ phone: `+91${phone}`, needsPhone: false });
-    const group = await api().get(`/v1/groups/${gid}`).set(session.auth).expect(200);
-    expect(group.body.members[0].phone).toBe(`+91${phone}`);
-  });
-
-  it("won't take a number that's on another account", async () => {
-    const other = await signIn();
-    const res = await api().post('/v1/me/phone/request').set(session.auth).send({ phone: other.phone });
-    expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe('phone_in_use');
   });
 });

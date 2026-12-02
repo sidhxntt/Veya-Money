@@ -3,13 +3,14 @@ import SwiftUI
 /// UserDefaults key that records whether onboarding has been completed.
 let onboardingDoneKey = "didOnboard"
 
-/// First-run flow: sign in with Apple or Google, then name, avatar, age and UPI ID.
+/// First-run flow: sign in with Apple or Google, then name, avatar, age and UPI ID, and a last word on
+/// letting bank SMS log themselves (it opens Settings › Auto-logging, or waits for later).
 struct OnboardingView: View {
     @Environment(AppStore.self) private var store
     var onFinish: () -> Void
 
     enum Step: Int, Comparable {
-        case signIn, name, gender, age, upi
+        case signIn, name, gender, age, upi, autoLog
         static func < (a: Step, b: Step) -> Bool { a.rawValue < b.rawValue }
     }
 
@@ -32,7 +33,7 @@ struct OnboardingView: View {
     enum UPIState { case idle, verifying, verified, invalid }
 
     /// The profile steps, in order.
-    private var steps: [Step] { [.name, .gender, .age, .upi] }
+    private var steps: [Step] { [.name, .gender, .age, .upi, .autoLog] }
 
     private func step(after current: Step) -> Step? {
         steps.firstIndex(of: current).flatMap { steps.indices.contains($0 + 1) ? steps[$0 + 1] : nil }
@@ -48,7 +49,7 @@ struct OnboardingView: View {
             switch step {
             case .signIn:
                 signInScreen.transition(.opacity)
-            case .name, .gender, .age, .upi:
+            case .name, .gender, .age, .upi, .autoLog:
                 stepScreen.transition(.opacity)
             }
         }
@@ -153,7 +154,7 @@ struct OnboardingView: View {
                     .buttonStyle(TillPress(scale: 0.97))
 
                     #if DEBUG
-                    // Development only: the seeded demo account (+91 98765 43210), signed in with the backend's dev code.
+                    // Development only: the seeded demo account, through the backend's development sign-in.
                     textButton(signingIn == "demo" ? "Signing in\u{2026}" : "Use the demo account") {
                         signIn("demo") { try await SyncEngine.shared.signInToDemo() }
                     }
@@ -220,7 +221,7 @@ struct OnboardingView: View {
             let names = store.settings.name.split(separator: " ").map(String.init)
             if first.isEmpty { first = names.first ?? "" }
             if last.isEmpty { last = names.dropFirst().joined(separator: " ") }
-            if upi.isEmpty { upi = store.settings.upi }
+            if upi.isEmpty { upi = store.settings.mainUPI }
             go(.name)
         }
     }
@@ -302,13 +303,14 @@ struct OnboardingView: View {
     }
 
     /// Each step's light is one of the Groups cards' colours, in their order: Air, Moon, Tide,
-    /// Daylight.
+    /// Daylight, and the last card's blue for auto-logging.
     private var stepTint: Almanac.Tint {
         switch step {
         case .signIn, .name: return Almanac.tints[0]
         case .gender: return Almanac.tints[1]
         case .age: return Almanac.tints[2]
         case .upi: return Almanac.tints[3]
+        case .autoLog: return Almanac.tints[4]
         }
     }
 
@@ -331,6 +333,8 @@ struct OnboardingView: View {
         case .upi:
             let label = upiState == .verified ? (upiName ?? "Looks right") : upiState == .verifying ? "Checking\u{2026}" : "UPI ID"
             return (upi.isEmpty ? "@" : upi, label)
+        case .autoLog:
+            return ("SMS", "Logs itself")
         }
     }
 
@@ -443,6 +447,9 @@ struct OnboardingView: View {
                     }
                 }
             }
+        case .autoLog:
+            question("Auto-logging", "Let bank SMS log themselves",
+                     "Set up one Shortcuts automation, once. Then each bank SMS logs its payment here as it arrives, even with the app closed. It takes about a minute.")
         default:
             EmptyView()
         }
@@ -451,12 +458,14 @@ struct OnboardingView: View {
     @ViewBuilder
     private var stepButtons: some View {
         HStack(spacing: 10) {
-            if step == .upi {
+            if step == .autoLog {
+                secondaryButton("Later") { finish() }
+            } else if step == .upi {
                 secondaryButton("Add it later") {
                     upiSkipped = true
                     upi = ""
                     upiState = .idle
-                    finish()
+                    go(.autoLog)
                 }
             } else if step == .age {
                 secondaryButton("Rather not say") {
@@ -464,9 +473,11 @@ struct OnboardingView: View {
                     if let following = step(after: .age) { go(following) }
                 }
             }
-            Button(action: next) {
+            Button {
+                if step == .autoLog { finish(settingUpAutoLogging: true) } else { next() }
+            } label: {
                 HStack(spacing: 8) {
-                    Text(step == .upi ? "Finish setup" : "Next")
+                    Text(step == .autoLog ? "Set it up" : "Next")
                     Image(systemName: "arrow.right").font(.system(size: 15, weight: .bold))
                 }
                 .font(Almanac.font(17, .semibold))
@@ -501,6 +512,7 @@ struct OnboardingView: View {
         case .gender: return gender != nil
         case .age: return LifeStage.ages.contains(age)
         case .upi: return upiState == .verified
+        case .autoLog: return true
         default: return false
         }
     }
@@ -564,11 +576,17 @@ struct OnboardingView: View {
         "\(first) \(last)".trimmingCharacters(in: .whitespaces)
     }
 
-    private func finish() {
+    /// Saves the profile and goes in. `settingUpAutoLogging` opens Settings › Auto-logging on Home, where the
+    /// Shortcuts steps are, instead of Home itself.
+    private func finish(settingUpAutoLogging: Bool = false) {
         if !fullName.isEmpty { store.settings.name = fullName }
         store.settings.gender = gender ?? .unspecified
         store.setAge(ageSkipped ? nil : age)
         if !upiSkipped && !upi.isEmpty { store.settings.upi = upi }
+        if settingUpAutoLogging {
+            store.goTab(.logger)
+            store.push(.settingsAutoLogging)
+        }
         onFinish()
     }
 }

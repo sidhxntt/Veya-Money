@@ -4,7 +4,7 @@ import { config } from '../src/config.js';
 import { prisma } from '../src/lib/db.js';
 import { sha256 } from '../src/lib/tokens.js';
 import { runCleanup } from '../src/worker/cleanup.js';
-import { api, newPhone, signIn, uuid } from './helpers.js';
+import { api, signIn, uuid } from './helpers.js';
 
 type Session = Awaited<ReturnType<typeof signIn>>;
 const DAY = 24 * 3600_000;
@@ -30,11 +30,8 @@ const roles = async (groupId: string, as: Session) => {
 };
 
 describe('daily cleanup', () => {
-  it('clears expired codes, old idempotency replies, expired sessions and long-expired invites, and keeps live ones', async () => {
+  it('clears old idempotency replies, expired sessions and long-expired invites, and keeps live ones', async () => {
     const s = await signIn();
-    const phone = `+91${newPhone()}`;
-    const oldCode = await prisma.otpCode.create({ data: { phone, codeHash: 'x', expiresAt: ago(2) } });
-    const liveCode = await prisma.otpCode.create({ data: { phone, codeHash: 'y', expiresAt: new Date(Date.now() + 60_000) } });
     await prisma.idempotencyKey.create({ data: { userId: s.userId, key: 'old', method: 'POST', path: '/x', status: 200, body: {}, createdAt: ago(2) } });
     await prisma.idempotencyKey.create({ data: { userId: s.userId, key: 'new', method: 'POST', path: '/x', status: 200, body: {} } });
     const expired = await prisma.session.create({ data: { userId: s.userId, refreshHash: sha256(uuid()), expiresAt: ago(1) } });
@@ -43,10 +40,8 @@ describe('daily cleanup', () => {
     await prisma.invite.create({ data: { code: 'RECENT01', groupId: g.id, expiresAt: ago(2) } });
 
     const removed = await runCleanup();
-    expect(removed.otpCodes).toBeGreaterThanOrEqual(1);
+    expect(removed.idempotencyKeys).toBeGreaterThanOrEqual(1);
 
-    expect(await prisma.otpCode.findUnique({ where: { id: oldCode.id } })).toBeNull();
-    expect(await prisma.otpCode.findUnique({ where: { id: liveCode.id } })).not.toBeNull();
     expect((await prisma.idempotencyKey.findMany({ where: { userId: s.userId } })).map((k) => k.key)).toEqual(['new']);
     expect(await prisma.session.findUnique({ where: { id: expired.id } })).toBeNull();
     // Your own session is still good.

@@ -2255,7 +2255,7 @@ extension AppStore {
         }
         if debts.contains(where: { $0.to == "me" }) {
             lines.append("")
-            lines.append("Pay \(settings.name) on UPI: \(settings.upi)")
+            lines.append("Pay \(settings.name) on UPI: \(settings.mainUPI)")
         }
         return lines.joined(separator: "\n")
     }
@@ -2269,7 +2269,7 @@ extension AppStore {
             pattern: groups[groupID]?.colorIndex ?? 0,
             total: inrShown(total),
             lines: debts.map { BalanceShareCard.Line(from: fullName($0.from), to: fullName($0.to), amount: inrShown($0.amount)) },
-            upiLine: debts.contains { $0.to == "me" } ? "Pay \(settings.name) on UPI: \(settings.upi)" : nil)
+            upiLine: debts.contains { $0.to == "me" } ? "Pay \(settings.name) on UPI: \(settings.mainUPI)" : nil)
     }
 }
 

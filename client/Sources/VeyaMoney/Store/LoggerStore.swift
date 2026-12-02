@@ -1,8 +1,9 @@
 import SwiftUI
+import UserNotifications
 
 /// Where an automatically caught payment came from.
 enum AlertChannel: Sendable {
-    case sms, email, applePay, screenshot, paste
+    case sms, email, screenshot, paste
 }
 
 /// Everything typed into the Add screen, for a new entry or an edit.
@@ -29,34 +30,59 @@ struct ManualEntry: Sendable {
 extension AppStore {
     // MARK: - Counting
 
-    /// False when the account a row came from is switched off in Accounts & sources.
+    /// False when the bank or source a row came from is switched off in Accounts & sources.
     func accountCounts(_ source: String) -> Bool {
         guard let key = AccountKey.forSource(source) else { return true }
         return accountIncluded[key, default: true]
     }
 
+    /// False when the row's bank or source is switched off, or the one account or card it came from is (a
+    /// spouse's add-on card). Rows from before accounts were recorded go by their bank alone.
+    func accountCounts(_ t: Txn) -> Bool {
+        guard accountCounts(t.source) else { return false }
+        guard let id = t.accountID, let account = ownAccount(id: id) else { return true }
+        return account.excluded != true
+    }
+
+    /// One of your accounts by its id, also after it moved from "other banks" to its bank once the bank was known.
+    func ownAccount(id: String) -> OwnAccount? {
+        if let account = accountDigits.account(id: id) { return account }
+        guard let dash = id.lastIndex(of: "-") else { return nil }
+        let digits = String(id[id.index(after: dash)...])
+        let bank = AccountKey(rawValue: String(id[..<dash]))
+        return bank == .otherBank ? accountDigits.account(nil, digits: digits) : nil
+    }
+
+    /// Switches one account or card on or off in Accounts & sources.
+    func setAccountCounted(_ id: String, _ counted: Bool) {
+        guard var account = accountDigits.account(id: id) else { return }
+        account.excluded = counted ? nil : true
+        accountDigits.update(account)
+    }
+
     /// Salary, freelance, interest, gifts and cashback logged in a month. Settle-ups and refunds aren't income.
     func moneyIn(monthsAgo: Int) -> Int {
-        txns.filter { $0.monthsAgo == monthsAgo && $0.status == .logged && $0.kind == .income && accountCounts($0.source) }
+        txns.filter { $0.monthsAgo == monthsAgo && $0.status == .logged && $0.kind == .income && accountCounts($0) }
             .reduce(0) { $0 + $1.total }
     }
 
     func incomeByType(monthsAgo: Int) -> [IncomeType: Int] {
         var out: [IncomeType: Int] = [:]
-        for t in txns where t.monthsAgo == monthsAgo && t.status == .logged && t.kind == .income && accountCounts(t.source) {
+        for t in txns where t.monthsAgo == monthsAgo && t.status == .logged && t.kind == .income && accountCounts(t) {
             out[t.incomeType ?? .other, default: 0] += t.total
         }
         return out
     }
 
     /// Cash in your wallet: what you started the month with, plus ATM withdrawals and cash received,
-    /// minus everything paid in cash.
+    /// minus everything paid in cash and paid into the bank.
     var cashInHand: Int {
         var cash = cashAtMonthStart
         for t in txns where t.monthsAgo == 0 && t.status == .logged {
             if t.kind == .atm { cash += t.total }
             if t.kind == .income && t.source == "Cash" { cash += t.total }
             if t.kind == .expense && t.source == "Cash" { cash -= t.total }
+            if t.kind == .transfer && t.cashDeposit == true { cash -= t.total }
         }
         return max(0, cash)
     }
@@ -69,18 +95,26 @@ extension AppStore {
         return emi.monthsLeft == 0 ? "EMI · last one" : "EMI · \(emi.monthsLeft) to go"
     }
 
-    /// An income in the money plan this credit belongs to: by the sender the plan remembers,
-    /// or by amount for one that hasn't arrived yet this month.
+    /// An income in the money plan this credit belongs to: from the sender the plan remembers, or (for a
+    /// salary) one that hasn't arrived yet this month. The amount may differ by up to 10% (a salary that
+    /// changes a little from month to month).
     func plannedIncomeIndex(for alert: ParsedAlert) -> Int? {
-        let text = (alert.raw + " " + alert.counterparty).uppercased()
-        if let index = planner.incomes.firstIndex(where: { income in
-            guard let sender = income.sender, !sender.isEmpty else { return false }
-            return text.contains(sender.uppercased())
-        }) {
+        let near = { (income: Income) in Ledger.close(alert.amount, income.amount, percent: 10) }
+        if let index = planner.incomes.firstIndex(where: { sent(alert, by: $0) && near($0) }) {
             return index
         }
         guard alert.isSalary else { return nil }
-        return planner.incomes.firstIndex { $0.amount == alert.amount && !$0.receivedThisMonth }
+        return planner.incomes.firstIndex { near($0) && !$0.receivedThisMonth }
+    }
+
+    /// Whether a credit comes from a sender the money plan remembers (your employer, say).
+    func knownSender(_ alert: ParsedAlert) -> Bool {
+        planner.incomes.contains { sent(alert, by: $0) }
+    }
+
+    private func sent(_ alert: ParsedAlert, by income: Income) -> Bool {
+        guard let sender = income.sender, !sender.isEmpty else { return false }
+        return (alert.raw + " " + alert.counterparty).uppercased().contains(sender.uppercased())
     }
 
     // MARK: - Automatic capture
@@ -95,131 +129,116 @@ extension AppStore {
     }
 
     /// Reads a bank SMS, alert email or pasted alert and logs it. Returns a short line for Shortcuts to show.
+    /// `received`: when it arrived, for one that waited to be logged (see `CaptureQueue`).
     @discardableResult
-    func logAlert(_ text: String, via channel: AlertChannel) -> String {
+    func logAlert(_ text: String, via channel: AlertChannel, received: Date? = nil) -> String {
         switch channel {
         case .sms where !settings.smsCapture: return "Bank SMS logging is turned off in Veya Money."
         case .email where !settings.emailCapture: return "Email logging is turned off in Veya Money."
         default: break
         }
         guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits) else {
+            if learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
             return "Couldn't find a payment in that message."
         }
         let bank = alert.account.flatMap { $0.isBank ? $0.shortName : nil }
         let source: String
         switch channel {
         case .email: source = bank.map { "\($0) Email" } ?? "Email"
-        case .applePay: source = "Apple Pay"
         case .screenshot: source = "Screenshot"
-        case .sms, .paste: source = alert.account == .applePay ? "Apple Pay" : (bank.map { "\($0) SMS" } ?? "Bank SMS")
+        case .sms, .paste: source = bank.map { "\($0) SMS" } ?? "Bank SMS"
         }
-        return ingest(alert, source: source)
-    }
-
-    /// The Wallet "Transaction" automation: merchant, amount (like "₹420.00") and card name.
-    @discardableResult
-    func logApplePay(merchant: String, amount: String, card: String = "") -> String {
-        guard settings.applePayCapture else { return "Apple Pay logging is turned off in Veya Money." }
-        guard let value = AlertParser.money(amount.filter { "0123456789.,".contains($0) }), value > 0 else {
-            return "Couldn't read the amount."
-        }
-        let alert = ParsedAlert(direction: .debit, amount: value, name: MerchantNames.clean(merchant), counterparty: merchant,
-                                account: .applePay, raw: "Apple Pay · \(merchant) · \(amount)" + (card.isEmpty ? "" : " · \(card)"))
-        return ingest(alert, source: "Apple Pay")
+        return ingest(alert, source: source, channel: channel, received: received)
     }
 
     /// Text read from a payment screenshot.
     @discardableResult
-    func logScreenshot(lines: [String]) -> String {
+    func logScreenshot(lines: [String], received: Date? = nil) -> String {
         guard settings.screenshotCapture else { return "Screenshot logging is turned off in Veya Money." }
-        guard let alert = AlertParser.parseScreenshot(lines) else { return "Couldn't find a payment in that screenshot." }
-        return ingest(alert, source: "Screenshot")
+        guard let alert = AlertParser.parseScreenshot(lines) else {
+            return Ledger.screenshotProblem(lines) ?? "Couldn't find a payment in that screenshot."
+        }
+        CaptureLog.shared.mark(.screenshot)
+        return ingest(alert, source: "Screenshot", received: received)
+    }
+
+    /// A card statement or due reminder isn't a payment, but it says what the card owes and its limit: keeps
+    /// those on the card (Accounts & sources). Logs no row. True when something was learnt.
+    func learnCardDues(from text: String, received: Date? = nil) -> Bool {
+        guard var alert = AlertParser.cardDues(in: text, ownDigits: accountDigits), let bank = alert.account,
+              let digits = alert.lastFour else { return false }
+        // The dates in a reminder are due dates, not when it was sent.
+        alert.date = received ?? Date()
+        let before = accountDigits.account(bank, digits: digits)?.card
+        learnAccount(from: alert)
+        let after = accountDigits.account(bank, digits: digits)?.card
+        return after != nil && after != before
     }
 
     /// Turns a read alert into a Logger row: rules, duplicates, balances, transfers, ATM cash, refunds and income.
+    /// `channel` is how it came in, when known: a pasted alert or a screenshot may be from earlier.
+    /// `received` is when an alert that waited to be logged arrived; the alert's own date wins over it.
     @discardableResult
-    func ingest(_ alert: ParsedAlert, source: String) -> String {
-        if let account = alert.account, let balance = alert.balance {
-            balances[account] = AccountBalance(amount: balance, day: today)
-        }
-        // The first alert from a bank tells us which account is yours there.
-        if let account = alert.account, let digits = alert.lastFour, accountDigits[account] == nil {
-            accountDigits[account] = digits
-        }
+    func ingest(_ alert: ParsedAlert, source: String, channel: AlertChannel? = nil, received: Date? = nil) -> String {
+        var alert = alert
+        if alert.date == nil, let received { alert.date = received }
+        learnAccount(from: alert)
+        let hash = Txn.alertHash(alert.raw)
 
-        // The same payment seen twice (bank SMS and Apple Pay, or an SMS and an email), or a
-        // recurring entry the bank has now confirmed.
-        if let existing = duplicate(of: alert, source: source) {
-            if existing.recurringID != nil, !existing.fromAlert {
-                updateTxn(existing.id) { $0.source = source; $0.rawText = alert.raw }
-                let message = "\(existing.title) confirmed by your bank"
-                showToast(message)
-                return message
-            }
-            let message = "Already logged: \(existing.title) \(inr(existing.total))"
-            showToast(message)
-            return message
+        // A payment you deleted stays deleted when the same alert comes again.
+        if deletedAlerts[hash] != nil { return say("You deleted this payment before, so it wasn't added again") }
+        // A shop saying a refund is on its way: the bank's credit is what gets logged, when it comes.
+        if Ledger.isRefundNotice(alert) { return say("Refund noted. It's logged when your bank credits it") }
+
+        // The same payment seen twice (a bank SMS and an email, or an SMS and a screenshot), or something you
+        // typed in that the bank has now confirmed.
+        if let existing = duplicate(of: alert, source: source, channel: channel) {
+            return confirmByAlert(existing, alert: alert, source: source)
+        }
+        let when = placement(of: alert, source: source, channel: channel)
+        if let paired = pairOtherSide(alert, hash: hash, when: when) { return paired }
+        if (alert.isReturned || alert.isATM), alert.direction == .credit, let cancelled = cancelReturned(alert, hash: hash, when: when) {
+            return cancelled
         }
 
         var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount, category: .other, source: source,
-                    day: today, minute: tick(), status: .review, rawText: alert.raw)
+                    day: when.day, minute: when.minute, status: .review, monthsAgo: when.monthsAgo, rawText: alert.raw)
+        t.accountID = ownAccountID(for: alert)
+        let thisMonth = when.monthsAgo == 0
+        if let code = alert.currency {
+            let foreign = Currency.format(alert.foreignAmount ?? 0, code: code)
+            t.note = alert.direction == .credit ? "Received \(foreign)" : "Paid \(foreign)"
+        }
         var autoSplitGroup: String?
-        switch alert.direction {
-        case .debit:
-            if alert.isATM {
-                t.kind = .atm
-                t.share = 0
-                t.status = .logged
-            } else if alert.isSelfTransfer {
-                t.kind = .transfer
-                t.share = 0
-                t.status = .logged
-            } else if alert.isCardBill {
-                t.category = .bills
-                t.notSpending = true
-                t.excludeReason = "Card bill payment"
-                t.status = .logged
-            } else {
-                let rule = ruleFor(alert.name)
-                t.category = rule?.category ?? MerchantNames.category(for: alert.name) ?? .other
-                // On a trip, payments probably belong to it: suggest the trip unless a rule says otherwise.
-                t.suggestedGroupID = rule?.groupID ?? groupOrder.first { groups[$0]?.tripMode == true }
-                if rule?.autoConfirm == true {
-                    t.status = .logged
-                    autoSplitGroup = rule?.groupID
-                }
-            }
-        case .credit:
+        if alert.currency != nil, alert.amount == 0 {
+            // A foreign payment with no rupee amount in the alert: it waits in review for that figure.
             t.share = 0
-            if alert.isSelfTransfer {
-                t.kind = .transfer
-                t.status = .logged
-            } else if alert.isRefund {
-                t.kind = .refund
-                t.category = MerchantNames.category(for: alert.name) ?? .shopping
-            } else {
-                t.kind = .income
-                t.incomeType = alert.isSalary ? .salary : alert.isInterest ? .interest : alert.isCashback ? .cashback : .other
-                t.personID = person(matching: alert)
-                // Salary, interest and cashback need no decision; money from a person might be a payback.
-                if alert.isSalary || alert.isInterest || alert.isCashback { t.status = .logged }
-                // An income from the money plan logs itself and is ticked off there.
-                if let index = plannedIncomeIndex(for: alert) {
-                    let income = planner.incomes[index]
-                    t.title = income.name
-                    t.status = .logged
-                    t.personID = nil
-                    if income.name.lowercased().contains("salary") { t.incomeType = .salary }
-                    if planner.incomes[index].sender == nil { planner.incomes[index].sender = alert.counterparty.isEmpty ? nil : alert.counterparty.uppercased() }
-                    planner.incomes[index].receivedThisMonth = true
-                }
-            }
+            t.kind = alert.direction == .credit ? .income : .expense
+            t.note += ". Add the rupee amount from your bank statement."
+        } else if alert.isCardBill || Ledger.paysCardApp(alert) {
+            // Paying a card bill (from the bank or an app like CRED) moves money you already counted
+            // when you spent on the card.
+            if !alert.isCardBill { t.title = "Card bill · \(alert.name)" }
+            t.category = .bills
+            t.notSpending = true
+            t.excludeReason = Ledger.cardBillReason
+            t.status = .logged
+            t.arriving = Ledger.isCardSide(alert)
+        } else if alert.direction == .debit {
+            autoSplitGroup = fillMoneyOut(&t, alert)
+        } else {
+            fillMoneyIn(&t, alert, thisMonth: thisMonth)
         }
         txns.insert(t, at: 0)
+
+        if alert.isInvestment, alert.direction == .debit, t.notSpending {
+            let linked = recordSaving(t.id, sweep: alert.raw.lowercased().contains("sweep"))
+            return say(linked ?? "\(t.title) \(inr(t.total)) noted as saved or invested · not spending")
+        }
+        if t.kind == .expense, !t.notSpending { recategoriseRefunds(for: t) }
         // A bill, EMI, subscription or monthly entry being paid: tick it off instead of asking.
-        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, let linked = linkRecurring(t.id) {
-            showToast(linked)
-            return linked
+        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, let linked = linkRecurring(t.id, emi: alert.isEMI) {
+            return say(linked)
         }
         if let autoSplitGroup, groups[autoSplitGroup] != nil {
             splitTxn(t.id, with: autoSplitGroup)
@@ -227,22 +246,200 @@ extension AppStore {
         }
         let message: String
         switch t.kind {
+        case _ where alert.currency != nil && alert.amount == 0:
+            message = "\(t.title) in \(alert.currency ?? "") added to review: add the rupee amount"
         case .atm: message = "ATM withdrawal of \(inr(t.total)) logged as cash"
-        case .transfer: message = "Transfer of \(inr(t.total)) between your accounts noted"
+        case .transfer where t.cashDeposit == true: message = "Cash deposit of \(inr(t.total)) noted · taken out of cash in hand"
+        case .transfer where alert.isSelfTransfer: message = "Transfer of \(inr(t.total)) between your accounts noted"
+        case .transfer: message = "\(t.title) \(inr(t.total)) noted · not spending or income"
         case .income where t.status == .logged: message = "\(t.title) \(inr(t.total)) logged as money in"
+        case .refund where t.status == .logged: message = "\(t.title) \(inr(t.total)) comes off your spending"
         case .refund: message = "Refund from \(t.title) \(inr(t.total)) added to review"
+        case .received, .paidBack: message = "\(t.title) \(inr(t.total)) noted from your Lent list"
         default:
-            message = t.status == .logged
-                ? "\(t.title) \(inr(t.total)) logged"
-                : "\(t.title) \(inr(t.total)) added to review"
+            message = t.status == .review ? "\(t.title) \(inr(t.total)) added to review"
+                : t.notSpending ? "\(t.title) \(inr(t.total)) logged · not counted as spending"
+                : "\(t.title) \(inr(t.total)) logged"
         }
         showToast(message)
         if t.status == .review, settings.notifyReview {
-            Notifications.shared.post(t.id, title: "To review", body: message, link: "veyamoney://review")
+            pushReview(t.id, message)
         } else if t.kind == .income, settings.notifyIncome {
             Notifications.shared.post(t.id, title: "Money in", body: message, link: "veyamoney://months")
         }
-        if t.kind == .expense, t.status == .logged { checkBudget(t.category) }
+        if t.kind == .expense, t.status == .logged, !t.notSpending, thisMonth { checkBudget(t.category) }
+        return message
+    }
+
+    /// Money going out: what kind of row it is and whether it needs a decision. Returns the group a rule
+    /// splits it with straight away.
+    private func fillMoneyOut(_ t: inout Txn, _ alert: ParsedAlert) -> String? {
+        let bank = alert.account?.shortName ?? "Bank"
+        if alert.isATM {
+            t.kind = .atm
+            t.share = 0
+            t.status = .logged
+            if alert.instrument == .creditCard {
+                t.note = "Cash from a credit card: there's usually a fee, and interest from the day you take it"
+            }
+        } else if alert.isSelfTransfer {
+            t.kind = .transfer
+            t.share = 0
+            t.status = .logged
+            t.arriving = false
+        } else if alert.isWalletLoad {
+            if Ledger.isUPILite(alert) {
+                // Payments from UPI Lite send no alert, so the top-up is the only record of them: it counts
+                // as spending, once, when you load it.
+                t.title = "UPI Lite top-up"
+                t.status = .logged
+                t.note = "UPI Lite payments send no alerts, so the top-up counts as your spending"
+            } else {
+                // A wallet's own payments send alerts and are logged then: the top-up only moves your money.
+                t.kind = .transfer
+                t.share = 0
+                t.status = .logged
+                t.arriving = false
+                t.title = Ledger.isGeneric(alert.name) ? "Wallet top-up" : "\(alert.name) wallet top-up"
+            }
+        } else if alert.isInvestment {
+            t.notSpending = true
+            t.excludeReason = "Saved or invested"
+            t.status = .logged
+        } else if alert.isFee {
+            t.category = .bills
+            t.status = .logged
+            t.title = alert.instrument == .creditCard ? "\(bank) card fee" : "\(bank) charges"
+        } else if alert.isEMI {
+            t.category = .bills
+            t.status = .logged
+        } else if let index = openLent(alert, .lent) {
+            t.notSpending = true
+            t.excludeReason = "Lent to \(lent[index].name)"
+            t.status = .logged
+        } else if let index = openLent(alert, .borrowed) {
+            t.kind = .paidBack
+            t.share = 0
+            t.status = .logged
+            t.title = "Paid back \(lent[index].name)"
+            lent[index].done = true
+        } else {
+            let rule = ruleFor(alert.name, counterparty: alert.counterparty)
+            t.category = rule?.category ?? MerchantNames.category(for: alert.name) ?? .other
+            // Paying a friend from your groups might be settling up with them (see Review).
+            t.personID = person(matching: alert)
+            // On a trip, payments during it probably belong to it: suggest the trip unless a rule says otherwise.
+            t.suggestedGroupID = rule?.groupID ?? activeTrip(day: t.day, monthsAgo: t.monthsAgo)
+            if rule?.autoConfirm == true {
+                t.status = .logged
+                return rule?.groupID
+            }
+        }
+        return nil
+    }
+
+    /// Money coming in: income, a refund, your own money moving, or money that only looks like income
+    /// (a loan, a cash deposit, savings coming back).
+    private func fillMoneyIn(_ t: inout Txn, _ alert: ParsedAlert, thisMonth: Bool) {
+        t.share = 0
+        let bank = alert.account?.shortName ?? "Bank"
+        if alert.isReturned || alert.isATM {
+            // Sent back by the bank, with nothing logged to cancel: not income either.
+            t.kind = .transfer
+            t.status = .logged
+            t.title = alert.isATM ? "ATM cash put back" : "Returned · \(alert.name)"
+            t.note = "Money the bank sent back. Not income"
+        } else if alert.isSelfTransfer || (alert.isWalletLoad && !Ledger.isUPILite(alert)) {
+            t.kind = .transfer
+            t.status = .logged
+            t.arriving = true
+        } else if alert.isChargeback {
+            // A disputed card payment given back: it comes off what that payment cost, like a refund.
+            let original = originalPurchase(for: alert, day: dayNumber(t))
+            t.kind = .refund
+            t.status = .logged
+            t.category = original?.category ?? MerchantNames.category(for: alert.name) ?? .other
+            if let original { t.title = original.title }
+            t.note = "Chargeback"
+        } else if alert.isCashback, Ledger.isOnCreditCard(alert) {
+            // Card cashback makes what you spent cheaper: it comes off spending instead of being income.
+            t.kind = .refund
+            t.status = .logged
+            t.category = MerchantNames.category(for: alert.name) ?? .other
+            if Ledger.isGeneric(alert.name) { t.title = "\(bank) card cashback" }
+        } else if alert.isTaxRefund {
+            // Your own tax coming back: money in, not a shop refund.
+            t.kind = .income
+            t.incomeType = .other
+            t.status = .logged
+            t.title = "Income tax refund"
+        } else if alert.isRefund {
+            t.kind = .refund
+            t.category = originalPurchase(for: alert, day: dayNumber(t))?.category ?? MerchantNames.category(for: alert.name) ?? .shopping
+        } else if alert.isLoan {
+            t.kind = .transfer
+            t.status = .logged
+            if Ledger.isGeneric(alert.name) { t.title = "Loan received" }
+            t.note = "A loan paid in. Not income"
+        } else if alert.isCashDeposit {
+            t.kind = .transfer
+            t.status = .logged
+            t.title = "Cash deposit"
+            t.cashDeposit = true
+        } else if alert.isInvestment, !alert.isInterest {
+            t.kind = .transfer
+            t.status = .logged
+            t.note = "Back from your savings or investments. Not income"
+        } else if let index = openLent(alert, .lent) {
+            t.kind = .received
+            t.status = .logged
+            t.title = "\(lent[index].name) paid you back"
+            lent[index].done = true
+        } else if let index = openLent(alert, .borrowed) {
+            t.kind = .received
+            t.status = .logged
+            t.title = "Borrowed from \(lent[index].name)"
+        } else {
+            t.kind = .income
+            let dividend = alert.raw.lowercased().contains("dividend")
+            t.incomeType = alert.isSalary ? .salary : alert.isInterest || dividend ? .interest : alert.isCashback ? .cashback : .other
+            t.personID = person(matching: alert)
+            // Salary, interest (an FD's too), dividends, cashback and money from abroad need no decision;
+            // money from a person might be a payback.
+            if alert.isSalary || alert.isInterest || alert.isCashback || dividend { t.status = .logged }
+            if alert.isRemittance {
+                t.status = .logged
+                if Ledger.isGeneric(alert.name) { t.title = "Money from abroad" }
+            }
+            // An income from the money plan logs itself and is ticked off there (this month's only).
+            if thisMonth, let index = plannedIncomeIndex(for: alert) {
+                let income = planner.incomes[index]
+                t.title = income.name
+                t.status = .logged
+                t.personID = nil
+                if income.name.lowercased().contains("salary") { t.incomeType = .salary }
+                if planner.incomes[index].sender == nil { planner.incomes[index].sender = alert.counterparty.isEmpty ? nil : alert.counterparty.uppercased() }
+                planner.incomes[index].receivedThisMonth = true
+            } else if knownSender(alert) {
+                // From your employer, but not the amount the plan expects (a bonus, a reimbursement).
+                t.status = .logged
+                t.personID = nil
+            }
+        }
+    }
+
+    /// Which of your accounts or cards an alert was about, once `learnAccount` has seen it: by the digits it
+    /// named, at its bank ("other banks" when the bank isn't one the app knows).
+    func ownAccountID(for alert: ParsedAlert) -> String? {
+        guard let digits = alert.lastFour else { return nil }
+        let bank = alert.account ?? .otherBank
+        guard bank.isBank else { return nil }
+        return (accountDigits.account(bank, digits: digits) ?? accountDigits.account(.otherBank, digits: digits))?.id
+    }
+
+    /// Shows a toast and hands the same line back, for Shortcuts.
+    private func say(_ message: String) -> String {
+        showToast(message)
         return message
     }
 
@@ -263,43 +460,246 @@ extension AppStore {
         Notifications.shared.post(key, title: "Budget", body: message, link: "veyamoney://months")
     }
 
-    /// Something already logged that this alert describes again.
-    func duplicate(of alert: ParsedAlert, source: String) -> Txn? {
-        let key = MerchantNames.key(alert.name)
+    // MARK: - Where and when
+
+    /// Where an alert's payment goes in the Logger: the day and month the bank gives (in India time, wherever
+    /// the phone is), or now. A month that began since the store loaded counts as next month until it reloads.
+    func placement(of alert: ParsedAlert, source: String, channel: AlertChannel? = nil) -> Ledger.Placement {
+        let live = channel.map { $0 != .paste && $0 != .screenshot } ?? (Ledger.channel(of: source) != .screenshot)
+        return Ledger.placement(date: alert.date, now: Date(), anchor: DayCalendar.anchor, live: live)
+    }
+
+    /// A row's date as a day count, so rows in different months compare.
+    func dayNumber(_ t: Txn) -> Int { Ledger.dayNumber(month: DayCalendar.anchor - t.monthsAgo, day: t.day) }
+
+    // MARK: - Duplicates and pairs
+
+    /// Something already logged that this alert describes again: the same alert at any time, the same payment
+    /// from another channel close in time, a monthly entry you typed in, or a payment you added yourself.
+    /// Two real payments of the same amount on one day are both kept.
+    func duplicate(of alert: ParsedAlert, source: String, channel: AlertChannel? = nil) -> Txn? {
+        let hash = Txn.alertHash(alert.raw)
+        if let same = txns.first(where: { $0.rawText == alert.raw || $0.rawHash == hash || $0.pairedHash == hash }) { return same }
+        guard alert.amount > 0 else { return nil }
+        let when = placement(of: alert, source: source, channel: channel)
+        let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
         let moneyIn = alert.direction == .credit
-        if let recurring = txns.first(where: {
-            $0.monthsAgo == 0 && $0.recurringID != nil && $0.total == alert.amount && $0.kind.isMoneyIn == moneyIn && !$0.fromAlert
+        let via = Ledger.channel(of: source)
+
+        // A monthly entry you typed in, now confirmed by the bank: the same name, about the same amount.
+        if let typed = txns.first(where: { t in
+            t.recurringID != nil && !t.fromAlert && t.monthsAgo == when.monthsAgo && t.kind.isMoneyIn == moneyIn
+                && MerchantNames.sameMerchant(recurringName(t.title), alert.name) && Ledger.close(alert.amount, t.total, percent: 15)
         }) {
-            return recurring
+            return typed
         }
-        return txns.first { t in
-            guard t.monthsAgo == 0, abs(t.day - today) <= 1, t.total == alert.amount else { return false }
-            guard (t.kind.isMoneyIn) == moneyIn else { return false }
-            if t.rawText == alert.raw || t.rawHash == Txn.alertHash(alert.raw) { return true }
-            return MerchantNames.key(t.title) == key || t.source != source
+
+        // The same payment from another channel (an SMS and an email, a screenshot).
+        if let seen = txns.first(where: { t in
+            guard t.fromAlert, t.total == alert.amount, t.kind.isMoneyIn == moneyIn, Ledger.channel(of: t.source) != via,
+                  Ledger.compatible(t.title, alert.name) else { return false }
+            if when.exact, Ledger.channel(of: t.source) != .screenshot {
+                return abs((dayNumber(t) - day) * 1440 + t.minute - when.minute) <= 90
+            }
+            return abs(dayNumber(t) - day) <= 1
+        }) {
+            return seen
         }
+
+        // Added by hand or in a group first: the same amount within a day, or a little more or less (a tip,
+        // rounding) at the same place. Cash you typed in never has a bank alert.
+        let typed = txns.filter { t in
+            !t.fromAlert && t.recurringID == nil && t.kind.isMoneyIn == moneyIn && t.kind != .transfer && t.kind != .atm
+                && t.source != "Cash" && abs(dayNumber(t) - day) <= 1
+        }
+        return typed.first { $0.total == alert.amount }
+            ?? typed.first { Ledger.close(alert.amount, $0.total, percent: 10) && MerchantNames.sameMerchant($0.title, alert.name) }
     }
 
     /// A row typed in by hand that looks like one already logged, for the warning on the Add screen.
     func possibleDuplicate(title: String, amount: Int, day: Int, monthsAgo: Int, ignoring id: String?) -> Txn? {
         guard amount > 0 else { return nil }
         let key = MerchantNames.key(title)
+        let date = Ledger.dayNumber(month: DayCalendar.anchor - monthsAgo, day: day)
         return txns.first { t in
-            t.id != id && t.monthsAgo == monthsAgo && abs(t.day - day) <= 1 && t.total == amount
-                && (key.isEmpty || MerchantNames.key(t.title) == key || MerchantNames.key(t.title).contains(key) || key.contains(MerchantNames.key(t.title)))
+            t.id != id && abs(dayNumber(t) - date) <= 1 && t.total == amount
+                && (key.isEmpty || MerchantNames.key(t.title) == key || MerchantNames.sameMerchant(t.title, title))
         }
     }
 
-    /// Someone from your groups, by their UPI ID or name in the alert.
+    /// An alert for something already logged: links a row you typed in to it (taking the bank's amount),
+    /// or says it's already there.
+    private func confirmByAlert(_ existing: Txn, alert: ParsedAlert, source: String) -> String {
+        guard !existing.fromAlert else { return say("Already logged: \(existing.title) \(inr(existing.total))") }
+        let amount = alert.amount
+        let changed = existing.total != amount
+        updateTxn(existing.id) { t in
+            t.rawText = alert.raw
+            if t.recurringID != nil { t.source = source }
+            // The bank's figure is what left your account (with the tip, or rounded). A group's split stays.
+            guard changed, t.groupExpenseID == nil, t.settlementID == nil, t.parts.isEmpty else { return }
+            t.total = amount
+            if t.kind == .expense { t.share = amount }
+        }
+        if existing.recurringID != nil {
+            return say("\(existing.title) confirmed by your bank" + (changed ? " · \(inr(amount))" : ""))
+        }
+        return say(changed ? "Linked to \(existing.title) you added · your bank says \(inr(amount))"
+                           : "Already logged: \(existing.title) \(inr(existing.total))")
+    }
+
+    /// The other side of money that only moved between your own accounts and cards: a card bill paid from
+    /// the bank and the card's "payment received", or a transfer leaving one account and arriving in
+    /// another. One row, seen from both sides.
+    private func pairOtherSide(_ alert: ParsedAlert, hash: String, when: Ledger.Placement) -> String? {
+        let cardBill = alert.isCardBill || Ledger.paysCardApp(alert)
+        let transfer = alert.isSelfTransfer || (alert.isWalletLoad && !Ledger.isUPILite(alert))
+        guard cardBill || transfer, alert.amount > 0 else { return nil }
+        let arriving = cardBill ? Ledger.isCardSide(alert) : alert.direction == .credit
+        let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
+        // A bank side that names your card can read as a transfer between your accounts, and the card's side as
+        // a card bill: when the alert is about a credit card, either pairs with either.
+        let onCard = cardBill || Ledger.isOnCreditCard(alert)
+            || alert.counterpartyDigits.flatMap({ accountDigits.account(nil, digits: $0) })?.kind == .creditCard
+        guard let index = txns.firstIndex(where: { t in
+            t.pairedHash == nil && t.arriving == !arriving && t.total == alert.amount && abs(dayNumber(t) - day) <= 3
+                && (t.excludeReason == Ledger.cardBillReason ? onCard : t.kind == .transfer)
+        }) else { return nil }
+        txns[index].pairedHash = hash
+        return say(cardBill ? "Card bill of \(inr(alert.amount)) seen from your bank and your card · counted once"
+                            : "Transfer of \(inr(alert.amount)) seen leaving one account and arriving in another · noted once")
+    }
+
+    /// Money the bank sent back (an ATM that didn't give the cash, a transfer that bounced) undoes the
+    /// payment it belongs to instead of counting as money in. Nil when there's nothing to undo.
+    private func cancelReturned(_ alert: ParsedAlert, hash: String, when: Ledger.Placement) -> String? {
+        let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
+        let atm = alert.isATM || alert.raw.lowercased().contains("atm")
+        let candidates = txns.indices.filter { i in
+            let t = txns[i]
+            return t.pairedHash == nil && t.total == alert.amount && (-1...10).contains(day - dayNumber(t))
+                && (atm ? t.kind == .atm : t.kind == .expense || t.kind == .transfer)
+        }
+        guard let index = candidates.first(where: { MerchantNames.sameMerchant(txns[$0].title, alert.name) }) ?? candidates.first else {
+            return nil
+        }
+        let title = txns[index].title
+        txns[index].pairedHash = hash
+        txns[index].status = .logged
+        if atm {
+            // No longer cash in hand.
+            txns[index].kind = .transfer
+            txns[index].note = "The ATM didn't give the cash; the bank put it back"
+            return say("The ATM didn't give the cash: the \(inr(alert.amount)) withdrawal is cancelled")
+        }
+        if txns[index].kind == .expense {
+            txns[index].notSpending = true
+            txns[index].excludeReason = "Returned by the bank"
+        } else {
+            txns[index].note = "Returned by the bank"
+        }
+        return say("\(title) \(inr(alert.amount)) came back from the bank · no longer counted")
+    }
+
+    /// The purchase a refund or chargeback gives money back on: the same shop, or else the same amount, up to
+    /// four months before.
+    func originalPurchase(for alert: ParsedAlert, day: Int) -> Txn? {
+        let earlier = txns.filter { t in
+            t.kind == .expense && t.total >= alert.amount && (-1...120).contains(day - dayNumber(t))
+        }
+        let latest: (Txn, Txn) -> Bool = { self.dayNumber($0) < self.dayNumber($1) }
+        return earlier.filter { MerchantNames.sameMerchant($0.title, alert.name) }.max(by: latest)
+            ?? earlier.filter { $0.total == alert.amount }.max(by: latest)
+    }
+
+    /// A refund that arrived before its purchase (alerts out of order) takes the purchase's category once it's in.
+    private func recategoriseRefunds(for purchase: Txn) {
+        let day = dayNumber(purchase)
+        for i in txns.indices where txns[i].kind == .refund && txns[i].status == .review && txns[i].total <= purchase.total
+            && MerchantNames.sameMerchant(txns[i].title, purchase.title) && (-1...60).contains(dayNumber(txns[i]) - day) {
+            txns[i].category = purchase.category
+        }
+    }
+
+    /// Money put into savings or investments: ticks off an investment bill (a SIP) if it's one, and counts
+    /// as saved this month (not a sweep, which comes back on its own). Returns the toast line from linking.
+    private func recordSaving(_ id: String, sweep: Bool) -> String? {
+        let linked = linkRecurring(id)
+        updateTxn(id) {
+            $0.notSpending = true
+            $0.excludeReason = "Saved or invested"
+        }
+        guard let t = txn(id), t.monthsAgo == 0, !sweep else { return linked }
+        if let billID = t.billID, planner.investmentBills.contains(billID) { return linked }
+        planner.savings.append(SavingsEntry(id: "txn-\(t.id)", title: t.title, amount: t.total, day: t.day))
+        return linked
+    }
+
+    // MARK: - People, trips and money lent
+
+    /// Someone from your groups: by a UPI ID of theirs in the alert (the surest sign), or else by their full
+    /// name. A first name alone counts only when one person has it, so two Rahuls never get mixed up.
     func person(matching alert: ParsedAlert) -> String? {
+        let others = people.values.filter { $0.id != "me" && !isKitty($0.id) && !$0.isGuest }.sorted { $0.id < $1.id }
         let counterparty = alert.counterparty.lowercased()
-        let name = alert.name.lowercased()
-        return people.values.first { person in
-            guard person.id != "me" else { return false }
-            if !person.upi.isEmpty, counterparty.contains(person.upi.lowercased()) { return true }
-            let first = person.name.lowercased().split(separator: " ").first.map(String.init) ?? ""
-            return first.count > 2 && name.split(separator: " ").contains { $0 == first }
-        }?.id
+        if !counterparty.isEmpty, let byUPI = others.first(where: { person in
+            Ledger.upiIDs(person.upi).contains { Ledger.mentions(counterparty, vpa: $0) }
+        }) {
+            return byUPI.id
+        }
+        let byName = others.filter { Ledger.sameName($0.name, alert.name) }
+        if byName.count == 1 { return byName[0].id }
+        guard byName.isEmpty else { return nil }
+        let seen = Ledger.words(alert.name)
+        guard let first = seen.first, first.count > 2 else { return nil }
+        let byFirst = others.filter { person in
+            let words = Ledger.words(person.name)
+            return words.first == first && (words.count == 1 || seen.count == 1)
+        }
+        return byFirst.count == 1 ? byFirst[0].id : nil
+    }
+
+    /// The trip a payment on this day probably belongs to: a group in trip mode whose dates include it.
+    /// A trip without dates can't tell, so it's still suggested.
+    func activeTrip(day: Int, monthsAgo: Int) -> String? {
+        groupOrder.first { id in
+            guard let group = groups[id], group.tripMode else { return false }
+            let ranges = group.presence["me"].map { [$0] } ?? Array(group.presence.values)
+            guard !ranges.isEmpty else { return true }
+            return monthsAgo == 0 && ranges.contains { $0.contains(day) }
+        }
+    }
+
+    /// An open item on your Lent list for this payment: the same amount, to or from the same person.
+    func openLent(_ alert: ParsedAlert, _ direction: LentDirection) -> Int? {
+        let seen = Ledger.words(alert.name)
+        return lent.firstIndex { item in
+            guard !item.done, item.direction == direction, item.amount == alert.amount else { return false }
+            let words = Ledger.words(item.name)
+            return Ledger.sameName(item.name, alert.name) || MerchantNames.sameMerchant(item.name, alert.name)
+                || (words.first.map { $0.count > 2 && $0 == seen.first } ?? false)
+        }
+    }
+
+    // MARK: - Review pushes
+
+    /// Tells you a payment is waiting in To review: the first at once, then at most one summary every few
+    /// minutes (see `ReviewPushBatch`), so a busy day isn't a stream of pushes.
+    func pushReview(_ id: String, _ message: String) {
+        guard let slot = ReviewPushBatch.shared.add(at: Date()) else {
+            Notifications.shared.post(id, title: "To review", body: message, link: "veyamoney://review")
+            return
+        }
+        guard UIApplication.shared.applicationState != .active else { return }
+        let count = ReviewPushBatch.shared.waiting
+        let content = UNMutableNotificationContent()
+        content.title = "To review"
+        content.body = count == 1 ? message : "\(count) more payments to review"
+        content.sound = .default
+        content.userInfo = ["link": "veyamoney://review"]
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, slot.timeIntervalSinceNow), repeats: false)
+        // One request, replaced each time, so only the latest count goes out.
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "review-summary", content: content, trigger: trigger))
     }
 
     // MARK: - Review decisions
@@ -309,7 +709,7 @@ extension AppStore {
         // Confirming money in from review: if it's an income the money plan expects, tick it off
         // there and remember the sender, so the next one logs itself.
         if kind == .income, let t = txn(id), t.status == .review, t.kind == .income,
-           let index = planner.incomes.firstIndex(where: { $0.amount == t.total && !$0.receivedThisMonth }) {
+           let index = planner.incomes.firstIndex(where: { Ledger.close(t.total, $0.amount, percent: 10) && !$0.receivedThisMonth }) {
             planner.incomes[index].receivedThisMonth = true
             if planner.incomes[index].sender == nil, let raw = t.rawText, let alert = AlertParser.parse(raw), !alert.counterparty.isEmpty {
                 planner.incomes[index].sender = alert.counterparty.uppercased()
@@ -334,8 +734,33 @@ extension AppStore {
     func markPaidBack(_ id: String, groupID: String, person: String) {
         guard let t = txn(id) else { return }
         txns.removeAll { $0.id == id }
-        _ = recordSettlement(groupID: groupID, from: person, to: "me", amount: t.total, method: t.source, quiet: true)
+        let settlementID = recordSettlement(groupID: groupID, from: person, to: "me", amount: t.total, method: t.source, quiet: true)
+        keepAlert(of: t, onSettlement: settlementID)
         showToast("\(name(person)) paid you back \(inr(t.total)) in \(groups[groupID]?.name ?? "the group")")
+    }
+
+    /// A payment to someone that was you paying them back in a group.
+    func markPaidThem(_ id: String, groupID: String, person: String) {
+        guard let t = txn(id) else { return }
+        txns.removeAll { $0.id == id }
+        let settlementID = recordSettlement(groupID: groupID, from: "me", to: person, amount: t.total, method: t.source, quiet: true)
+        keepAlert(of: t, onSettlement: settlementID)
+        showToast("You paid \(name(person)) back \(inr(t.total)) in \(groups[groupID]?.name ?? "the group")")
+    }
+
+    /// The settle-up row keeps the alert it came from, so the same alert isn't logged again.
+    private func keepAlert(of t: Txn, onSettlement settlementID: String) {
+        guard let index = txns.firstIndex(where: { $0.settlementID == settlementID }) else { return }
+        txns[index].rawText = t.rawText
+        txns[index].rawHash = t.rawHash
+    }
+
+    /// Groups where you still owe this person, for the "I paid them back" answer.
+    func debtsIOwe(to person: String) -> [(groupID: String, amount: Int)] {
+        groupOrder.compactMap { groupID in
+            let amount = debts(groupID).filter { $0.from == "me" && $0.to == person }.reduce(0) { $0 + $1.amount }
+            return amount > 0 ? (groupID, amount) : nil
+        }
     }
 
     /// Groups where this person still owes you, for the "Paid me back" menu.
@@ -535,5 +960,196 @@ extension AppStore {
         }
         goTab(.logger)
         if let route { push(route) }
+    }
+}
+
+/// The ledger's small rules, kept apart from the store so they can be checked on their own.
+enum Ledger {
+    /// Shown under a card bill payment, and how its two sides find each other.
+    static let cardBillReason = "Card bill payment"
+
+    /// Banks write dates in India time, wherever the phone is.
+    static let india = TimeZone(identifier: "Asia/Kolkata") ?? .current
+
+    /// Where a payment goes in the Logger: its day of the month, how many months before the store's month,
+    /// and the minute of the day. `exact` when that minute is when it happened (not a guess).
+    struct Placement: Equatable, Sendable {
+        var day: Int
+        var monthsAgo: Int
+        var minute: Int
+        var exact: Bool
+    }
+
+    /// The alert's own date (read in India time) when it has one, or now. `anchor` is the month the store
+    /// counts back from (`DayCalendar.anchor`); `live` says an alert without a date arrived as it happened.
+    /// Days and months are India's, so a payment made while travelling doesn't move to another day.
+    static func placement(date: Date?, now: Date, anchor: Int, live: Bool) -> Placement {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = india
+        let nowParts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        let nowMinute = (nowParts.hour ?? 0) * 60 + (nowParts.minute ?? 0)
+        // A date more than a day ahead is a misread: treat it as now.
+        guard let date, date <= now.addingTimeInterval(86_400) else {
+            let month = (nowParts.year ?? 2000) * 12 + (nowParts.month ?? 1) - 1
+            return Placement(day: nowParts.day ?? 1, monthsAgo: anchor - month, minute: nowMinute, exact: live)
+        }
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let today = calendar.dateComponents([.year, .month, .day], from: now)
+        let month = (parts.year ?? 2000) * 12 + (parts.month ?? 1) - 1
+        // Midnight on the dot means the alert gave a date but no time.
+        let clock = parts.hour == 0 && parts.minute == 0 && parts.second == 0 ? nil : (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        let sameDay = parts.year == today.year && parts.month == today.month && parts.day == today.day
+        return Placement(day: parts.day ?? 1, monthsAgo: anchor - month, minute: clock ?? (sameDay ? nowMinute : 720),
+                         exact: clock != nil)
+    }
+
+    /// Days since 1970 for a day in a month index (year × 12 + month − 1), so dates in different months
+    /// subtract correctly.
+    static func dayNumber(month: Int, day: Int) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let start = calendar.date(from: DateComponents(year: month / 12, month: month % 12 + 1, day: 1)) ?? Date(timeIntervalSince1970: 0)
+        return Int((start.timeIntervalSince1970 / 86_400).rounded(.down)) + day - 1
+    }
+
+    /// Within `percent` of `expected`.
+    static func close(_ amount: Int, _ expected: Int, percent: Int) -> Bool {
+        expected > 0 && abs(amount - expected) * 100 <= expected * percent
+    }
+
+    /// The names an alert falls back to when the bank gives none.
+    static func isGeneric(_ name: String) -> Bool {
+        ["", "payment", "upipayment", "moneyreceived", "ownaccount", "bankpayment"].contains(MerchantNames.key(name))
+    }
+
+    /// Two names that could be the same payment: the same merchant, or one side didn't name it.
+    static func compatible(_ a: String, _ b: String) -> Bool {
+        isGeneric(a) || isGeneric(b) || MerchantNames.key(a) == MerchantNames.key(b) || MerchantNames.sameMerchant(a, b)
+    }
+
+    /// How a row came in, from its source ("HDFC SMS", "Email", "Screenshot"). An "Apple Pay" row an older
+    /// version logged is `.other`, like a typed one.
+    enum Channel { case sms, email, screenshot, other }
+
+    static func channel(of source: String) -> Channel {
+        if source == "Screenshot" { return .screenshot }
+        if source.hasSuffix("SMS") { return .sms }
+        if source.hasSuffix("Email") { return .email }
+        return .other
+    }
+
+    /// A shop's note that a refund is on its way ("initiated", "will be credited in 5-7 days"). The bank's
+    /// credit is the real one. A message naming your account or balance is the bank's own.
+    static func isRefundNotice(_ alert: ParsedAlert) -> Bool {
+        guard alert.direction == .credit, !alert.isReturned, alert.balance == nil, alert.lastFour == nil else { return false }
+        let lower = alert.raw.lowercased()
+        guard lower.contains("refund") else { return false }
+        return ["initiated", "will be credited", "will be refunded", "will reflect", "should reflect", "working days", "business days"]
+            .contains { lower.contains($0) }
+    }
+
+    /// Why a payment app's screenshot wasn't logged, when it shows a payment that didn't go through.
+    static func screenshotProblem(_ lines: [String]) -> String? {
+        let text = lines.joined(separator: " ").lowercased()
+        if text.contains("failed") || text.contains("declined") || text.contains("unsuccessful") {
+            return "That payment failed, so nothing was logged."
+        }
+        if text.contains("pending") || text.contains("processing") || text.contains("in progress") {
+            return "That payment is still pending. Log it once it goes through."
+        }
+        return nil
+    }
+
+    /// Text from a payment app's screen (GPay, PhonePe, Paytm) rather than a photo of a bill.
+    static func isPaymentAppScreen(_ lines: [String]) -> Bool {
+        let text = lines.joined(separator: " ").lowercased()
+        return screenshotProblem(lines) != nil
+            || ["paid to", "received from", "sent to", "upi transaction id", "upi ref", "transaction id", "payment successful",
+                "money sent", "transaction history"].contains { text.contains($0) }
+    }
+
+    /// Loading UPI Lite (whose payments send no alert), as opposed to a wallet.
+    static func isUPILite(_ alert: ParsedAlert) -> Bool {
+        alert.instrument == .upiLite || alert.raw.lowercased().contains("upi lite")
+    }
+
+    /// Paid on, or credited to, a credit card.
+    static func isOnCreditCard(_ alert: ParsedAlert) -> Bool {
+        alert.instrument == .creditCard || alert.raw.lowercased().contains("credit card")
+    }
+
+    /// Paying CRED Club, which only takes card bill payments.
+    static func paysCardApp(_ alert: ParsedAlert) -> Bool {
+        alert.direction == .debit && alert.counterparty.lowercased().contains("cred.club")
+    }
+
+    /// The card's side of a card bill ("payment received, thank you") rather than the bank's debit.
+    static func isCardSide(_ alert: ParsedAlert) -> Bool {
+        let lower = alert.raw.lowercased()
+        return alert.direction == .credit || (lower.contains("received") && !lower.contains("debited"))
+    }
+
+    /// Letters-only words of a name, lowercased.
+    static func words(_ name: String) -> [String] {
+        name.lowercased().split { !$0.isLetter }.map(String.init)
+    }
+
+    /// A full name and the name a bank wrote: the same first name, and the same surname or its initial
+    /// ("Kabir Rao" and "KABIR R").
+    static func sameName(_ full: String, _ seen: String) -> Bool {
+        let a = words(full), b = words(seen)
+        guard a.count >= 2, b.count >= 2, a[0] == b[0], let x = a.last, let y = b.last else { return false }
+        return x.hasPrefix(y) || y.hasPrefix(x)
+    }
+
+    /// The UPI IDs someone has, when several are written in one field.
+    static func upiIDs(_ text: String) -> [String] {
+        text.lowercased().split { $0 == "," || $0 == ";" || $0.isWhitespace }.map(String.init).filter { $0.contains("@") }
+    }
+
+    /// The first UPI ID in the field, for payment links and QR codes. The field as typed when it holds none.
+    static func mainUPI(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.split { $0 == "," || $0 == ";" || $0.isWhitespace }.map(String.init).first { $0.contains("@") } ?? trimmed
+    }
+
+    /// Whether text names this UPI ID, and not a longer one ending in it.
+    static func mentions(_ text: String, vpa: String) -> Bool {
+        var from = text.startIndex
+        while let range = text.range(of: vpa, range: from..<text.endIndex) {
+            let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
+            let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+            let part: (Character?) -> Bool = { $0.map { $0.isLetter || $0.isNumber || "._-".contains($0) } ?? false }
+            if !part(before) && !(after.map { $0.isLetter || $0.isNumber } ?? false) { return true }
+            from = range.upperBound
+        }
+        return false
+    }
+}
+
+/// Review pushes, a few minutes apart at most: the first goes at once, and any that come in the next few
+/// minutes wait and go out together as one summary when the time is up.
+struct ReviewPushBatch {
+    @MainActor static var shared = ReviewPushBatch()
+    static let gap: TimeInterval = 300
+
+    /// The earliest a push may go out.
+    private(set) var nextSlot: Date?
+    /// Payments held for the summary.
+    private(set) var waiting = 0
+
+    /// Nil: push this one now. A date: hold it for the summary that goes out then.
+    mutating func add(at now: Date) -> Date? {
+        if waiting > 0, let slot = nextSlot, now >= slot {
+            // The summary went out at `slot`; the next quiet spell starts there.
+            waiting = 0
+            nextSlot = slot.addingTimeInterval(Self.gap)
+        }
+        if let slot = nextSlot, now < slot {
+            waiting += 1
+            return slot
+        }
+        nextSlot = now.addingTimeInterval(Self.gap)
+        return nil
     }
 }

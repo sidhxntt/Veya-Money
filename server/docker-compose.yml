@@ -130,6 +130,7 @@ services:
       APNS_KEY_PATH: ""
       GOOGLE_CLIENT_IDS: ""
       ANTHROPIC_API_KEY: ""
+      SENTRY_DSN: ""
       CORS_ORIGIN: ""
       ADMIN_TOKEN: ""
       REDIS_URL: ""

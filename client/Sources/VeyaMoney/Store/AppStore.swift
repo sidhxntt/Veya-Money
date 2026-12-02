@@ -5,7 +5,7 @@ import SwiftUI
 @Observable
 @MainActor
 final class AppStore {
-    /// The one store. The app and the Shortcuts actions (bank SMS, Apple Pay, screenshots,
+    /// The one store. The app and the Shortcuts actions (bank SMS, alert emails, screenshots,
     /// quick log) share it, so a payment logged from an automation shows up straight away.
     static let shared = AppStore()
 
@@ -36,22 +36,34 @@ final class AppStore {
     var rules: [Rule] = []
     /// Salary, rent and anything else that repeats; logged automatically on its day.
     var recurring: [Recurring] = []
-    /// What each bank last said your balance was.
-    var balances: [AccountKey: AccountBalance] = [:]
+    /// What each account last said its balance was, by `OwnAccount.id` ("hdfc-0937"), or by bank ("hdfc") when
+    /// the alerts named no digits. Credit cards keep their limits on the card instead (`OwnAccount.card`).
+    var balances: [String: AccountBalance] = [:]
     /// Cash in your wallet when the month started; ATM withdrawals add to it, cash spending takes from it.
     var cashAtMonthStart = 0
     var settings = AppSettings()
     /// Income, the money plan, EMIs and savings for Goals & plans (see MoneyPlan.swift).
     var planner = PlannerState()
     var accountIncluded: [AccountKey: Bool] = [:]
-    /// The last four digits of your accounts, learnt from your own bank alerts.
-    var accountDigits: [AccountKey: String] = [:]
+    /// Your accounts and cards (bank, last digits, kind), learnt from your own bank alerts.
+    var accountDigits: OwnAccounts = []
     var reminded: Set<String> = []
     /// "Looks recurring" suggestions you said no to, by merchant.
     var dismissedRecurring: Set<String> = []
+    /// Hashes of alerts whose rows you deleted, and when, so the same alert pasted or sent again doesn't bring
+    /// them back. Kept on this iPhone and synced with your settings, so another iPhone doesn't log it again.
+    var deletedAlerts = AppStore.savedDeletedAlerts()
     var chat: [ChatMessage] = []
     /// Answers you kept from Wren (the tray on its bottom bar).
     var aiKept: [ChatMessage] = []
+
+    // MARK: Kept figures (DerivedCache.swift): dropped as soon as what they're worked out from changes
+
+    @ObservationIgnored var derivedSpend: [Int: [SpendEntry]] = [:]
+    @ObservationIgnored var derivedSpendArmed = false
+    @ObservationIgnored var derivedNets: [String: [String: Int]] = [:]
+    @ObservationIgnored var derivedDebts: [String: [Debt]] = [:]
+    @ObservationIgnored var derivedGroupsArmed = false
 
     // MARK: UI state
 
@@ -99,6 +111,8 @@ final class AppStore {
         memberSince = nil
         reminded = []
         dismissedRecurring = []
+        // They sync with the account now: the next one to sign in brings its own.
+        keepDeletedAlerts([:])
         planner = PlannerState()
         settings = AppSettings()
         resetChat()
@@ -114,11 +128,7 @@ final class AppStore {
 
     /// The real figure, even with Hide amounts on: for what you send someone (a balance card, a reminder).
     func inrShown(_ amount: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: settings.indianFormat ? "en_IN" : "en_US")
-        formatter.minimumFractionDigits = settings.showPaise ? 2 : 0
-        formatter.maximumFractionDigits = settings.showPaise ? 2 : 0
+        let formatter = Formatters.amount(indian: settings.indianFormat, paise: settings.showPaise)
         let value = formatter.string(from: NSNumber(value: abs(amount))) ?? String(abs(amount))
         return "₹" + value
     }
@@ -136,18 +146,12 @@ final class AppStore {
 
     /// "October 2026".
     func monthTitle(ago monthsAgo: Int) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_IN")
-        formatter.dateFormat = "MMMM yyyy"
-        return formatter.string(from: date(day: 1, monthsAgo: monthsAgo))
+        Formatters.date("MMMM yyyy").string(from: date(day: 1, monthsAgo: monthsAgo))
     }
 
     /// "October", without the year.
     func monthFullName(ago monthsAgo: Int) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_IN")
-        formatter.dateFormat = "MMMM"
-        return formatter.string(from: date(day: 1, monthsAgo: monthsAgo))
+        Formatters.date("MMMM").string(from: date(day: 1, monthsAgo: monthsAgo))
     }
 
     // MARK: Dates across months
@@ -251,8 +255,9 @@ final class AppStore {
         personID == "me" ? settings.initials : (people[personID]?.initials ?? "?")
     }
 
+    /// The UPI ID to pay someone on: the first of theirs, when they have several.
     func upi(_ personID: String) -> String {
-        personID == "me" ? settings.upi : (people[personID]?.upi ?? "")
+        personID == "me" ? settings.mainUPI : (people[personID]?.mainUPI ?? "")
     }
 
     /// Your age this year, worked out from your birth year. Nil if you haven't said.
@@ -335,6 +340,14 @@ final class AppStore {
 
     /// Net balance per member: positive = gets money back.
     func nets(_ groupID: String) -> [String: Int] {
+        trackGroupInputs()
+        if let kept = derivedNets[groupID] { return kept }
+        let net = workOutNets(groupID)
+        derivedNets[groupID] = net
+        return net
+    }
+
+    private func workOutNets(_ groupID: String) -> [String: Int] {
         guard let group = groups[groupID] else { return [:] }
         var net: [String: Int] = [:]
         for member in group.members { net[member] = 0 }
@@ -354,6 +367,15 @@ final class AppStore {
     /// Who pays whom. With "simplify debts" on, balances are combined to need fewer payments.
     /// Pass `simplified` to work it out one way or the other regardless of the group's setting.
     func debts(_ groupID: String, simplified: Bool? = nil) -> [Debt] {
+        trackGroupInputs()
+        let key = groupID + (simplified.map { $0 ? "|simplified" : "|plain" } ?? "")
+        if let kept = derivedDebts[key] { return kept }
+        let out = workOutDebts(groupID, simplified: simplified)
+        derivedDebts[key] = out
+        return out
+    }
+
+    private func workOutDebts(_ groupID: String, simplified: Bool?) -> [Debt] {
         guard let group = groups[groupID] else { return [] }
         if simplified ?? group.simplifyDebts {
             let net = nets(groupID)
@@ -480,8 +502,7 @@ final class AppStore {
     func isCounted(_ t: Txn) -> Bool {
         guard t.status == .logged, t.kind == .expense, !t.notSpending else { return false }
         if let groupID = t.groupID, groups[groupID]?.countInSpending == false { return false }
-        if let key = AccountKey.forSource(t.source) { return accountIncluded[key, default: true] }
-        return true
+        return accountCounts(t)
     }
 
     /// This month's spending by category.
@@ -498,6 +519,14 @@ final class AppStore {
     /// A month's spending, entry by entry. Every spending figure in the app (the Logger total, the
     /// ledger, the plan's buckets, insights, stats and Wren) is added up from these, so they agree.
     func spendEntries(monthsAgo: Int) -> [SpendEntry] {
+        trackSpendInputs()
+        if let kept = derivedSpend[monthsAgo] { return kept }
+        let entries = workOutSpendEntries(monthsAgo: monthsAgo)
+        derivedSpend[monthsAgo] = entries
+        return entries
+    }
+
+    private func workOutSpendEntries(monthsAgo: Int) -> [SpendEntry] {
         var out: [SpendEntry] = []
         for t in txns where t.monthsAgo == monthsAgo {
             if isCounted(t) {
@@ -507,7 +536,7 @@ final class AppStore {
                     // A payment split into parts counts against each part's category.
                     for part in t.parts { out.append(SpendEntry(txn: t, category: part.category, amount: part.amount)) }
                 }
-            } else if t.kind == .refund, t.status == .logged, accountCounts(t.source) {
+            } else if t.kind == .refund, t.status == .logged, accountCounts(t) {
                 out.append(SpendEntry(txn: t, category: t.category, amount: -t.total))
             }
         }
@@ -539,6 +568,12 @@ final class AppStore {
 
     var reviewTxns: [Txn] {
         txns.filter { $0.status == .review }.sorted { $0.sortKey > $1.sortKey }
+    }
+
+    /// This month's payments still waiting in To review: not in the month's total until you decide.
+    var reviewSpend: (count: Int, amount: Int) {
+        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) }
+        return (waiting.count, waiting.reduce(0) { $0 + $1.total })
     }
 
     // MARK: - Navigation
@@ -637,10 +672,31 @@ final class AppStore {
     }
 
     func setCategory(_ id: String, _ category: Category) {
+        let before = txn(id)
         updateTxn(id) { $0.category = category }
         if let expenseID = txn(id)?.groupExpenseID, let i = groupExpenses.firstIndex(where: { $0.id == expenseID }) {
             groupExpenses[i].category = category
         }
+        // Picked in To review for a caught payment: the next one from there gets it on its own.
+        if let before, before.status == .review, before.kind == .expense, before.fromAlert, before.category != category {
+            rememberCategory(category, for: before)
+        }
+    }
+
+    /// Saves a category picked for a caught payment as a rule for that merchant (or updates the rule that
+    /// names it). A payment the bank called just "Payment" is remembered by its UPI ID or account.
+    func rememberCategory(_ category: Category, for t: Txn) {
+        let counterparty = t.rawText.flatMap { AlertParser.parse($0)?.counterparty } ?? ""
+        let match = Ledger.isGeneric(t.title) ? counterparty : t.title
+        guard MerchantNames.key(match).count >= 3 else { return }
+        if let index = rules.firstIndex(where: { MerchantNames.key($0.match) == MerchantNames.key(match) }) {
+            rules[index].category = category
+            rules[index].enabled = true
+        } else {
+            // First, so it wins over a broader rule that also matches.
+            rules.insert(Rule(id: nextID("ru"), match: match, category: category, groupID: nil, enabled: true), at: 0)
+        }
+        showToast("\(Ledger.isGeneric(t.title) ? match : t.title) will be \(category.label) from now on")
     }
 
     func keepPersonal(_ id: String, quiet: Bool = false) {
@@ -664,7 +720,7 @@ final class AppStore {
         let splits = splitEqually(t.total, among: group.members)
         let expenseID = nextID("e")
         groupExpenses.insert(GroupExpense(id: expenseID, groupID: groupID, title: t.title, amount: t.total, paidBy: "me",
-                                          splits: splits, day: t.day, category: t.category), at: 0)
+                                          splits: splits, day: t.day, category: t.category, monthsAgo: t.monthsAgo), at: 0)
         updateTxn(id) {
             $0.status = .logged
             $0.groupID = groupID
@@ -679,18 +735,62 @@ final class AppStore {
         if let expenseID = txn(id)?.groupExpenseID {
             groupExpenses.removeAll { $0.id == expenseID }
         }
+        if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }
         showToast("Transaction deleted")
     }
 
     func clearReviewInbox() {
+        for t in txns where t.status == .review { forgetAlerts(of: t) }
         txns.removeAll { $0.status == .review }
         showToast("Review inbox cleared")
     }
 
-    func ruleFor(_ title: String) -> Rule? {
-        let lower = title.lowercased()
-        return rules.first { $0.enabled && lower.contains($0.match.lowercased()) }
+    static let deletedAlertsKey = "deletedAlerts"
+    /// How many deleted alerts are remembered, and for how long: an alert older than that isn't sent again.
+    nonisolated static let deletedAlertsLimit = 500
+    nonisolated static let deletedAlertsDays = 120
+
+    /// Remembers the alerts behind a row you removed, so they don't log it again.
+    func forgetAlerts(of t: Txn) {
+        let hashes = [t.rawText.map(Txn.alertHash) ?? t.rawHash, t.pairedHash].compactMap { $0 }
+        guard !hashes.isEmpty else { return }
+        let now = Date()
+        var deleted = deletedAlerts
+        for hash in hashes { deleted[hash] = now }
+        keepDeletedAlerts(deleted)
+    }
+
+    /// Sets the deleted alerts (this iPhone's and, after a load, the synced ones), capped, and keeps them here.
+    func keepDeletedAlerts(_ deleted: [String: Date]) {
+        deletedAlerts = Self.capped(deleted)
+        UserDefaults.standard.set(deletedAlerts, forKey: Self.deletedAlertsKey)
+    }
+
+    /// The latest `deletedAlertsLimit` deleted alerts from the last `deletedAlertsDays` days.
+    nonisolated static func capped(_ deleted: [String: Date], now: Date = Date()) -> [String: Date] {
+        let oldest = now.addingTimeInterval(-Double(deletedAlertsDays) * 86_400)
+        let recent = deleted.filter { $0.value >= oldest }
+        guard recent.count > deletedAlertsLimit else { return recent }
+        let kept = recent.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(deletedAlertsLimit)
+        return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+
+    /// What this iPhone kept. Older versions kept a plain list of hashes: those count from now.
+    static func savedDeletedAlerts() -> [String: Date] {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.dictionary(forKey: deletedAlertsKey) as? [String: Date] { return saved }
+        let now = Date()
+        return Dictionary((defaults.stringArray(forKey: deletedAlertsKey) ?? []).map { ($0, now) }) { first, _ in first }
+    }
+
+    /// The first switched-on rule for a payment: by its name, or by the UPI ID or account the alert gave
+    /// when the bank only says "Payment".
+    func ruleFor(_ title: String, counterparty: String = "") -> Rule? {
+        rules.first { rule in
+            rule.enabled && (MerchantNames.ruleMatches(rule.match, title)
+                || (!counterparty.isEmpty && MerchantNames.ruleMatches(rule.match, counterparty)))
+        }
     }
 
     // MARK: - Group actions
@@ -767,7 +867,8 @@ final class AppStore {
         groupExpenses.removeAll { $0.id == id }
         for index in txns.indices.reversed() where txns[index].groupExpenseID == id {
             let source = txns[index].source
-            if source == "Group" || AccountKey.forSource(source) == .cash {
+            // A Wallet tap an older version logged ("Apple Pay") was caught, not typed: it stays, like a bank's.
+            if source == "Group" || (AccountKey.forSource(source) == .cash && !AccountKey.legacySources.contains(source)) {
                 txns.remove(at: index)
             } else {
                 txns[index].groupID = nil
@@ -1192,8 +1293,7 @@ final class AppStore {
         let rule = Rule(id: nextID("ru"), match: match, category: category, groupID: groupID, enabled: true, autoConfirm: autoConfirm)
         rules.append(rule)
         var applied = 0
-        let lower = match.lowercased()
-        for i in txns.indices where txns[i].status == .review && txns[i].title.lowercased().contains(lower) {
+        for i in txns.indices where txns[i].status == .review && MerchantNames.ruleMatches(match, txns[i].title) {
             txns[i].category = category
             if let groupID { txns[i].suggestedGroupID = groupID }
             applied += 1
@@ -1202,7 +1302,7 @@ final class AppStore {
     }
 
     var includedAccountCount: Int {
-        AccountKey.allCases.filter { accountIncluded[$0, default: true] }.count
+        shownSourceKeys.filter { accountIncluded[$0, default: true] }.count
     }
 
 }

@@ -9,7 +9,7 @@ env:         ## Create .env from .env.example (once)
 
 up: env      ## Start everything (API on :3000). The API seeds the demo account itself on start.
 	docker compose up -d --build
-	@echo "\nAPI      http://localhost:3000/health\nStorage  http://localhost:9001  (veyamoney / veyamoney-secret)\nSign in  +91 98765 43210, code 123456"
+	@echo "\nAPI      http://localhost:3000/health\nStorage  http://localhost:9001  (veyamoney / veyamoney-secret)\nSign in  the demo account: \"Use the demo account\" on the simulator's sign-in screen (debug builds)"
 
 observe: env ## Start everything plus Grafana, Prometheus and Loki (dashboard on :3001)
 	LOG_PRETTY=false docker compose --profile observability up -d --build
@@ -21,7 +21,7 @@ down:        ## Stop and remove containers (keeps data)
 
 stop: down
 
-logs:        ## Follow API and worker logs (OTP codes show up here)
+logs:        ## Follow API and worker logs
 	docker compose logs -f api worker
 
 ps:          ## What's running

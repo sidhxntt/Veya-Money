@@ -1,0 +1,22 @@
+# Where local alerts go: nowhere. The contact point is an email placeholder, and this Grafana has no SMTP
+# server, so a firing alert only shows under Alerting › Alert rules (and on the dashboard's panels).
+# Live, in Grafana Cloud: make a real contact point (email, Slack, phone) under Alerting › Contact points
+# and route the folder "Veya Money" to it in Alerting › Notification policies.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: Veya Money (not sent locally)
+    receivers:
+      - uid: veyamoney-local-email
+        type: email
+        settings:
+          addresses: alerts@example.invalid
+          singleEmail: true
+        disableResolveMessage: false
+policies:
+  - orgId: 1
+    receiver: Veya Money (not sent locally)
+    group_by: [grafana_folder, alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

@@ -6,6 +6,12 @@ struct VeyaMoneyApp: App {
     @State private var store = AppStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // Crash reports first, so a crash while anything else starts is caught (off without a SENTRY_DSN).
+        Diagnostics.start()
+        Diagnostics.setUser(APIClient.shared.userID)
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

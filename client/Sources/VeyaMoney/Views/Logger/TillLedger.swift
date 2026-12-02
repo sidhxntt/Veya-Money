@@ -186,10 +186,7 @@ struct TillLedger: View {
 
     /// One formatter for every point's label.
     private func stamper() -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_IN")
-        f.dateFormat = range == .year ? "d MMM yyyy" : "EEE d MMM"
-        return f
+        Formatters.date(range == .year ? "d MMM yyyy" : "EEE d MMM")
     }
 
     // MARK: Ranges

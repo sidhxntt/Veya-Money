@@ -18,8 +18,8 @@ Each item works without the key and turns on once it's set in `.env` (then `dock
         privacy policy URL (the website's /privacy), scopes `openid email profile` only.
   - [ ] An **iOS** OAuth client for bundle `in.veyastudio.veyamoney`. Put its id in `GOOGLE_CLIENT_ID`
         (`client/project.yml`) and in `GOOGLE_CLIENT_IDS` here, then `make up` (a plain restart doesn't re-read `.env`).
-- [x] ~~SMS for OTP (MSG91 + DLT)~~: not needed. The app signs in with Apple or Google only (2 Dec 2026).
-      The phone routes (`/v1/auth/otp/*`, `/v1/me/phone/*`) stay, unused by the app, in case phone sign-in comes back.
+- [x] ~~SMS for sign-in codes~~: not needed. The app signs in with Apple or Google only (2 Dec 2026), and phone
+      sign-in was removed from the server (3 Dec 2026). Phone numbers stay on accounts and group members.
 - [x] **A domain for invite links**: `veyamoney.netlify.app` for now. The website serves `/invite/*` (`web/public/invite.html`) and `/.well-known/apple-app-site-association` itself, so no hosted API is needed for that. It's set in `APP_LINK_DOMAIN` in `server/.env` and in `client/project.yml`.
   - [ ] Moving to the final domain: change `APP_LINK_DOMAIN` in both places, add the domain to the Netlify site, and redeploy. The website's files don't name the domain.
 - [ ] **UPI name check provider** `TODO(upi-provider)` (optional): for example Razorpay, Cashfree or Decentro VPA validation.
@@ -42,10 +42,9 @@ Already wired: the API client (base URL per build, bearer token, refresh on 401)
 Keychain, the profile (`PATCH /v1/me`), delete account, personal sync and group sync. All the app's data
 loads from the backend; there's no sample data in the app any more.
 
-Sign-in is Apple or Google. The app never asks for a phone number; `user.needsPhone` and `/v1/me/phone/*`
-stay on the server, unused.
+Sign-in is Apple or Google. The app never asks for a phone number.
 
-- [x] **Demo account** (debug builds only): "Use the demo account" on the sign-in screen signs in to the seeded account through `/v1/auth/otp/*` with `OTP_DEV_CODE`.
+- [x] **Demo account** (debug builds only): "Use the demo account" on the sign-in screen signs in to the seeded account through `POST /v1/auth/dev`, which exists only outside production (`DEV_SIGN_IN`).
 - [x] **Sign in with Apple** (`Sync/AppleSignIn.swift`): nonce, identity token, code and first-time name go to `/v1/auth/apple`. The entitlement is in `project.yml`; the App ID needs the capability on, and revoking on delete needs the key from section 1.
 - [x] **Google sign-in** (`Sync/GoogleSignIn.swift`, no Google SDK): Google's page in `ASWebAuthenticationSession`, OAuth code + PKCE, then the `id_token` and its nonce go to `/v1/auth/google`. Works once `GOOGLE_CLIENT_ID` is set (section 1); until then the button says it isn't set up.
 - [x] **Log out** (Profile): saves what's unsent, then `POST /v1/auth/logout` with the push token, then clears the Keychain. A session the server already ended just clears.
@@ -78,5 +77,6 @@ stay on the server, unused.
 
 - [ ] Hosting for the API and worker, managed Postgres and Redis, and S3 in ap-south-1. Set `NODE_ENV=production` and a real `JWT_SECRET`.
 - [ ] Domain and https, backups, error tracking, uptime alerts, and tests on GitHub Actions.
+  - Error tracking and alerts are built: set `SENTRY_DSN` on the API and worker, import `ops/grafana-cloud/alert-rules.yaml` with a contact point, and add the Synthetics HTTP check on `/health` (see README › Observability).
 - [ ] Run the migration drift check in the README once.
 - [ ] Terms and privacy policy covering SMS reading, Anthropic, and the DPDP Act.

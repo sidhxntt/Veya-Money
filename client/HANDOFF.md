@@ -4,12 +4,28 @@ Last updated: 2 Dec 2026 (sections 0 and 2; the rest is from 15 Nov). Read this 
 
 ---
 
+## Performance (2 Dec 2026, evening): read before editing the store or sync
+
+- `Design/Formatters.swift`: number and date formatters made once. `store.inr` and the month names use it; use it
+  instead of making a `NumberFormatter`/`DateFormatter` in a view or the store.
+- `Store/DerivedCache.swift`: `spendEntries`, `nets` and `debts` are kept until their inputs change. **If
+  `isCounted`, `accountCounts`, `nets` or `debts` start reading another store property, add it to
+  `readSpendInputs` / `readGroupInputs` there**, or the kept totals go stale.
+- `SyncEngine.load` refills the store with `store.refill(\.property, value)`, which only writes when the value
+  differs, so coming back to the app doesn't redraw every screen and start a save. Use it for new properties too.
+- My code, Stats and Pay keep only what moves inside their `TimelineView`; the still parts are laid out once,
+  under and over it in the same order. Keep new still pieces outside the timeline.
+- A save keeps its records snapshot (`recordSnapshot`) for the offline copy written right after; `observe()` bumps
+  `storeRevision` synchronously on every change, so a stale snapshot is never reused.
+- `QRCode.image(for:)` keeps each code (one Core Image context); `Txn.alertHash` is faster, and the save remembers
+  each message's hash (`SyncEngine.hashOf`).
+
 ## 0. Latest (2 Dec 2026)
 
 The repo moved to `~/Desktop/Code/Products/VeyaStudio/VeyaMoney`. The backend is connected (see `server/TODO.md` section 3 for what's wired). This session added:
 
 - **Sign-in is Apple or Google, no phone number.** The sign-in screen has Continue with Apple and Continue with Google (`Sync/GoogleSignIn.swift`, no Google SDK); debug builds add "Use the demo account". Onboarding is name, picture, age, UPI. Edit profile has Sign in with Apple / Google rows to link the other one (`ProfileSignInRow`). Google needs `GOOGLE_CLIENT_ID` in `project.yml` (see `server/TODO.md`).
-- **Face ID lock** (`App/AppLock.swift`): Settings › Privacy. Opens locked, locks again after a minute away (so paying in GPay and coming back doesn't ask), and covers the screen in the app switcher. Turning it on checks Face ID first. The switch syncs, and a copy in UserDefaults lets it lock before the account loads. `NSFaceIDUsageDescription` is in `project.yml`.
+- **Face ID lock** (`App/AppLock.swift`): Settings › Privacy. Opens locked, locks again after a minute away (so paying in GPay and coming back doesn't ask), and covers the screen in the app switcher. The cover (`AppLockCover`) uses the sign-in screen's look: glyph smoke, a dot padlock (`PadlockDots`) that scans while Face ID checks and springs open in lime, then fades. Turning it on checks Face ID first. The switch syncs, and a copy in UserDefaults lets it lock before the account loads. `NSFaceIDUsageDescription` is in `project.yml`.
 - **Hide amounts** goes through `store.inr` everywhere, chart axis labels included. Anything you send someone (the balance card and its text, reminders) uses `store.inrShown`, the real figure.
 - **Log out** ends the session on the server and stops push to the phone (`SyncEngine.endSession`, then `store.logOut`).
 - **Legal**: the in-app Terms and Privacy Policy match the website's text, plus Help and Not financial advice screens (`.help`, `.disclaimer`), opened from Profile. Change the app and `web/src/legal/Legal.tsx` together.

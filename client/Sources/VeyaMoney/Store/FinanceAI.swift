@@ -377,7 +377,7 @@ extension AppStore {
 
         if matches(q, ["spend", "spent", "month", "total", "categor", "where", "money"]) {
             let rows = spend.sorted { $0.value > $1.value }.map { ($0.key.label, $0.value, $0.key.color) }
-            var text = "You've spent \(inr(total)) so far in \(monthName). That's your share only, across bank SMS, Apple Pay, screenshots and group expenses."
+            var text = "You've spent \(inr(total)) so far in \(monthName). That's your share only, across bank SMS, alert emails, screenshots and group expenses."
             var steps = ["Read \(paymentsThisMonth) payments in \(monthName)", "Your share: \(inr(total))"]
             if let top = rows.first {
                 text += " \(top.0) is your biggest category."

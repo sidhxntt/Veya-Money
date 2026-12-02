@@ -27,14 +27,14 @@ describe('CORS', () => {
 });
 
 describe('production settings', () => {
-  it('refuses the development secret, a wildcard origin, the dev code and the local storage keys', () => {
+  it('refuses the development secret, a wildcard origin, development sign-in and the local storage keys', () => {
     const problems = productionProblems({
-      ...config, JWT_SECRET: 'dev-only-secret-change-me-0123456789abcdef', CORS_ORIGIN: '*', OTP_DEV_CODE: '123456',
+      ...config, JWT_SECRET: 'dev-only-secret-change-me-0123456789abcdef', CORS_ORIGIN: '*', DEV_SIGN_IN: true,
       S3_ACCESS_KEY: 'veyamoney', S3_SECRET_KEY: 'veyamoney-secret',
     });
     expect(problems).toHaveLength(4);
     expect(productionProblems({
-      ...config, JWT_SECRET: 'f'.repeat(64), CORS_ORIGIN: '', OTP_DEV_CODE: undefined, S3_ACCESS_KEY: 'AKIA', S3_SECRET_KEY: 'x',
+      ...config, JWT_SECRET: 'f'.repeat(64), CORS_ORIGIN: '', DEV_SIGN_IN: false, S3_ACCESS_KEY: 'AKIA', S3_SECRET_KEY: 'x',
     })).toEqual([]);
   });
 });

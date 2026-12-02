@@ -1,5 +1,5 @@
 /**
- * The demo account (+91 98765 43210) and everything the app shows for it: payments, bills, budgets,
+ * The demo account and everything the app shows for it: payments, bills, budgets,
  * goals, the money plan, ten shared groups… The data lives in prisma/seed-data.json (money in paise,
  * ids as the app made them).
  *
@@ -9,6 +9,8 @@
  *
  * In development the API calls `seedOnBoot()` as it starts: when the file has changed since it was
  * last applied, the account is restored from it, so the app always opens on the file's data.
+ *
+ * Debug builds sign in to it with `POST /v1/auth/dev` and no phone (the Demo button on the sign-in screen).
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -37,6 +39,9 @@ export interface SeedData {
 const seedFile = new URL('../../prisma/seed-data.json', import.meta.url);
 /** The hash of the file last applied, kept on the demo account so a wiped database is seeded again. The app ignores it. */
 const marker = { entity: '_seed', id: 'applied' };
+
+/** The demo account's phone number, as prisma/seed-data.json has it. */
+export const demoPhone = (): string => (JSON.parse(readFileSync(seedFile, 'utf8')) as SeedData).user.phone;
 
 export async function seedDemo(restore: boolean): Promise<string> {
   const data = JSON.parse(readFileSync(seedFile, 'utf8')) as SeedData;
@@ -115,7 +120,7 @@ export async function seedDemo(restore: boolean): Promise<string> {
     });
   }
 
-  return `${restore ? 'Restored' : 'Seeded'} ${data.records.length} records and ${data.groups.length} groups. Sign in with ${data.user.phone} (user ${user.id}).`;
+  return `${restore ? 'Restored' : 'Seeded'} ${data.records.length} records and ${data.groups.length} groups. Demo account: user ${user.id}.`;
 }
 
 /** Development only: restores the demo account when prisma/seed-data.json has changed since last time. */

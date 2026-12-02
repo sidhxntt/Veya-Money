@@ -11,7 +11,7 @@ export default defineConfig({
       NODE_ENV: 'test',
       DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://veyamoney:veyamoney@localhost:5432/veyamoney_test',
       JWT_SECRET: process.env.JWT_SECRET ?? 'test-secret-0123456789abcdef0123456789',
-      OTP_DEV_CODE: '123456',
+      DEV_SIGN_IN: 'true',
       REDIS_URL: '',
       // The local S3 stand-in from docker-compose (`storage` inside Docker, localhost outside it).
       S3_ACCESS_KEY: 'veyamoney',

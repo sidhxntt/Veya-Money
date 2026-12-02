@@ -1,0 +1,105 @@
+# The Veya Money alert rules in Prometheus format, for Grafana Cloud. The same rules as
+# ops/observability/grafana/provisioning/alerting/rules.yaml (local `make observe`): change both together.
+#
+# Import: Grafana Cloud › Alerting › Alert rules › More › Import to Grafana-managed rules, pick "YAML file",
+# this file and the Prometheus data source (grafanacloud-<stack>-prom). Or keep them in the hosted ruler:
+#   mimirtool rules load --address=<GRAFANA_CLOUD_PROMETHEUS_URL without /api/prom/push> \
+#     --id=<GRAFANA_CLOUD_PROMETHEUS_USER> --key=<token with rules:write> ops/grafana-cloud/alert-rules.yaml
+# Check: promtool check rules ops/grafana-cloud/alert-rules.yaml
+groups:
+  - name: Veya Money API
+    interval: 1m
+    rules:
+      - alert: VeyaMoneyHttp5xxShare
+        expr: "(((sum(rate(veyamoney_http_requests_total{job=\"api\",status=~\"5..\"}[5m])) or vector(0)) / sum(rate(veyamoney_http_requests_total{job=\"api\"}[5m]))) and on() (sum(increase(veyamoney_http_requests_total{job=\"api\",status=~\"5..\"}[5m])) >= 3)) > 0.01"
+        for: 5m
+        labels:
+          severity: critical
+          rule_uid: vm-http-5xx-share
+        annotations:
+          title: "Server errors above 1%"
+          summary: "More than 1% of API requests are failing with a 5xx."
+          description: "Over 1% of requests (and at least 3) answered 5xx for 5 minutes. Look at the \"Server errors (5xx share)\" and \"Requests per second\" panels to see which route, then the \"Errors and warnings\" logs panel (each error carries a requestId) and Sentry for the stack. A Postgres or Redis outage shows up here first; check /health."
+      - alert: VeyaMoneyHttpP95Latency
+        expr: "(histogram_quantile(0.95, sum by (le) (rate(veyamoney_http_request_duration_seconds_bucket{job=\"api\",route!~\"/metrics|/v1/ai/chat|/v1/ai/chat/stream\"}[5m])))) > 1"
+        for: 10m
+        labels:
+          severity: warning
+          rule_uid: vm-http-p95-latency
+        annotations:
+          title: "Requests slow (p95 over 1 s)"
+          summary: "The slowest 5% of API requests take over a second."
+          description: "p95 latency has been above 1 s for 10 minutes (Wren's routes are left out: they wait on Claude). The \"Slowest routes (95th percentile)\" panel shows which route. Then check \"Postgres connections\" (requests waiting for a connection), \"Event loop lag\" and \"Memory\", and the slow route's log lines."
+      - alert: VeyaMoneyDbPoolWaiting
+        expr: "(max by (job) (veyamoney_db_pool_connections{state=\"waiting\"})) > 0"
+        for: 5m
+        labels:
+          severity: warning
+          rule_uid: vm-db-pool-waiting
+        annotations:
+          title: "Requests waiting for a Postgres connection"
+          summary: "The {{ $labels.job }} has had queries queued for a database connection for 5 minutes."
+          description: "Every pooled connection is busy, so queries wait. See the \"Postgres connections\" panel: raise DB_POOL_SIZE if the database plan allows more connections, or find the slow queries (the \"Slowest routes\" panel, Postgres's pg_stat_activity). Check the database host is healthy."
+      - alert: VeyaMoneyWrenErrors
+        expr: "(sum(increase(veyamoney_wren_requests_total{result=\"error\"}[10m]))) > 3"
+        for: 5m
+        labels:
+          severity: warning
+          rule_uid: vm-wren-errors
+        annotations:
+          title: "Wren errors"
+          summary: "Wren failed more than 3 times in 10 minutes."
+          description: "Calls to Anthropic are failing (the app falls back to its on-device answers). See the \"Wren answers\" panel and the \"anthropic error\" lines in the logs: the status says whether it is the key (401), credit or rate limits (429), or an Anthropic outage (5xx, check status.anthropic.com)."
+      - alert: VeyaMoneyApiDown
+        expr: "(min(up{job=\"api\"})) < 1 or absent(up{job=\"api\"})"
+        for: 2m
+        labels:
+          severity: critical
+          rule_uid: vm-api-down
+        annotations:
+          title: "API down"
+          summary: "Prometheus has not been able to scrape the API for 2 minutes."
+          description: "The API is down or unreachable. Check the process or container (it restarts if /health fails), its last log lines, and /health (Postgres or Redis down makes it unhealthy). No data at all means the scraper itself (Prometheus locally, Alloy live) has stopped."
+      - alert: VeyaMoneyEventLoopLag
+        expr: "(max by (job) (veyamoney_nodejs_eventloop_lag_p99_seconds)) > 0.2"
+        for: 5m
+        labels:
+          severity: warning
+          rule_uid: vm-event-loop-lag
+        annotations:
+          title: "Event loop lag high"
+          summary: "The {{ $labels.job }}'s event loop is stalling (p99 lag over 0.2 s)."
+          description: "Something is blocking Node's event loop for over 200 ms, which delays every request. See the \"Event loop lag\" and \"Memory\" panels (garbage collection under memory pressure looks like this), and which routes slowed down at the same time in \"Slowest routes\". Large sync pushes or JSON bodies are the usual suspects."
+  - name: Veya Money worker
+    interval: 1m
+    rules:
+      - alert: VeyaMoneyJobsFailing
+        expr: "(sum by (queue) (increase(veyamoney_jobs_total{job=\"worker\",result=\"failed\"}[15m]))) > 0"
+        for: 1m
+        labels:
+          severity: warning
+          rule_uid: vm-jobs-failing
+        annotations:
+          title: "Background jobs failing"
+          summary: "Jobs in the {{ $labels.queue }} queue failed in the last 15 minutes."
+          description: "A push, reminder or cleanup job threw (each try counts; jobs retry 3 times with backoff). See the \"Jobs finished\" panel, the worker's \"job failed\" log lines, Sentry (it gets the ones that ran out of retries), and /admin/jobs for the error of each failed job."
+      - alert: VeyaMoneyJobsFailedWaiting
+        expr: "(max by (queue) (veyamoney_queue_jobs{job=\"worker\",state=\"failed\"})) > 0"
+        for: 15m
+        labels:
+          severity: warning
+          rule_uid: vm-jobs-failed-waiting
+        annotations:
+          title: "Failed jobs waiting"
+          summary: "{{ $labels.queue }} has jobs that ran out of retries."
+          description: "These jobs failed 3 times and are parked in the failed list (BullMQ keeps up to 1,000 per queue), so the alert stays on until they are dealt with. Open /admin/jobs (ADMIN_TOKEN) to read each error, fix the cause, then POST /admin/jobs/<queue>/<id>/retry. \"Queued jobs\" on the dashboard shows the count."
+      - alert: VeyaMoneyWorkerDown
+        expr: "(min(up{job=\"worker\"})) < 1 or absent(up{job=\"worker\"})"
+        for: 2m
+        labels:
+          severity: critical
+          rule_uid: vm-worker-down
+        annotations:
+          title: "Worker down"
+          summary: "Prometheus has not been able to scrape the worker for 2 minutes."
+          description: "The worker is down, so pushes, bill reminders (09:00 IST) and cleanup (03:30 IST) are not running; jobs pile up in Redis until it is back. Check the worker process and its last log lines (it exits at once if REDIS_URL is missing). No data at all means the scraper itself has stopped."

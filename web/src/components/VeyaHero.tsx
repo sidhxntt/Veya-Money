@@ -447,7 +447,7 @@ export default function VeyaHero({
         <p>Your alerts are read on the<br />phone. Never sold, ever.</p>
         <a href="#promises" aria-label="How Veya keeps it private" onClick={() => tick(1500)}><Arrow /></a>
         <b>No bank <br />login, ever</b>
-        <div><span>Bank SMS</span><span>Email</span><span>Apple Pay</span><i /></div>
+        <div><span>Bank SMS</span><span>Email</span><span>UPI</span><i /></div>
       </div>
       <div className="ctn-new" onClickCapture={toFront(1)}>
         <span className="ctn-year"><i />Wren</span>

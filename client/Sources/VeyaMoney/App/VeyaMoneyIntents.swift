@@ -3,9 +3,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Vision
 
-// Actions Veya Money adds to the Shortcuts app. iOS doesn't let apps read SMS or Wallet directly,
-// so personal automations pass each new bank SMS, Apple Pay tap or screenshot to these, and
-// the app logs the payment without being opened. They also work with Siri and Spotlight.
+// Actions Veya Money adds to the Shortcuts app. iOS doesn't let apps read SMS or email directly,
+// so personal automations pass each new bank SMS or alert email to these (and the share sheet a
+// payment screenshot), and the app logs the payment without being opened. They also work with Siri
+// and Spotlight.
 
 /// Text in a screenshot, top to bottom.
 enum ScreenshotReader {
@@ -22,10 +23,80 @@ enum ScreenshotReader {
     }
 }
 
+// MARK: - Logging from a closed app
+
+/// What every logging action does around the payment. A Shortcut usually runs with the app closed: iOS
+/// starts it in the background with nothing loaded. So the account is loaded first (this iPhone's copy when
+/// offline), the payment goes into it (and so isn't replaced when the app opens), and it's saved before the
+/// action ends, as iOS may suspend the app straight after.
+@MainActor
+enum Capture {
+    enum Readiness { case ready, signedOut, unavailable }
+
+    static let signInFirst = "Open Veya Money and sign in first."
+
+    /// Signed in, through onboarding, and the account loaded. Also logs anything that was waiting for it.
+    static func prepare() async -> Readiness {
+        let sync = SyncEngine.shared
+        guard sync.isSignedIn, UserDefaults.standard.bool(forKey: onboardingDoneKey) else {
+            Log.capture.info("Not ready: signed out or onboarding not finished")
+            return .signedOut
+        }
+        let started = ContinuousClock.now
+        guard await sync.ensureLoaded() else {
+            Log.capture.notice("Not ready: the account didn't load (\(Log.ms(since: started), privacy: .public) ms)")
+            return sync.isSignedIn ? .unavailable : .signedOut
+        }
+        Log.capture.debug("Account ready in \(Log.ms(since: started), privacy: .public) ms")
+        await sync.logQueued()
+        return .ready
+    }
+
+    /// Logs a payment an automation handed over and saves it at once. When there's no account to log it
+    /// into yet, it's kept on this iPhone, logged the next time the account loads, and a notification says so
+    /// (an automation's reply may never be seen).
+    static func log(_ kind: PendingCapture.Kind) async -> String {
+        let item = PendingCapture(kind: kind)
+        let channel = kind.channel
+        let background = UIApplication.shared.applicationState == .background
+        Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public)")
+        let readiness = await prepare()
+        guard readiness != .ready else {
+            let result = item.log(in: AppStore.shared)
+            Log.capture.info("Logged item \(item.id, privacy: .public); saving")
+            await SyncEngine.shared.saveNow()
+            return result
+        }
+        CaptureQueue.shared.add(item)
+        Log.capture.notice("Queued item \(item.id, privacy: .public) (\(readiness == .signedOut ? "signed out" : "account unavailable", privacy: .public)); \(CaptureQueue.shared.items.count, privacy: .public) waiting")
+        // Signed out is expected; an account that won't load while an automation runs is worth knowing about.
+        if readiness == .unavailable, background { Diagnostics.report(area: "capture", phase: "load", channel: channel) }
+        let line = readiness == .signedOut
+            ? "\(signInFirst) This payment will be logged then."
+            : "Couldn\u{2019}t load your account, so this payment is kept on this iPhone. It\u{2019}ll be logged when Veya Money next opens."
+        Notifications.shared.post("capture-waiting", title: "A payment is waiting", body: line, link: "veyamoney://review")
+        return line
+    }
+
+    /// For Siri's quick log, which you're there to answer: the line to say when it can't be logged now.
+    static func notReady(_ readiness: Readiness) -> String? {
+        switch readiness {
+        case .ready: return nil
+        case .signedOut: return signInFirst
+        case .unavailable: return "Couldn\u{2019}t load your account. Check your connection and try again."
+        }
+    }
+}
+
 // MARK: - Automatic capture
 
-/// Shortcuts: Automation → Message → Message contains "debited" (and again for "credited", "spent")
-/// → Log bank alert, with the message's content.
+/// Shortcuts: Automation → Message → Message Contains "Rs" (and again for "INR" and "A/c") → Run Immediately
+/// → Log bank alert, with the message. Those three words are in nearly every Indian bank alert however it's
+/// worded (sent, paid, debited, withdrawn…); whatever isn't a payment (OTPs, offers, chats) stops here,
+/// before anything loads. The same SMS caught by two automations is logged once (`AppStore.duplicate`).
+/// A long alert split into two SMS: the first part carries the amount and logs; the rest has none and stops.
+/// It answers with a value, not a spoken reply: with broad triggers most runs aren't payments, and a reply
+/// could show on the lock screen for each. Anything to review, or waiting for sign-in, comes as a notification.
 struct LogBankAlertIntent: AppIntent {
     static var title: LocalizedStringResource { "Log bank alert" }
     static var description: IntentDescription {
@@ -37,28 +108,15 @@ struct LogBankAlertIntent: AppIntent {
     @Parameter(title: "From an email", default: false) var fromEmail: Bool
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let result = AppStore.shared.logAlert(message, via: fromEmail ? .email : .sms)
-        return .result(dialog: "\(result)")
-    }
-}
-
-/// Shortcuts: Automation → Transaction (Wallet) → Log Apple Pay payment, with Merchant, Amount and Card.
-struct LogApplePayIntent: AppIntent {
-    static var title: LocalizedStringResource { "Log Apple Pay payment" }
-    static var description: IntentDescription {
-        IntentDescription("Logs a tap-to-pay payment from the Wallet transaction automation.")
-    }
-    static var openAppWhenRun: Bool { false }
-
-    @Parameter(title: "Merchant") var merchant: String
-    @Parameter(title: "Amount") var amount: String
-    @Parameter(title: "Card") var card: String?
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let result = AppStore.shared.logApplePay(merchant: merchant, amount: amount, card: card ?? "")
-        return .result(dialog: "\(result)")
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        if fromEmail { CaptureLog.shared.mark(.email) } else { CaptureLog.shared.markSMS(message) }
+        // Read without your accounts (they may not be loaded yet): only to tell a payment from anything else.
+        // A card statement or due reminder goes through too: it teaches the card's dues and limit.
+        guard AlertParser.parse(message) != nil || AlertParser.cardDues(in: message) != nil else {
+            Log.capture.debug("\(fromEmail ? "email" : "sms", privacy: .public) handed over isn't a payment: ignored")
+            return .result(value: "Not a payment, so nothing was logged.")
+        }
+        return .result(value: await Capture.log(.alert(text: message, fromEmail: fromEmail)))
     }
 }
 
@@ -74,8 +132,13 @@ struct LogScreenshotIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        CaptureLog.shared.mark(.screenshot)
         let lines = await ScreenshotReader.lines(from: screenshot.data)
-        let result = AppStore.shared.logScreenshot(lines: lines)
+        guard AlertParser.parseScreenshot(lines) != nil else {
+            Log.capture.info("No payment found in a screenshot (\(lines.count, privacy: .public) lines read)")
+            return .result(dialog: "Couldn\u{2019}t find a payment in that screenshot.")
+        }
+        let result = await Capture.log(.screenshot(lines: lines))
         return .result(dialog: "\(result)")
     }
 }
@@ -123,6 +186,7 @@ struct LogExpenseIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        if let line = Capture.notReady(await Capture.prepare()) { return .result(dialog: "\(line)") }
         let store = AppStore.shared
         var entry = ManualEntry()
         entry.kind = .expense
@@ -132,6 +196,7 @@ struct LogExpenseIntent: AppIntent {
         entry.method = cash ? "Cash" : "UPI"
         entry.day = store.today
         store.saveManual(entry)
+        await SyncEngine.shared.saveNow()
         return .result(dialog: "Logged \(store.inr(entry.amount)) for \(what).")
     }
 }
@@ -148,6 +213,7 @@ struct LogIncomeIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        if let line = Capture.notReady(await Capture.prepare()) { return .result(dialog: "\(line)") }
         let store = AppStore.shared
         var entry = ManualEntry()
         entry.kind = .income
@@ -157,6 +223,7 @@ struct LogIncomeIntent: AppIntent {
         entry.method = "Bank"
         entry.day = store.today
         store.saveManual(entry)
+        await SyncEngine.shared.saveNow()
         return .result(dialog: "Logged \(store.inr(entry.amount)) of \(kind.type.label.lowercased()).")
     }
 }
@@ -174,9 +241,6 @@ struct VeyaMoneyShortcuts: AppShortcutsProvider {
         AppShortcut(intent: LogBankAlertIntent(),
                     phrases: ["Log a bank alert in \(.applicationName)"],
                     shortTitle: "Log bank alert", systemImageName: "message")
-        AppShortcut(intent: LogApplePayIntent(),
-                    phrases: ["Log an Apple Pay payment in \(.applicationName)"],
-                    shortTitle: "Log Apple Pay", systemImageName: "wave.3.right")
         AppShortcut(intent: LogScreenshotIntent(),
                     phrases: ["Log a payment screenshot in \(.applicationName)"],
                     shortTitle: "Log screenshot", systemImageName: "photo")

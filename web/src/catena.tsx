@@ -101,7 +101,7 @@ const Arrow = ({ d = "ne" }: { d?: "ne" | "se" | "e" }) => (
 /* each turn of the screen: a payment comes in from one of the four sources and logs itself, at the top of Today */
 const ALERTS: Omit<Pay, "id" | "time">[] = [
   { src: "HDFC SMS", amt: 450, who: "Bombay Biryani", cat: "food" },
-  { src: "Apple Pay", amt: 320, who: "Monsoon Coffee", cat: "drinks" },
+  { src: "Bill scan", amt: 320, who: "Monsoon Coffee", cat: "drinks" },
   { src: "HDFC Email", amt: 1499, who: "City Broadband", cat: "bills" },
   { src: "Screenshot", amt: 600, who: "Swiggy Instamart", cat: "groceries" },
 ];
@@ -111,11 +111,11 @@ const loggedToday = (flip: number): Pay[] => {
   for (let k = flip; k > Math.max(0, flip - 3); k--) out.push({ ...ALERTS[(k - 1) % ALERTS.length], id: k, time: "9:41 AM" });
   return out;
 };
-/* the four ways a payment comes in (the app's auto-logging settings) */
+/* the four ways a payment comes in */
 const CARDS: [string, string][] = [
   ["Bank SMS", "A Shortcuts automation hands each bank alert to Veya the moment it lands."],
   ["Alert emails", "Copy a card or bank alert email and paste it in. It is read on the phone."],
-  ["Apple Pay", "A Wallet automation logs each tap at the counter as it happens."],
+  ["Bill scans", "Scan a paper bill and the amount and the shop fill themselves in."],
   ["Screenshots", "Share a UPI receipt and it is read, the amount and the name."],
 ];
 // how far each card is from the phone along the line, in seconds of the pulse (the line runs 01, 02, 03, 04, phone)
@@ -528,7 +528,7 @@ function WrenStage() {
 /* what people ask before they trust an app with their money, answered from what the app does */
 const FAQS: [string, string][] = [
   ["Does Veya need my bank login?", "No. It never asks for net banking or a bank password. It reads the alerts your bank already sends you for every payment."],
-  ["How can it read bank SMS on an iPhone?", "iOS doesn't let apps read your messages, so you set up a Shortcuts automation once: when a bank SMS arrives, it hands that one message to Veya. A Wallet automation does the same for Apple Pay, and alert emails you can paste in."],
+  ["How can it read bank SMS on an iPhone?", "iOS doesn't let apps read your messages, so you set up a Shortcuts automation once: when a bank SMS arrives, it hands that one message to Veya. Alert emails you can paste in."],
   ["I pay with GPay, PhonePe and Paytm. Will those show up?", "Yes. Whichever app you pay with, your bank sends an alert for the debit, and that alert is what Veya reads. You can also share a payment screenshot."],
   ["What about cash?", "Log it in a few taps with the keypad and its quick amounts, or scan the bill."],
   ["Who can see my spending?", "Only you. People in a group see that group's expenses and your share of them, nothing else. Your data is never sold or shared with advertisers, and you can export it or delete your account at any time."],

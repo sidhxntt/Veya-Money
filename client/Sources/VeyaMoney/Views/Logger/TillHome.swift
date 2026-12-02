@@ -972,10 +972,7 @@ struct TillSalePill: View {
     }
 
     private func amount(_ value: Int) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.locale = Locale(identifier: "en_IN")
-        return "₹" + (f.string(from: NSNumber(value: value)) ?? String(value))
+        "₹" + (Formatters.amount(indian: true).string(from: NSNumber(value: value)) ?? String(value))
     }
 }
 

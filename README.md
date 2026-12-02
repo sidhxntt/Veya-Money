@@ -27,7 +27,7 @@
 | Area | What you get |
 |---|---|
 | **Logger** | Every payment this month, with money in, spent and left. Past months get their own pages: where it went, day by day, and where you spent most |
-| **Automatic logging** | Reads Indian bank SMS and email alerts, Apple Pay payments and payment screenshots, cleans up UPI names and guesses the category. Rules can confirm or split a payment for you |
+| **Automatic logging** | Reads Indian bank SMS and email alerts and payment screenshots, cleans up UPI names and guesses the category. Rules can confirm or split a payment for you |
 | **Quick entry** | A keypad with quick amounts, a bill scan, a screenshot or a pasted alert to fill it in; split a payment across categories or with a group |
 | **Review inbox** | Anything the app wasn't sure about, to sort as spending, income, a refund, someone paying you back or a transfer |
 | **Goals and plans** | Ten money-plan styles (percent split, every rupee a job, envelopes and more), budgets as pots, goals with dates, EMIs, bills and subscriptions, and what's safe to spend |
@@ -36,7 +36,7 @@
 | **Group insights** | Who paid, who owes whom, where the money went, and a shareable trip wrap |
 | **Settle up** | Pay through your UPI app (GPay, PhonePe, Paytm, BHIM) or show your QR. The app never moves money itself |
 | **Wren** | Answers about your own spending, on the phone first, with harder questions sent to Claude through the backend |
-| **Shortcuts and widgets** | Siri and Shortcuts actions to log a bank alert, an Apple Pay payment or a screenshot, and home and lock screen widgets for a quick log |
+| **Shortcuts and widgets** | Siri and Shortcuts actions to log a bank alert or a screenshot, and home and lock screen widgets for a quick log |
 
 ## How it's built
 
@@ -71,7 +71,7 @@ make up                 # start the backend and seed the demo account
 make run                # build and open the app on the simulator
 ```
 
-Everything the app shows comes from the backend, so start it with `make up` first. People sign in with Apple or Google. To open the demo account in a debug build, tap **Use the demo account** on the sign-in screen (it signs in as +91 98765 43210 with the backend's development code, 123456). Apple or Google sign-in makes a new, empty account; Google needs `GOOGLE_CLIENT_ID` set first (see `server/TODO.md`). `SyncEngine` then loads its data and saves every change back.
+Everything the app shows comes from the backend, so start it with `make up` first. People sign in with Apple or Google. To open the demo account in a debug build, tap **Use the demo account** on the sign-in screen (it uses the backend's development sign-in, `POST /v1/auth/dev`, which doesn't exist in production). Apple or Google sign-in makes a new, empty account; Google needs `GOOGLE_CLIENT_ID` set first (see `server/TODO.md`). `SyncEngine` then loads its data and saves every change back.
 
 ## Commands
 
@@ -99,8 +99,8 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 | `make seed` | Put the demo account back exactly as `server/prisma/seed-data.json` has it |
 | `make wipe` | Empty the demo account but keep the user (`make seed` refills it) |
 | `make test` | Run the backend integration tests |
-| `make observe` | Everything plus Grafana, Prometheus and Loki, with the Veya Money dashboard on http://localhost:3001 |
-| `make logs` / `make down` | Follow logs (sign-in codes show up here) / stop (data is kept) |
+| `make observe` | Everything plus Grafana, Prometheus and Loki, with the Veya Money dashboard and alert rules on http://localhost:3001 |
+| `make logs` / `make down` | Follow logs / stop (data is kept) |
 | `make help` | List every command (deps, migrate, migration, typecheck, psql, redis, sh, tools, reset, seed-export, image, ...) |
 
 ## Project layout
@@ -139,7 +139,9 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 - **Signing on a phone.** Team `NQ55M2U74M`, automatic. Xcode needs an Apple ID on that team (Xcode › Settings › Accounts), or pass an App Store Connect key: `make phone ASC_KEY_ID=… ASC_ISSUER=…`.
 - **Simulator window.** Xcode 27 has no Simulator.app; `make boot` opens DeviceHub instead. Bill scanning needs a real camera, so try it on a phone with `make phone`.
 - **A phone reaches the backend** at the Mac's LAN address, which `make phone` passes in for you.
+- **Reading the app's logs.** The app logs to Apple's unified log (`client/Sources/VeyaMoney/App/Log.swift`) under the subsystem `in.veyastudio.veyamoney`, in the categories `sync`, `auth`, `capture` (Shortcuts and the waiting queue), `push`, `network` (route, HTTP status, time and the server's `X-Request-Id` for every request), `wren` and `app`. On a phone: Console.app → pick the iPhone → Start → filter `subsystem:in.veyastudio.veyamoney` (add `category:sync` to narrow it; turn on Action › Include Debug Messages for the chatty lines). For the simulator: `xcrun simctl spawn booted log stream --level debug --predicate 'subsystem == "in.veyastudio.veyamoney"'`. Logs carry kinds, counts, row ids, statuses and durations only, never amounts, names, merchants, message text, UPI IDs, tokens or emails. A request id from the log finds the same request in the backend's logs.
+- **Crash reports (Sentry).** Off until a DSN is set: put it in `SENTRY_DSN` in `client/project.yml` (or pass `SENTRY_DSN=…` to xcodebuild). Debug and simulator builds stay off unless `SENTRY_DEBUG_ENABLED` is `YES`. It sends crashes, app hangs and a few failures the app reports itself (a sync save or load the server failed, a Shortcuts capture that couldn't load the account in the background), tagged with area, phase, channel and HTTP status only. No tracing, profiling, session replay, screenshots or view hierarchy; breadcrumbs and events are scrubbed in `App/Diagnostics.swift`; the user is the account id alone. Release builds upload their dSYMs when `SENTRY_ORG` and `SENTRY_PROJECT` are set in `project.yml`, `SENTRY_AUTH_TOKEN` is in the environment (never in the repo) and `sentry-cli` is installed (`brew install getsentry/tools/sentry-cli`); otherwise the build prints a note and goes on. In Sentry's project settings, turn on "Prevent Storing of IP Addresses" and keep Data Scrubbing on.
 
 ## Status
 
-Veya Money is in active development. The app and backend are connected end to end and run against a seeded demo account. Phone and Apple sign-in, invites, push and Wren's server answers are wired; they need the outside accounts and keys in [`server/TODO.md`](server/TODO.md) section 1 (SMS provider, Apple keys, APNs, Anthropic, a domain) to work for real. The full list is in [`server/TODO.md`](server/TODO.md).
+Veya Money is in active development. The app and backend are connected end to end and run against a seeded demo account. Apple and Google sign-in, invites, push and Wren's server answers are wired; they need the outside accounts and keys in [`server/TODO.md`](server/TODO.md) section 1 (Apple keys, a Google client id, APNs, Anthropic, a domain) to work for real. The full list is in [`server/TODO.md`](server/TODO.md).

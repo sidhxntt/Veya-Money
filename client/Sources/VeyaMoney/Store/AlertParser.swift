@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a bank SMS, alert email, Apple Pay tap or payment screenshot said, after reading it.
+/// What a bank SMS, alert email or payment screenshot said, after reading it.
 struct ParsedAlert: Hashable, Sendable {
     enum Direction: Hashable, Sendable { case debit, credit }
 
@@ -23,6 +23,38 @@ struct ParsedAlert: Hashable, Sendable {
     var isCashback = false
     /// Between two of your own accounts.
     var isSelfTransfer = false
+    /// What paid: your savings account, a credit or debit card, UPI Lite, a wallet.
+    enum Instrument: String, Hashable, Sendable { case savings, creditCard, debitCard, prepaid, upiLite, wallet }
+    var instrument: Instrument? = nil
+    /// Digits the alert names for the other side ("transferred to A/c XX5555"). Never one of yours.
+    var counterpartyDigits: String? = nil
+    /// When the alert says it happened (date, and time when given). Nil: it just happened.
+    var date: Date? = nil
+    /// Not in rupees: the ISO code ("USD") and the amount in that currency. `amount` is then the rupee
+    /// amount the alert also gives, or 0 when it gives none.
+    var currency: String? = nil
+    var foreignAmount: Double? = nil
+    /// Bank charges, annual fees, GST, interest charged, late fees.
+    var isFee = false
+    /// A disputed card payment given back.
+    var isChargeback = false
+    /// A loan paid into your account (personal loan, credit line). Not income.
+    var isLoan = false
+    /// An EMI or loan repayment going out (ECS, NACH, "EMI").
+    var isEMI = false
+    /// Money into your own savings or investments: SIP, mutual fund, FD or RD opened, sweep to FD, and
+    /// the same coming back (FD maturity, redemption, sweep back). Not spending, not income.
+    var isInvestment = false
+    /// Topping up UPI Lite or a Paytm, Amazon Pay or other wallet.
+    var isWalletLoad = false
+    /// Cash you paid into your account.
+    var isCashDeposit = false
+    /// Money sent back: a returned NEFT or IMPS, an ATM that didn't give the cash.
+    var isReturned = false
+    /// Income tax refund.
+    var isTaxRefund = false
+    /// Money from abroad (inward remittance).
+    var isRemittance = false
     /// GPay, PhonePe, Paytm… for screenshots.
     var app: String? = nil
     var raw: String
@@ -33,79 +65,85 @@ struct ParsedAlert: Hashable, Sendable {
 enum AlertParser {
     // MARK: Bank SMS and email
 
-    /// `ownDigits` are the last four digits of your accounts the app has learnt so far.
-    static func parse(_ text: String, ownUPI: String = "", ownDigits: [AccountKey: String] = [:]) -> ParsedAlert? {
+    /// `ownDigits` are your accounts and cards the app has learnt so far (bank, last digits, kind).
+    static func parse(_ text: String, ownUPI: String = "", ownDigits: OwnAccounts = [:]) -> ParsedAlert? {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty, let amount = transactionAmount(in: raw) else { return nil }
+        guard !raw.isEmpty else { return nil }
         let lower = raw.lowercased()
+        guard !isNotAPayment(lower), let money = amounts(in: raw), let found = direction(in: lower) else { return nil }
 
-        // Direction: whichever kind of word comes first.
-        let creditWords = ["credited", "received", "deposited", "refund", "reversed", "reversal", "cashback", "added to your"]
-        let debitWords = ["debited", "spent", "withdrawn", "paid", "sent", "purchase", "debit", "transferred", "payment of", "txn of", "used at", "used for"]
-        let credit = firstIndex(of: creditWords, in: lower)
-        let debit = firstIndex(of: debitWords, in: lower)
-        let direction: ParsedAlert.Direction
-        switch (credit, debit) {
-        case let (c?, d?): direction = c < d ? .credit : .debit
-        case (_?, nil): direction = .credit
-        case (nil, _?): direction = .debit
-        case (nil, nil): return nil
+        var alert = ParsedAlert(direction: found, amount: money.rupees, name: "", raw: raw)
+        alert.currency = money.currency
+        alert.foreignAmount = money.foreign
+        alert.balance = balance(in: raw)
+        alert.date = alertDate(in: raw)
+
+        // Accounts: which bank or card this is, and which of your accounts (AccountDetection.swift).
+        let read = accounts(in: raw, ownDigits: ownDigits)
+        alert.account = read.account
+        alert.lastFour = read.lastFour
+        alert.counterpartyDigits = read.counterpartyDigits
+        alert.instrument = read.instrument ?? instrument(in: lower)
+        let ownAccounts = read.own
+
+        let saidCredit = alert.direction == .credit
+        markKind(&alert, lower: lower)
+        let direction = alert.direction
+        // The card's own side of a bill payment ("payment received on your card"): the card is what it's about,
+        // and it's a credit card, unless the digits are a savings account of yours.
+        if alert.isCardBill, saidCredit || (lower.contains("received") && !lower.contains("debited")),
+           alert.lastFour.flatMap({ ownDigits.account(nil, digits: $0) })?.kind != .savings {
+            alert.instrument = .creditCard
         }
 
-        var alert = ParsedAlert(direction: direction, amount: amount, name: "", raw: raw)
-        alert.balance = balance(in: raw)
-
-        // Accounts: the first digits named are usually yours; a second set can be the other side.
-        let digits = accountDigits(in: raw)
-        let known = digits.compactMap { account(lastFour: $0, in: ownDigits) }
-        alert.account = known.first ?? bankAccount(in: lower)
-        if known.isEmpty, alert.account != nil { alert.lastFour = digits.first }
-        let ownAccounts = known
-
-        alert.isATM = lower.contains("atm") || lower.contains("cash withdrawal") || lower.contains("withdrawn")
-        alert.isRefund = lower.contains("refund") || lower.contains("reversal") || lower.contains("reversed")
-        alert.isCashback = lower.contains("cashback")
-        alert.isInterest = lower.contains("interest")
-        alert.isSalary = lower.contains("salary") || lower.contains("payroll") || lower.range(of: #"\bsal\b"#, options: .regularExpression) != nil
-        alert.isCardBill = lower.contains("credit card") && (lower.contains("payment") || lower.contains("bill")) && !lower.contains("spent")
-        if alert.isCardBill { alert.direction = .debit }
-        if alert.isATM && direction == .credit && !alert.isRefund { alert.isATM = false }
-
-        let vpa = firstMatch(#"([a-z0-9._\-]{2,}@[a-z][a-z0-9.]{1,})"#, in: raw)
-        let counterparty: String? = {
-            if let vpa { return vpa }
-            let stops = #"(?=\s+on\b|\s+ref|\s*\(|\s*\.\s|\s*\.$|\s*,|\s+avl|\s+via|\s+upi|\s+for\b|\s+info|\s+credited|\s+debited|$)"#
-            let name = #"([A-Za-z0-9&'._\- ]{2,40}?)"#
-            if direction == .debit {
-                if let at = firstMatch(#"\bat\s+(?!atm)"# + name + stops, in: raw) { return at }
-                if let to = firstMatch(#"\b(?:to|towards)\s+(?!a/?c\b|ac\b|your\b|vpa\b|card\b)"# + name + stops, in: raw) { return to }
-            } else {
-                let skip = #"(?!a/?c\b|ac\b|your\b|vpa\b|neft\b|imps\b|rtgs\b|upi\b)"#
-                if let from = firstMatch(#"\bfrom\s+"# + skip + name + stops, in: raw) { return from }
-                if let by = firstMatch(#"\bby\s+"# + skip + name + stops, in: raw) { return by }
-            }
-            if let info = firstMatch(#"info[:\s]+([A-Za-z0-9/ \-_@*]+?)(?=\.\s|\.$|,|$)"#, in: raw) { return info }
-            return nil
-        }()
+        let counterparty = self.counterparty(in: raw, direction: direction)
         alert.counterparty = counterparty ?? ""
 
-        // Your own money moving: to another account of yours, or to your own UPI ID.
-        let ownVPA = !ownUPI.isEmpty && (vpa?.lowercased() == ownUPI.lowercased())
+        // Your own money moving: to another account of yours, or between your own UPI IDs (every one the alert
+        // names is yours). `ownUPI` can hold several, separated by commas or spaces.
+        let mine = Set(Ledger.upiIDs(ownUPI))
+        let vpas = upiIDs(in: raw).map { $0.lowercased() }
+        let ownVPA = !mine.isEmpty && !vpas.isEmpty && vpas.allSatisfy(mine.contains)
         let twoOwnAccounts = Set(ownAccounts).count >= 2
         let selfWords = lower.contains("self transfer") || lower.contains("own account")
         alert.isSelfTransfer = ownVPA || twoOwnAccounts || selfWords
 
+        let named = counterparty.map { MerchantNames.clean(withoutRail($0)) }
         if alert.isATM {
-            alert.name = "ATM withdrawal"
+            alert.name = alert.isReturned ? "ATM reversal" : "ATM withdrawal"
         } else if alert.isSelfTransfer {
             let other = ownAccounts.dropFirst().first ?? ownAccounts.first
             alert.name = other.map { "\(direction == .debit ? "To" : "From") \($0.shortName)" + (ownDigits[$0].map { " ••\($0)" } ?? "") } ?? "Own account"
         } else if alert.isCardBill {
             alert.name = "Credit card bill"
+        } else if alert.isWalletLoad {
+            alert.name = "\(walletName(lower)) top-up"
+        } else if alert.isCashDeposit {
+            alert.name = "Cash deposit"
+        } else if alert.isTaxRefund {
+            alert.name = "Income tax refund"
+        } else if alert.isFee {
+            alert.name = feeName(lower)
+        } else if alert.isReturned {
+            alert.name = named ?? "Returned transfer"
         } else if alert.isInterest && direction == .credit {
             alert.name = "\(alert.account?.shortName ?? "Bank") interest"
-        } else if let counterparty {
-            alert.name = MerchantNames.clean(counterparty)
+        } else if direction == .credit && matches(#"\bdividend\b"#, lower) {
+            alert.name = named.map { "Dividend · \($0)" } ?? "Dividend"
+        } else if alert.isInvestment && (named == nil || matches(#"sweep|swept|\bfd\b|\brd\b|fixed\s+deposit|recurring\s+deposit"#, lower)) {
+            alert.name = investmentName(lower, direction: direction)
+        } else if let named {
+            alert.name = named
+        } else if let cheque = firstMatch(#"\b(?:chq|cheque|check)\s*(?:no\.?|number|#)?\s*:?\s*(\d{6})\b"#, in: raw) {
+            alert.name = "Cheque \(cheque)"
+        } else if alert.isEMI {
+            alert.name = "Loan EMI"
+        } else if alert.isLoan {
+            alert.name = "Loan"
+        } else if alert.isRemittance {
+            alert.name = "Money from abroad"
+        } else if alert.isChargeback {
+            alert.name = "Chargeback"
         } else {
             alert.name = direction == .debit ? "Payment" : "Money received"
         }
@@ -121,108 +159,458 @@ enum AlertParser {
         return alert
     }
 
-    // MARK: Payment screenshots
+    // MARK: Not a payment
 
-    /// Lines of text read from a GPay, PhonePe, Paytm, BHIM or bank app screenshot.
-    static func parseScreenshot(_ lines: [String]) -> ParsedAlert? {
-        let cleaned = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let joined = cleaned.joined(separator: "\n")
-        let lower = joined.lowercased()
+    /// Messages that mention money but aren't a completed payment: failed, upcoming, OTPs, offers, scams,
+    /// reminders, shop receipts, EMI conversions, holds and requests. Logging them would count money that never moved.
+    static func isNotAPayment(_ lower: String) -> Bool {
+        // "If not done by you…", "if already paid, please ignore": side remarks that use the same words.
+        let core = lower.replacingOccurrences(of: #"\bif\b[^.;!\n]*"#, with: " ", options: .regularExpression)
+        let done = matches(#"\b(?:debited|credited|spent|withdrawn|deducted|charged|received|deposited|transferred|paid|reversed|refunded|disbursed|sent\s+you)\b|डेबिट|क्रेडिट|जमा"#, core)
 
-        var amount: Int?
-        for line in cleaned {
-            if let found = firstMatch(#"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"#, in: line).flatMap(money) , found > 0 {
-                amount = found
-                break
-            }
+        // Failed or declined, unless this is the money coming back.
+        if matches(#"\b(?:failed|declined|unsuccessful|not\s+successful|could\s+not\s+be\s+(?:processed|completed)|(?:was|has\s+been)\s+rejected)\b|असफल|विफल"#, core),
+           !matches(#"(?:has\s+been|is|was|been)\s+(?:reversed|refunded|credited)|credited\s+(?:back|to\s+your)|(?:reversed|refunded)\s+to\s+your|\breversal\b"#, core) {
+            return true
         }
-        if amount == nil {
-            // Big amount on its own line, as UPI apps show it.
-            amount = cleaned.compactMap { line -> Int? in
-                guard line.range(of: #"^[0-9][0-9,]*(?:\.[0-9]{1,2})?$"#, options: .regularExpression) != nil else { return nil }
-                return money(line)
-            }.filter { $0 > 0 && $0 < 10_000_000 }.max()
+        // Advance notices: the real debit comes later with its own alert.
+        if matches(#"\b(?:will|shall|would)\s+be\s+(?:auto[- ]?)?(?:debited|deducted|charged|credited|reversed|refunded|processed|reflected|paid|transferred|presented|initiated)\b|\bwill\s+(?:reflect|debit|auto[- ]?debit)\b|\bto\s+be\s+(?:debited|credited|deducted|charged)\b|\bscheduled\s+(?:for|on|to)\b|\bdue\s+for\s+(?:debit|payment)\b|pre[- ]?debit|\bupcoming\b"#, core) {
+            return true
         }
-        guard let amount else { return nil }
-
-        let received = lower.contains("received from") || lower.contains("money received") || lower.contains("credited")
-        var alert = ParsedAlert(direction: received ? .credit : .debit, amount: amount, name: "", raw: joined)
-
-        if lower.contains("google pay") || lower.contains("gpay") { alert.app = "GPay" }
-        else if lower.contains("phonepe") { alert.app = "PhonePe" }
-        else if lower.contains("paytm") { alert.app = "Paytm" }
-        else if lower.contains("bhim") { alert.app = "BHIM" }
-        else if lower.contains("cred") { alert.app = "CRED" }
-
-        let prefixes = received ? ["received from", "from"] : ["paid to", "sent to", "payment to", "to"]
-        search: for (index, line) in cleaned.enumerated() {
-            let lowerLine = line.lowercased()
-            for prefix in prefixes where lowerLine.hasPrefix(prefix) {
-                var rest = String(line.dropFirst(prefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: " :-"))
-                if rest.isEmpty, index + 1 < cleaned.count { rest = cleaned[index + 1] }
-                if !rest.isEmpty, rest.rangeOfCharacter(from: .letters) != nil {
-                    alert.counterparty = rest
-                    break search
-                }
-            }
+        // A mandate or AutoPay being set up, changed or cancelled.
+        if matches(#"mandate|auto\s*pay|standing\s+instruction|e-?nach"#, lower),
+           matches(#"\b(?:created|registered|set\s*up|setup|activated|approved|revoked|cancell?ed|paused|modified|updated|requested)\b"#, lower),
+           !matches(#"\b(?:debited|deducted|spent)\b"#, core) {
+            return true
         }
-        if alert.counterparty.isEmpty, let vpa = firstMatch(#"([a-z0-9._\-]{2,}@[a-z][a-z0-9.]{1,})"#, in: joined) {
-            alert.counterparty = vpa
+        // One-time passwords.
+        if matches(#"\b(?:otp|one[- ]time\s+password|verification\s+code)\b|ओटीपी"#, lower),
+           matches(#"(?:otp|password|code)\W{0,5}(?:is\W{0,3})?\d{4,8}\b|\b\d{4,8}\s+is\s+(?:your|the)\b|(?:otp|password|code)\b.{0,80}?\bis\s*:?\s*\d{4,8}\b|ओटीपी"#, lower) {
+            return true
         }
-        alert.name = alert.counterparty.isEmpty ? (received ? "Money received" : "UPI payment") : MerchantNames.clean(alert.counterparty)
-        alert.isRefund = lower.contains("refund")
-        alert.isCashback = lower.contains("cashback")
-        return alert
+        // Offers and promotions.
+        if !done, matches(#"\b(?:get|win|earn|grab|avail|enjoy|unlock|claim|flat)\b[^.]{0,40}(?:cashback|\boff\b|discount|reward|voucher|offer)|\b(?:offers?|t\s*&\s*c|tnc|use\s+code|coupon|hurry|limited\s+period|shop\s+now|apply\s+now|click\s+here|know\s+more|valid\s+till)\b"#, lower) {
+            return true
+        }
+        // Loan offers ("pre-approved", "credited instantly, apply now").
+        if matches(#"pre[- ]?approved|instant\s+(?:personal\s+)?loan|loan\s+offer|credited\s+instantly|instantly\s+credited|get\s+(?:a\s+)?loan|loan\s+(?:of\s+)?up\s*to"#, lower),
+           matches(#"apply|click|avail|https?://|www\.|\blink\b|eligible|offer|\bcall\b|\bsms\b|reply|know\s+more|t\s*&\s*c|\bget\b|check|\btap\b|download|limited"#, lower) {
+            return true
+        }
+        // Scams dressed as bank alerts: a link with pressure and no account named, KYC threats, prizes.
+        let link = matches(#"https?://|www\.|\b(?:bit\.ly|tinyurl|cutt\.ly|rb\.gy|is\.gd|t\.co)\b|\b[a-z0-9-]+\.(?:com|in|co|ly|me|xyz|link|top|info|online|site|app|click)/"#, lower)
+        let pressure = matches(#"urgent|immediately|\bblock|suspend|deactivat|expir|within\s+\d+\s*(?:hours|hrs|mins|minutes)|verify|update|claim|redeem|reward\s+points|click|cancel|dispute|not\s+(?:done\s+by\s+)?you"#, lower)
+        if link && pressure && !namesAccount(lower) { return true }
+        if matches(#"\bkyc\b[^.]{0,60}(?:updat|expir|pending|block|suspend|verif|deactivat|link)|(?:updat|complete|verify)[^.]{0,20}\bkyc\b|\b(?:pan|aadhaa?r)\b[^.]{0,40}(?:updat|expir|block|suspend|deactivat)"#, lower) { return true }
+        if matches(#"you\s+(?:have\s+)?won\b|lottery|lucky\s+draw|\bkbc\b|claim\s+your\s+(?:prize|reward)"#, lower) { return true }
+        // Bill, card and premium reminders.
+        if !done, matches(#"\b(?:payment\s+due|min(?:imum)?\.?\s+(?:amt\s+|amount\s+)?due|total\s+(?:amt\s+|amount\s+)?due|amount\s+due|due\s+date|due\s+on|due\s+by|is\s+due|are\s+due|falls\s+due|overdue|pay\s+by|(?:bill|statement)\s+(?:is\s+|has\s+been\s+)?generated|statement\s+for|premium\s+due|renewal\s+due|due\s+for\s+renewal|last\s+date|pay\s+now)\b"#, core) {
+            return true
+        }
+        // Shop and app messages: only the bank's own credit or debit counts.
+        if matches(#"\brefunds?\b[^.]{0,60}\b(?:initiated|raised|requested|in\s+process|being\s+processed)\b|\b(?:in|within)\s+\d+\s*(?:-|to)\s*\d+\s+(?:working\s+|business\s+)?days"#, lower) {
+            return true
+        }
+        if matches(#"\byour\s+order\b|\border\s*(?:id|no|number|#)|\bhas\s+been\s+(?:delivered|placed|shipped)\b|out\s+for\s+delivery|order\s+placed|booking\s+(?:id|confirmed)|thank\s+you\s+for\s+(?:ordering|shopping)|\binvoice\b"#, lower),
+           !namesAccount(lower), !matches(#"\b(?:a/?c|acct|avl|avbl)\b|available\s+bal"#, lower) {
+            return true
+        }
+        // A card purchase turned into EMIs: the purchase itself was already logged.
+        if matches(#"conver(?:t|ted|sion)[^.]{0,40}\bemis?\b|\bemis?\b[^.]{0,20}conver|booked\s+(?:as|into|on)\s+emi|emi\s+(?:booking|request)"#, lower),
+           !matches(#"processing\s+fee|\bcharges?\b|\bfee\b"#, lower) {
+            return true
+        }
+        // Card holds, hold releases and money requests.
+        if matches(#"requested\s+money|has\s+requested|collect\s+request|payment\s+request|\brequesting\b|\bon\s+hold\b|\bhold\s+(?:of|amount|on|for)\b|\bheld\b|(?:is|has\s+been|was)\s+blocked\s+(?:on|for)\b|amount\s+blocked|blocked\s+amount|pre-?auth|authori[sz]ation\s+hold|\bunblocked\b|(?:hold|block)[^.]{0,40}\breleased\b|\breleased\b[^.]{0,40}(?:hold|block)"#, lower) {
+            return true
+        }
+        return false
     }
 
-    // MARK: Pieces
+    /// Whether the alert names an account's or card's digits ("A/c XX0937", "card ending 1234").
+    static func namesAccount(_ lower: String) -> Bool {
+        matches(#"(?:a/?c|acct|account|card|खाते|खाता)[^.]{0,20}?(?:[x*•]+|ending\s*(?:in|with)?\s*|no\.?\s*)\d{3,}|\b[x*]{2,}\d{3,}"#, lower)
+    }
 
-    /// The first money amount that isn't the balance.
-    static func transactionAmount(in text: String) -> Int? {
-        guard let regex = try? NSRegularExpression(pattern: #"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"#, options: [.caseInsensitive]) else { return nil }
-        let ns = text as NSString
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let before = ns.substring(with: NSRange(location: max(0, match.range.location - 24), length: min(24, match.range.location))).lowercased()
-            if before.contains("bal") || before.contains("limit") { continue }
-            if let value = money(ns.substring(with: match.range(at: 1))), value > 0 { return value }
+    // MARK: Direction
+
+    /// Money in or out. Phrases that settle it come first ("transferred to your A/c by Rahul" is money in,
+    /// "credited to beneficiary Rahul from your A/c" is money out); otherwise whichever kind of word comes first.
+    static func direction(in lower: String) -> ParsedAlert.Direction? {
+        // Words that hold "debit", "credit" or "refund" without saying which way the money went.
+        let text = lower.replacingOccurrences(of: #"non[- ]?refundable|debit[- ]?card|credit[- ]?card|डेबिट\s*कार्ड|क्रेडिट\s*कार्ड"#,
+                                              with: " ", options: .regularExpression)
+        if matches(#"credited\s+to\s+(?:the\s+)?(?:beneficiary|benef|payee)"#, text) { return .debit }
+        if matches(#"(?:transferred|credited|deposited|added|paid|received|sent|remitted)\s+(?:in|into|to)\s+your\b|\bsent\s+you\b|\bpaid\s+you\b|\byou\s+(?:have\s+|'ve\s+)?received\b|\bcredited\s+with\b"#, text) { return .credit }
+        if matches(#"\b(?:from|out\s+of)\s+your\s+(?:a/?c|acct|account|card|bank)"#, text) { return .debit }
+
+        let credit = firstLocation(#"\bcredited\b|\bcredit\s+of\b|\breceived\b|\bdeposited\b|\bcash\s+deposit\b|\brefund(?:ed)?\b|\breversed\b|\breversal\b|\bcashback\b|\bcharge\s*-?back\b|\bdisbursed\b|\bremittance\b|\bmatured\b|क्रेडिट|जमा|प्राप्त"#, in: text)
+        let debit = firstLocation(#"\bdebited\b|\bdebit\b|\bspent\b|\bwithdrawn\b|\bwithdrawal\b|\bpaid\b|\bsent\b|\bpurchase\b|\btransferred\b|\bpayment\s+of\b|\btxn\s+of\b|\btransaction\s+of\b|\bused\s+(?:at|for)\b|\bdeducted\b|\bcharged\b|\blevied\b|\bbilled\b|डेबिट|निकाल|निकासी|भेजे|भुगतान|कटौती|खर्च"#, in: text)
+        switch (credit, debit) {
+        case let (c?, d?): return c < d ? .credit : .debit
+        case (_?, nil): return .credit
+        case (nil, _?): return .debit
+        case (nil, nil): return nil
+        }
+    }
+
+    // MARK: Kind
+
+    /// Marks what kind of payment this is (card bill, ATM, fee, EMI, investment…) and corrects the direction
+    /// where the kind decides it.
+    static func markKind(_ alert: inout ParsedAlert, lower: String) {
+        let has = { (pattern: String) in matches(pattern, lower) }
+        // A card that takes a payment ("payment received on your Card XX1234") is a credit card, whatever it's called.
+        let paidCard = has(#"\bcard\b"#) && !has(#"debit\s*card"#)
+            && has(#"payment[^.]{0,40}\breceived\b|\breceived\s+(?:a\s+|the\s+)?payment|\breceived\s+(?:towards|on|for|against|in)\s+(?:your\s+)?[^.]{0,30}\bcard\b"#)
+        let creditCard = has(#"credit\s*card|creditcard|\bcc\s*(?:no\.?\s*)?[x*]+\d"#) || alert.instrument == .creditCard || paidCard
+
+        // ATM cash not given, put back.
+        if has(#"not\s+dispensed|undispensed|non[- ]?dispens|cash\s+not\s+(?:paid|received|disbursed|given)"#) {
+            alert.direction = .credit
+            alert.isATM = true
+            alert.isReturned = true
+        }
+        // Dividends and savings interest paid out are money in, though they say "paid".
+        if has(#"\bdividend\b"#) || (!creditCard && has(#"\binterest\b[^.]{0,30}\b(?:paid|credited)\b"#) && !has(#"charged|levied|debited"#)) {
+            alert.direction = .credit
+        }
+
+        // Credit card bill: paid from the bank, through CRED or BBPS, or the card's own "payment received".
+        // A spend worded "payment of … at BILLDESK" is still a spend.
+        let billWords = has(#"payment\s+(?:of\s+[^.]{0,30}?)?(?:has\s+been\s+|was\s+|is\s+)?received|received\s+(?:a\s+|the\s+)?payment|received\s+(?:towards|on|for|against|in)\s+(?:your\s+)?[^.]{0,30}card|towards\s+(?:your\s+)?[^.]{0,40}credit\s*card|(?:credit\s*card|\bcc)\s+(?:bill|dues|payment)|paid\s+(?:to|towards|for)\s+(?:your\s+)?[^.]{0,30}credit\s*card|(?:payment|amount)[^.]{0,40}credited\s+to\s+(?:your\s+)?[^.]{0,20}credit\s*card|\bbbps\b"#)
+        let viaApp = alert.direction == .debit && has(#"\bcred\b|cred\.club|@cred\b"#)
+        let notBill = has(#"refund|cashback|reversal|reversed|charge\s*-?back|\bspent\b|\bused\b|\bpurchase\b|\bat\s+(?!your\b|the\b|our\b|branch\b|atm\b)[a-z]"#)
+        alert.isCardBill = ((creditCard && billWords) || viaApp || has(#"\b(?:card|cc)\s+bill\b"#)) && !notBill
+        if alert.isCardBill { alert.direction = .debit }
+
+        // UPI Lite and wallet top-ups.
+        if has(#"upi\s*lite"#) && has(#"load|top[- ]?up|topped|add(?:ed)?\s+money|added\s+to|transferred\s+to|sent\s+to|recharge|to\s+(?:your\s+)?upi\s*lite"#) {
+            alert.isWalletLoad = true
+            alert.instrument = .upiLite
+        } else if has(#"add(?:ed)?[- ]money|added\s+to\s+(?:your\s+)?[a-z ]{0,20}(?:wallet|balance)|(?:load|loaded|top[- ]?up|topped\s+up)[^.]{0,25}(?:wallet|balance)|wallet\s*(?:load|top[- ]?up)|to\s+(?:your\s+)?(?:paytm|amazon\s*pay|mobikwik|freecharge|phonepe|ola\s+money)?\s*wallet\b"#),
+                  has(#"paytm|amazon\s*pay|mobikwik|freecharge|phonepe|airtel\s+money|jio\s*money|ola\s+money|\bwallet\b"#) {
+            alert.isWalletLoad = true
+            alert.instrument = .wallet
+        }
+        if alert.isWalletLoad && has(#"\bdebited\b|from\s+(?:your\s+)?a/?c\b|a/?c\s*(?:no\.?\s*)?[x*]+\d"#) { alert.direction = .debit }
+
+        let credit = alert.direction == .credit
+        let debit = alert.direction == .debit
+        alert.isCashback = has(#"\bcashback\b"#)
+        alert.isInterest = has(#"\binterest\b"#)
+        alert.isSalary = has(#"salary|payroll|\bsal\b"#)
+        alert.isRefund = has(#"\brefund(?:ed|s)?\b|\breversal\b|\breversed\b"#)
+        alert.isChargeback = credit && has(#"charge\s*-?back|temporary\s+credit|provisional\s+credit|\bdispute\b"#)
+        if alert.isChargeback { alert.isRefund = true }
+        alert.isTaxRefund = credit && has(#"income\s*-?\s*tax\s+refund|\bit\s+refund|tax\s+refund|\bitd\b|\bcpc\b|\bintax\b"#)
+        if alert.isTaxRefund { alert.isRefund = false }
+        alert.isRemittance = credit && has(#"remittance|\bswift\b|\birm\b|inward\s+(?:wire|transfer)|western\s+union|from\s+abroad"#)
+        alert.isCashDeposit = credit && has(#"cash\s+deposit|cash\s+dep\b|deposited\s+(?:by|via|through|in)\s+cash|\bby\s+cash\b|\bcdm\b|cash\s+(?:credited|deposited)"#)
+        if credit && !alert.isReturned {
+            let returnedTransfer = has(#"\breturn(?:ed)?\b|\brtn\b|\bbounced?\b|credited\s+back"#) && has(#"neft|imps|rtgs|transfer|beneficiary|\bupi\b|\bach\b|nach|remit"#)
+            alert.isReturned = returnedTransfer || has(#"\bfailed\b"#)
+        }
+
+        // Bank fees, card charges and interest charged.
+        alert.isFee = debit && has(#"annual\s+(?:fee|membership|charge)|joining\s+fee|renewal\s+fee|membership\s+fee|late\s+(?:payment\s+)?(?:fee|charge)|finance\s+charge|over\s*limit\s+(?:fee|charge)|processing\s+fee|cash\s+advance\s+fee|markup|mark-up|cross[- ]currency|forex\s+(?:fee|charge|markup)|surcharge|non[- ]?maintenance|min(?:imum)?\.?\s+bal(?:ance)?\s+(?:charge|penalty)|penal\s+(?:charge|interest)|\bpenalty\b|(?:bank|sms|service|atm|txn|transaction|maintenance|card|account|cheque|chq|ecs|nach|ach|return|bounce|imps|neft|folio|issuance|replacement|reissue)\s+(?:charges?|fee)|\bcharges?\s+(?:of|for|towards)\b|towards\s+charges|\b[ics]?gst\b\s*(?:of|@|amount|on|for|charged|debited|levied|:)|(?:debited|charged|levied|billed)[^.]{0,30}\b[ics]?gst\b|\binterest\b[^.]{0,30}(?:charged|levied|debited|applied|posted)|(?:charged|levied|debited)[^.]{0,30}\binterest\b|\bamc\b"#)
+
+        // Cash: ATM withdrawals ("ATM" as a word, so "Atmosphere" isn't one), credit card cash too.
+        if !alert.isATM {
+            alert.isATM = has(#"\batm\b|\bnfs\b|cash\s+withdrawal|cash\s+wdl|\batw\b|cash\s+advance|\bwithdrawn\b"#)
+            if alert.isATM && credit && !alert.isRefund { alert.isATM = false }
+        }
+        if alert.isFee { alert.isATM = false }
+
+        // Savings and investments, both ways. Interest and dividends paid out are income, not an investment.
+        alert.isInvestment = !alert.isFee && !(credit && (alert.isInterest || has(#"\bdividend\b"#)))
+            && has(#"\bsip\b|mutual\s+fund|\bmf\b|zerodha|groww|kuvera|upstox|paytm\s+money|\bbse\b|\bnse\b|\biccl\b|indian\s+clearing|clearing\s+corp|\bcams\b|camsonline|kfin|karvy|\bnps\b|\bppf\b|sukanya|\bfd\b|fixed\s+deposit|term\s+deposit|\brd\b|recurring\s+deposit|sweep|swept|flexi\s*deposit|money\s*multiplier|redemption|redeemed|\bmatur"#)
+
+        // Loans: EMIs going out, the loan itself coming in.
+        let emiWords = has(#"\bemi\b|loan\s+(?:a/?c|account|repayment|instal|emi|recovery)|repayment|\binstal(?:l)?ment\b"#)
+        let mandate = has(#"\b(?:ecs|nach|e-?nach|ach)\b|ach\s*d[- ]"#)
+        let lender = has(#"financ|finserv|\bfin\b|loan|capital|bajaj|\bhdb\b|housing|lending|fullerton|muthoot|manappuram|kreditbee|moneyview|\bnavi\b|cashe|home\s+credit|shriram"#)
+        alert.isEMI = debit && !alert.isInvestment && !alert.isFee && !alert.isCardBill && (emiWords || (mandate && lender))
+        alert.isLoan = credit && !emiWords && has(#"disburs|loan\s+amount|(?:personal|home|car|gold|education|business|two\s+wheeler)\s+loan"#)
+    }
+
+    /// What paid, from the words in the alert, when the account reader doesn't say.
+    static func instrument(in lower: String) -> ParsedAlert.Instrument? {
+        if matches(#"upi\s*lite"#, lower) { return .upiLite }
+        if matches(#"\bwallet\b|amazon\s*pay\s+(?:balance|wallet)|paytm\s+balance"#, lower) { return .wallet }
+        if matches(#"prepaid\s+card|forex\s+card|gift\s+card|multi[- ]?currency\s+card"#, lower) { return .prepaid }
+        if matches(#"credit\s*card|creditcard|\bcc\s*(?:no\.?\s*)?[x*]+\d"#, lower) { return .creditCard }
+        if matches(#"debit\s*card|\bdc\s*(?:no\.?\s*)?[x*]+\d"#, lower) { return .debitCard }
+        return nil
+    }
+
+    static func walletName(_ lower: String) -> String {
+        if matches(#"upi\s*lite"#, lower) { return "UPI Lite" }
+        if matches(#"amazon\s*pay"#, lower) { return "Amazon Pay" }
+        if matches(#"paytm"#, lower) { return "Paytm wallet" }
+        if matches(#"mobikwik"#, lower) { return "MobiKwik" }
+        if matches(#"phonepe"#, lower) { return "PhonePe wallet" }
+        return "Wallet"
+    }
+
+    static func feeName(_ lower: String) -> String {
+        if matches(#"\binterest\b|finance\s+charge"#, lower) { return matches(#"\bloan\b"#, lower) ? "Loan interest" : "Interest charged" }
+        if matches(#"markup|mark-up|cross[- ]currency|forex"#, lower) { return "Forex markup fee" }
+        if matches(#"cash\s+advance"#, lower) { return "Cash advance fee" }
+        if matches(#"\blate\b"#, lower) { return "Late fee" }
+        if matches(#"annual|joining|renewal|membership"#, lower) { return "Annual fee" }
+        if matches(#"\b[ics]?gst\b"#, lower) { return "GST" }
+        return "Bank charges"
+    }
+
+    static func investmentName(_ lower: String, direction: ParsedAlert.Direction) -> String {
+        if matches(#"sweep|swept"#, lower) { return direction == .debit ? "Sweep to FD" : "Sweep from FD" }
+        if matches(#"\bmatur"#, lower) { return "FD maturity" }
+        if matches(#"\brd\b|recurring\s+deposit"#, lower) { return "Recurring deposit" }
+        if matches(#"\bfd\b|fixed\s+deposit|term\s+deposit"#, lower) { return "Fixed deposit" }
+        if matches(#"\bsip\b|mutual\s+fund|\bmf\b"#, lower) { return "Mutual fund" }
+        return "Investment"
+    }
+
+    // MARK: Counterparty
+
+    /// The other side as the alert writes it: a UPI ID, or the name after "at", "to", "on", "from", "by",
+    /// a bare name after the time ("… 23:58:10 IST SWIGGY"), a NACH payee or "Info:".
+    static func counterparty(in raw: String, direction: ParsedAlert.Direction) -> String? {
+        if let vpa = upiID(in: raw) { return vpa }
+        let stops = #"(?=\s+on\b|\s+ref|\s*\(|\s*\.\s|\s*\.$|\s*,|\s*;|\s+avl|\s+avbl|\s+available\b|\s+via|\s+upi|\s+for\b|\s+info\b|\s+credited|\s+debited|\s+from\b|\s+using\b|\s+thru\b|\s+through\b|\s+at\s+\d|\s+not\s+you|\s+if\b|\s+txn|\s+rrn|\s+tid\b|\s+value\s+date|\s+total\b|\s+bal\b|\s+(?:rs\.?|inr|₹)\s*\d|\s+\d{1,2}[-/]\d|\s+-\s|\s*\n|$)"#
+        let name = #"([A-Za-z0-9&'._\-*# ]{2,80}?)"#
+        if direction == .debit {
+            if let at = firstMatch(#"\bat\s+(?!atm\b|your\b|the\s+atm\b|\d)"# + name + stops, in: raw) { return at }
+            if let to = firstMatch(#"\b(?:to|towards)\s+(?!a/?c\b|ac\b|your\b|vpa\b|card\b|account\b|the\b)(?:beneficiary\s+|payee\s+)?"# + name + stops, in: raw) { return to }
+            let dates = #"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b"#
+            if let on = allMatches(#"\bon\s+(?!your\b|the\b|card\b|a/?c\b|ac\b|account\b|\d|"# + dates + #"|behalf\b|hold\b|net\s*banking|upi\b|imps\b|neft\b|rtgs\b)"# + name + stops, in: raw)
+                .first(where: { !matches(#"\b(?:card|bank|a/?c|account|acct)\b"#, $0) }) { return on }
+            if let ist = firstMatch(#"\bIST\s+(?!on\b|at\b|to\b|via\b|from\b|for\b|is\b)"# + name + stops, in: raw) { return ist }
+            if let payee = firstMatch(#"\b(?:nach|e-?nach|ecs|ach)(?:\s*d)?\s*[-/:]\s*"# + name + stops, in: raw) { return payee }
+        } else {
+            let skip = #"(?!a/?c\b|ac\b|your\b|vpa\b|neft\b|imps\b|rtgs\b|upi\b|chq\b|cheque\b|clg\b|clearing\b|cash\b|transfer\b|nach\b|ecs\b|ach\b|net\s*banking|mobile\b|the\b|auto\b|sweep)"#
+            if let from = firstMatch(#"\bfrom\s+"# + skip + name + stops, in: raw) { return from }
+            if let by = firstMatch(#"\bby\s+"# + skip + name + stops, in: raw) { return by }
+            if let sender = firstMatch(#"([A-Za-z][A-Za-z .]{1,40}?)\s+has\s+sent\s+you"#, in: raw) { return sender }
+        }
+        if let info = firstMatch(#"\binfo[:\s]+([A-Za-z0-9/ \-_@*]+?)(?=\.\s|\.$|,|$)"#, in: raw) { return info }
+        return nil
+    }
+
+    /// The first UPI ID in the alert. Email addresses ("customercare@hdfcbank.com", the bank's own) aren't one.
+    static func upiID(in text: String) -> String? {
+        upiIDs(in: text).first
+    }
+
+    /// Every UPI ID in the alert, in order. Email addresses ("customercare@hdfcbank.com", the bank's own) aren't one.
+    static func upiIDs(in text: String) -> [String] {
+        let bankAddresses: Set<String> = ["customercare", "customer.care", "alerts", "alert", "noreply", "no-reply", "donotreply",
+                                          "info", "support", "care", "service", "services", "feedback", "phishing", "reportphishing",
+                                          "report", "help", "contactus", "estatement", "creditcards", "cards"]
+        return allMatches(#"([a-z0-9._\-]{2,}@[a-z][a-z0-9]+)\b(?!\.[a-z])"#, in: text).filter { id in
+            !bankAddresses.contains(String(id.lowercased().prefix { $0 != "@" }))
+        }
+    }
+
+    /// "NACH-ZERODHA BROKING" → "ZERODHA BROKING": the payment rail written before a payee's name.
+    static func withoutRail(_ text: String) -> String {
+        text.replacingOccurrences(of: #"^(?:nach|e-?nach|ecs|ach(?:\s*d)?|si)\s*[-/:]\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    // MARK: Amount
+
+    /// The payment's amount in rupees and, when it was in another currency, that currency and amount.
+    /// Paise are rounded: rupees are whole numbers across the app.
+    static func amounts(in text: String) -> (rupees: Int, currency: String?, foreign: Double?)? {
+        let lower = text.lowercased()
+        let inr = rupeeAmount(in: lower)
+        if let foreign = foreignAmount(in: lower) {
+            // The forex markup fee that follows a foreign spend is charged in rupees.
+            if let inr, matches(#"markup|mark-up|cross[- ]currency|forex|\bfx\b|conversion\s+(?:fee|charge)|\bdcc\b"#, lower), matches(#"fee|charge"#, lower) {
+                return (inr, nil, nil)
+            }
+            return (inr ?? 0, foreign.code, foreign.value)
+        }
+        if let inr { return (inr, nil, nil) }
+        // No currency at all: "debited for 450.00", "Amt: 450.00".
+        let number = #"([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![\d/:-])"#
+        let bare = firstMatch(#"(?:debited|credited|spent|withdrawn|deducted|charged|paid|received|transferred|sent|डेबिट|क्रेडिट)\s+(?:for|by|with|of)\s+(?:an?\s+)?(?:amount\s+of\s+)?"# + number, in: lower)
+            ?? firstMatch(#"\b(?:amount|amt|txn\s+amt|transaction\s+amount)\s*(?:of|:|-|is)?\s*:?\s*"# + number, in: lower)
+        guard let value = bare.flatMap(money), value > 0 else { return nil }
+        return (value, nil, nil)
+    }
+
+    /// The first rupee amount that isn't a balance, limit or amount due, with any parts added on
+    /// ("Rs 450 + Rs 50 tip" is 500). Reads ₹, Rs, INR and रु before the number, INR or Rs after it,
+    /// and "lakh" or "crore".
+    static func rupeeAmount(in lower: String) -> Int? {
+        let ns = lower as NSString
+        let number = #"([0-9][0-9,]*(?:\.[0-9]+)?)"#
+        let before = matchResults(#"(?:₹|(?<![a-z])(?:rs|inr)\.?|रु\.?|रुपये)\s*"# + number + #"(?:\s*(lakhs?\b|lacs?\b|crores?\b|लाख|करोड़))?"#, in: lower)
+        let after = matchResults(#"(?<![\w.,])"# + number + #"\s*(?:/-)?\s*(?:inr|rs\.?|rupees|रुपये|रु)(?![a-z])"#, in: lower)
+            .filter { match in !before.contains { NSIntersectionRange($0.range, match.range).length > 0 } }
+        let found: [(range: NSRange, value: Double)] = (before + after).compactMap { match in
+            guard let digits = Double(ns.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: "")) else { return nil }
+            var unit: Double = 1
+            if match.numberOfRanges > 2, match.range(at: 2).location != NSNotFound {
+                let word = ns.substring(with: match.range(at: 2))
+                unit = word.hasPrefix("cr") || word == "करोड़" ? 10_000_000 : 100_000
+            }
+            return (match.range, digits * unit)
+        }.sorted { $0.range.location < $1.range.location }
+
+        var previousEnd = 0
+        for (index, item) in found.enumerated() {
+            defer { previousEnd = NSMaxRange(item.range) }
+            let start = max(previousEnd, item.range.location - 24)
+            let lead = ns.substring(with: NSRange(location: start, length: max(0, item.range.location - start)))
+            if matches(#"bal|limit|lmt|outstanding|o/s|\bdue\b|शेष|available|\bavl\b|avbl|credit\s+line"#, lead) { continue }
+            guard item.value >= 0.5 else { continue }
+            var total: Double = item.value
+            var end = NSMaxRange(item.range)
+            for next in found.dropFirst(index + 1) {
+                guard next.range.location >= end else { break }
+                let gap = ns.substring(with: NSRange(location: end, length: next.range.location - end))
+                guard matches(#"^\s*(?:\+|plus)\s*[a-z ]{0,12}$"#, gap) else { break }
+                total += next.value
+                end = NSMaxRange(next.range)
+            }
+            return Int(total.rounded())
+        }
+        return nil
+    }
+
+    /// A foreign-currency amount: "USD 12.99", "12.99 USD", "$12.99". The first one written wins.
+    static func foreignAmount(in lower: String) -> (code: String, value: Double)? {
+        let codes = "usd|eur|gbp|aed|sgd|aud|cad|jpy|chf|thb|myr|hkd|nzd|sar|qar|cny|lkr|npr|idr|zar|bdt|kwd|vnd|krw|sek"
+        let number = #"([0-9][0-9,]*(?:\.[0-9]+)?)"#
+        let symbols: [String: String] = ["us$": "USD", "$": "USD", "€": "EUR", "£": "GBP"]
+        let ns = lower as NSString
+        var found: [(location: Int, code: String, digits: String)] = []
+        for m in matchResults(#"\b("# + codes + #")\s*"# + number, in: lower) {
+            found.append((m.range.location, ns.substring(with: m.range(at: 1)), ns.substring(with: m.range(at: 2))))
+        }
+        for m in matchResults(number + #"\s*("# + codes + #")\b"#, in: lower) {
+            found.append((m.range.location, ns.substring(with: m.range(at: 2)), ns.substring(with: m.range(at: 1))))
+        }
+        for m in matchResults(#"(us\$|\$|€|£)\s*"# + number, in: lower) {
+            found.append((m.range.location, symbols[ns.substring(with: m.range(at: 1))] ?? "USD", ns.substring(with: m.range(at: 2))))
+        }
+        for item in found.sorted(by: { $0.location < $1.location }) {
+            if let value = Double(item.digits.replacingOccurrences(of: ",", with: "")), value > 0 { return (item.code.uppercased(), value) }
         }
         return nil
     }
 
     static func balance(in text: String) -> Int? {
-        firstMatch(#"(?:avl\.?\s*bal(?:ance)?|available\s+bal(?:ance)?|a/c\s+bal(?:ance)?|\bbal(?:ance)?)\s*(?:is|:|-)?\s*(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"#, in: text)
+        firstMatch(#"(?:avl\.?\s*bal(?:ance)?|avbl\.?\s*bal(?:ance)?|available\s+bal(?:ance)?|a/c\s+bal(?:ance)?|\bbal(?:ance)?|(?:उपलब्ध\s*)?शेष(?:\s*राशि)?)\s*(?:is|:|-)?\s*(?:₹|rs\.?|inr|रु\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"#, in: text)
             .flatMap(money)
-    }
-
-    /// Every "XX4821", "a/c **0937", "card ending 7702" in the alert, in order.
-    static func accountDigits(in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: #"(?:a/?c|acct|account|card)\s*(?:no\.?\s*)?(?:ending\s*(?:in|with)?\s*)?[x*•\.]*\s*(\d{4})\b"#, options: [.caseInsensitive]) else { return [] }
-        let ns = text as NSString
-        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
-    }
-
-    static func account(lastFour: String, in ownDigits: [AccountKey: String]) -> AccountKey? {
-        ownDigits.first { $0.value == lastFour }?.key
-    }
-
-    /// Which bank sent the alert, from its name in the text. Short names that are ordinary words ("yes",
-    /// "union") only count next to "bank".
-    static func bankAccount(in lower: String) -> AccountKey? {
-        let names: [(AccountKey, [String])] = [
-            (.hdfc, ["hdfc"]), (.icici, ["icici"]), (.sbi, ["sbi ", "sbi.", "sbi-", "state bank of india", "-sbiinb", "sbiinb"]),
-            (.axis, ["axis bank", "axisbk", "axis bk"]), (.kotak, ["kotak"]), (.bob, ["bank of baroda", "bob ", "barodampay"]),
-            (.pnb, ["pnb", "punjab national"]), (.canara, ["canara"]), (.union, ["union bank"]),
-            (.idfc, ["idfc"]), (.indusind, ["indusind"]), (.yes, ["yes bank", "yesbnk"]),
-        ]
-        return names.first { $0.1.contains(where: lower.contains) }?.0
     }
 
     static func money(_ text: String) -> Int? {
         Double(text.replacingOccurrences(of: ",", with: "")).map { Int($0.rounded()) }
     }
 
+    // MARK: Date
+
+    /// When the alert says the payment happened. Banks write Indian time, so the date and time are read in IST.
+    /// A date with no time is "now" when it's today, else noon that day; a time with no date is today (yesterday
+    /// if that time hasn't come yet). A date more than a day ahead isn't the payment's.
+    static func alertDate(in text: String, now: Date = Date()) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata") ?? .current
+        let lower = text.lowercased()
+        let ns = lower as NSString
+        let monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        let month = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])"#
+        func group(_ match: NSTextCheckingResult, _ index: Int) -> String? {
+            match.range(at: index).location == NSNotFound ? nil : ns.substring(with: match.range(at: index))
+        }
+        func number(_ match: NSTextCheckingResult, _ index: Int) -> Int? { group(match, index).flatMap { Int($0) } }
+        func monthNumber(_ match: NSTextCheckingResult, _ index: Int) -> Int? {
+            group(match, index).flatMap { name in monthNames.firstIndex(of: String(name.prefix(3))).map { $0 + 1 } }
+        }
+        func year(_ match: NSTextCheckingResult, _ index: Int) -> Int? { number(match, index).map { $0 < 100 ? 2000 + $0 : $0 } }
+
+        // Every date written in the alert; the first one wins.
+        var dates: [(location: Int, year: Int?, month: Int, day: Int)] = []
+        for m in matchResults(#"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)"#, in: lower) {
+            if let mo = number(m, 2), let d = number(m, 3) { dates.append((m.range.location, year(m, 1), mo, d)) }
+        }
+        for m in matchResults(#"(?<![\d/.-])(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)(?![-/.]\d)"#, in: lower) {
+            if let d = number(m, 1), let mo = number(m, 2) { dates.append((m.range.location, year(m, 3), mo, d)) }
+        }
+        for m in matchResults(#"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?[-/ ]?"# + month + #"\.?(?:[-/ ,']*(\d{4}|\d{2})(?![\d:]))?"#, in: lower) {
+            if let d = number(m, 1), let mo = monthNumber(m, 2) { dates.append((m.range.location, year(m, 3), mo, d)) }
+        }
+        for m in matchResults(#"\b"# + month + #"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b"#, in: lower) {
+            if let mo = monthNumber(m, 1), let d = number(m, 2) { dates.append((m.range.location, year(m, 3), mo, d)) }
+        }
+        var time: (hour: Int, minute: Int, second: Int)?
+        if let m = matchResults(#"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(am|pm)\b)?"#, in: lower).first,
+           var hour = number(m, 1), let minute = number(m, 2) {
+            if let half = group(m, 4) { hour = hour % 12 + (half == "pm" ? 12 : 0) }
+            time = (hour, minute, number(m, 3) ?? 0)
+        }
+        let ahead: TimeInterval = 36 * 3600
+
+        func make(_ y: Int, _ mo: Int, _ d: Int) -> Date? {
+            guard (1...12).contains(mo), (1...31).contains(d) else { return nil }
+            let parts = DateComponents(year: y, month: mo, day: d, hour: time?.hour ?? 12, minute: time?.minute ?? 0, second: time?.second ?? 0)
+            guard let date = calendar.date(from: parts) else { return nil }
+            let back = calendar.dateComponents([.year, .month, .day], from: date)
+            return back.year == y && back.month == mo && back.day == d ? date : nil
+        }
+        let thisYear = calendar.component(.year, from: now)
+        for found in dates.sorted(by: { $0.location < $1.location }) {
+            guard var date = make(found.year ?? thisYear, found.month, found.day) else { continue }
+            // "on 02DEC" with no year: the most recent 2 December.
+            if found.year == nil, date > now.addingTimeInterval(ahead), let earlier = make(thisYear - 1, found.month, found.day) { date = earlier }
+            if date > now.addingTimeInterval(ahead) { return nil }
+            if time == nil && calendar.isDate(date, inSameDayAs: now) { return now }
+            return min(date, now)
+        }
+        if let time {
+            var parts = calendar.dateComponents([.year, .month, .day], from: now)
+            parts.hour = time.hour
+            parts.minute = time.minute
+            parts.second = time.second
+            guard var date = calendar.date(from: parts) else { return nil }
+            if date > now.addingTimeInterval(300) { date = calendar.date(byAdding: .day, value: -1, to: date) ?? date }
+            return date
+        }
+        return nil
+    }
+
+    // MARK: Regex helpers
+
+    static func matches(_ pattern: String, _ text: String) -> Bool {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Where the first of these plain words appears.
     static func firstIndex(of words: [String], in lower: String) -> Int? {
         words.compactMap { lower.range(of: $0).map { lower.distance(from: lower.startIndex, to: $0.lowerBound) } }.min()
+    }
+
+    /// Where the first match of a pattern starts.
+    static func firstLocation(_ pattern: String, in text: String) -> Int? {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]).map { text.distance(from: text.startIndex, to: $0.lowerBound) }
+    }
+
+    static func matchResults(_ pattern: String, in text: String) -> [NSTextCheckingResult] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        return regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))
+    }
+
+    /// The first capture group of every match.
+    static func allMatches(_ pattern: String, in text: String) -> [String] {
+        let ns = text as NSString
+        return matchResults(pattern, in: text).compactMap { match in
+            guard match.numberOfRanges > 1, match.range(at: 1).location != NSNotFound else { return nil }
+            return ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+        }
     }
 
     static func firstMatch(_ pattern: String, in text: String) -> String? {
@@ -232,84 +620,5 @@ enum AlertParser {
         let range = match.range(at: 1)
         guard range.location != NSNotFound else { return nil }
         return ns.substring(with: range).trimmingCharacters(in: .whitespaces)
-    }
-}
-
-/// Turns "UPI/P2M/431298/SWIGGY", "swiggy.order@icici" or "AMZN MKTP IN" into a name people recognise.
-enum MerchantNames {
-    /// Known merchants: a squashed-down key that appears in alerts, the display name, and a category.
-    private static let known: [(key: String, name: String, category: Category)] = [
-        ("swiggyinstamart", "Swiggy Instamart", .groceries), ("instamart", "Swiggy Instamart", .groceries),
-        ("swiggy", "Swiggy", .food), ("zomato", "Zomato", .food), ("eatsure", "EatSure", .food),
-        ("zepto", "Zepto", .groceries), ("blinkit", "Blinkit", .groceries), ("grofers", "Blinkit", .groceries),
-        ("bigbasket", "Big Basket", .groceries), ("bbnow", "Big Basket", .groceries), ("dmart", "DMart", .groceries),
-        ("jiomart", "JioMart", .groceries),
-        ("uber", "Uber", .travel), ("olacabs", "Ola", .travel), ("ola", "Ola", .travel), ("rapido", "Rapido", .travel),
-        ("irctc", "IRCTC", .travel), ("indigo", "IndiGo", .travel), ("makemytrip", "MakeMyTrip", .travel),
-        ("redbus", "redBus", .travel), ("metro", "Metro", .travel), ("fastag", "FASTag", .travel),
-        ("shell", "Shell", .fuel), ("hpcl", "HP Petrol", .fuel), ("iocl", "Indian Oil", .fuel),
-        ("indianoil", "Indian Oil", .fuel), ("bpcl", "BPCL", .fuel),
-        ("amazonpay", "Amazon", .shopping), ("amzn", "Amazon", .shopping), ("amazon", "Amazon", .shopping),
-        ("flipkart", "Flipkart", .shopping), ("myntra", "Myntra", .shopping), ("ajio", "AJIO", .shopping),
-        ("nykaa", "Nykaa", .shopping), ("croma", "Croma", .shopping), ("decathlon", "Decathlon", .shopping),
-        ("bescom", "BESCOM", .bills), ("jio", "Jio", .bills), ("airtel", "Airtel", .bills), ("actfibernet", "ACT Fibernet", .bills),
-        ("tatapower", "Tata Power", .bills), ("bwssb", "BWSSB", .bills),
-        ("netflix", "Netflix", .fun), ("spotify", "Spotify", .fun), ("bookmyshow", "BookMyShow", .fun),
-        ("pvr", "PVR Cinemas", .fun), ("inox", "INOX", .fun), ("hotstar", "Disney+ Hotstar", .fun),
-        ("starbucks", "Starbucks", .food), ("thirdwave", "Third Wave Coffee", .food), ("chaipoint", "Chai Point", .food),
-        ("bluetokai", "Blue Tokai", .food), ("dominos", "Domino's", .food), ("mcdonald", "McDonald's", .food),
-        ("barbeque", "Barbeque Nation", .food),
-        ("apollo", "Apollo Pharmacy", .health), ("pharmeasy", "PharmEasy", .health), ("1mg", "Tata 1mg", .health),
-        ("cultfit", "Cult.fit", .health), ("practo", "Practo", .health),
-        ("toit", "Toit", .drinks),
-        ("oyo", "OYO", .stay), ("airbnb", "Airbnb", .stay),
-        ("archies", "Archies", .gifts), ("fnp", "Ferns N Petals", .gifts),
-    ]
-
-    /// Lowercase letters and digits only, for matching.
-    static func key(_ text: String) -> String {
-        text.lowercased().filter { $0.isLetter || $0.isNumber }
-    }
-
-    /// The known merchant in some text. Short keys ("ola", "jio", "pvr") must be a whole word,
-    /// so "Coca Cola" isn't read as Ola.
-    private static func lookup(_ text: String) -> (key: String, name: String, category: Category)? {
-        let squashed = key(text)
-        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return known.first { entry in
-            entry.key.count <= 4 ? words.contains(entry.key) : squashed.contains(entry.key)
-        }
-    }
-
-    static func clean(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // "UPI/P2M/431298/SWIGGY" or "UPI-SWIGGY-431298": keep the most name-like piece.
-        if text.contains("/") || text.uppercased().hasPrefix("UPI-") {
-            let pieces = text.split(whereSeparator: { $0 == "/" || $0 == "-" }).map(String.init)
-            let skip: Set<String> = ["upi", "p2m", "p2a", "imps", "neft", "rtgs", "pos", "ecom"]
-            text = pieces.filter { piece in
-                piece.rangeOfCharacter(from: .letters) != nil && !skip.contains(piece.lowercased())
-            }.max { $0.count < $1.count } ?? text
-        }
-        if let match = lookup(text) { return match.name }
-        // A VPA: the part before @, unless it's just a phone number.
-        if let at = text.firstIndex(of: "@") {
-            let handle = String(text[..<at])
-            if handle.allSatisfy({ $0.isNumber }) { return "UPI payment" }
-            text = handle
-        }
-        let words = text
-            .replacingOccurrences(of: #"[._\-*]+"#, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"\b(pvt|ltd|private|limited|india|in|mktp|payments?)\b"#, with: "", options: [.regularExpression, .caseInsensitive])
-            .split(separator: " ")
-            .filter { !$0.allSatisfy(\.isNumber) }
-            .map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }
-        let name = words.joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? "UPI payment" : name
-    }
-
-    /// A best guess at the category for a cleaned-up name, if it's a merchant we know.
-    static func category(for name: String) -> Category? {
-        lookup(name)?.category
     }
 }

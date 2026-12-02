@@ -20,7 +20,11 @@ final class Notifications: NSObject {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
             status = await center.notificationSettings().authorizationStatus
         }
-        guard status == .authorized || status == .provisional else { return }
+        guard status == .authorized || status == .provisional else {
+            Log.push.info("Notifications not allowed (status \(status.rawValue, privacy: .public)): not registering for push")
+            return
+        }
+        Log.push.debug("Registering for push")
         UIApplication.shared.registerForRemoteNotifications()
         scheduleWeeklyRecap()
     }
@@ -33,7 +37,15 @@ final class Notifications: NSObject {
         #else
         let environment = "production"
         #endif
-        Task { _ = try? await APIClient.shared.send("POST", "/v1/devices", ["token": hex, "environment": environment]) }
+        // The token itself is never logged.
+        Task {
+            do {
+                try await APIClient.shared.send("POST", "/v1/devices", ["token": hex, "environment": environment])
+                Log.push.info("Push token sent to the server (\(environment, privacy: .public))")
+            } catch {
+                Log.push.error("Couldn't send the push token: \((error as? APIError)?.status ?? 0, privacy: .public)")
+            }
+        }
     }
 
     // MARK: Posted by the phone
@@ -89,6 +101,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        print("[push] not registered: \(error.localizedDescription)")
+        Log.push.error("Not registered for push: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
     }
 }

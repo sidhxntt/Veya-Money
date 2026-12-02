@@ -22,12 +22,11 @@ const schema = z.object({
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().default(15 * 60),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(60),
 
-  /** console = print codes to the log (local dev); msg91 = send real SMS. */
-  OTP_PROVIDER: z.enum(['console', 'msg91']).default('console'),
-  /** A fixed code accepted outside production, so the simulator can sign in without SMS. */
-  OTP_DEV_CODE: z.string().regex(/^\d{6}$/).optional(),
-  MSG91_AUTH_KEY: z.string().optional(),
-  MSG91_TEMPLATE_ID: z.string().optional(),
+  /**
+   * `POST /v1/auth/dev`: sign in as a phone number (or the demo account) with no check at all, for the
+   * simulator and the tests. Defaults to on outside production and off in production, where it's refused.
+   */
+  DEV_SIGN_IN: bool.optional(),
 
   APPLE_BUNDLE_ID: z.string().default('in.veyastudio.veyamoney'),
   /** Your Apple Developer team id. Used for Sign in with Apple's client secret and the app-links file. */
@@ -83,7 +82,16 @@ const schema = z.object({
 
   /** Bearer token for /admin (failed jobs, user lookup). Unset: /admin doesn't exist. */
   ADMIN_TOKEN: z.string().min(32, 'ADMIN_TOKEN must be at least 32 characters').optional(),
-});
+
+  /** Sentry error reports for the API and the worker. Unset: Sentry stays off. */
+  SENTRY_DSN: z.string().url().optional(),
+  /** Defaults to NODE_ENV. */
+  SENTRY_ENVIRONMENT: z.string().optional(),
+  /** Defaults to GIT_SHA or RELEASE when either is set. */
+  SENTRY_RELEASE: z.string().optional(),
+  /** Share of requests traced (0 to 1). 0: errors only, which keeps it cheap. */
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
+}).transform((c) => ({ ...c, DEV_SIGN_IN: c.DEV_SIGN_IN ?? c.NODE_ENV !== 'production' }));
 
 // Treat `FOO=` as unset, so an empty line in .env or compose doesn't fail validation.
 const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== ''));
@@ -102,7 +110,7 @@ export function productionProblems(c: typeof config): string[] {
   const problems: string[] = [];
   if (/dev-only|change-me|0123456789abcdef/i.test(c.JWT_SECRET)) problems.push('JWT_SECRET is the development example: make a new one (openssl rand -hex 32)');
   if (c.CORS_ORIGIN.split(',').some((o) => o.trim() === '*')) problems.push('CORS_ORIGIN is "*": list the origins, or leave it empty');
-  if (c.OTP_DEV_CODE) problems.push('OTP_DEV_CODE is set: remove it');
+  if (c.DEV_SIGN_IN) problems.push('DEV_SIGN_IN is on: set it to false (it signs anyone in without a check)');
   if (c.S3_ACCESS_KEY === 'veyamoney' || c.S3_SECRET_KEY === 'veyamoney-secret') problems.push('S3 keys are the local storage ones');
   return problems;
 }

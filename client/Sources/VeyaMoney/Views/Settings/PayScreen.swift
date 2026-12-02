@@ -379,12 +379,20 @@ struct PayScreen: View {
     var body: some View {
         GeometryReader { geo in
             let fit = min(geo.size.width / PayEngine.w, geo.size.height / PayEngine.h)
-            TimelineView(.animation) { timeline in
-                let now = timeline.date.timeIntervalSinceReferenceDate
-                let _ = advance(now)
-                screen(now)
+            // The ground under the blob, and what shows once it lands, follow the screen's state, not the
+            // clock: they're laid out once, under and over what the timeline redraws (the same order as before).
+            ZStack(alignment: .topLeading) {
+                under(busy: phase != .compose)
+                TimelineView(.animation) { timeline in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    let _ = advance(now)
+                    screen(now)
+                }
+                after(landed: phase == .landed)
+                goDisc(landed: phase == .landed)
             }
-            .frame(width: PayEngine.w, height: PayEngine.h)
+            .frame(width: PayEngine.w, height: PayEngine.h, alignment: .topLeading)
+            .clipped()
             .scaleEffect(fit)
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -439,8 +447,6 @@ struct PayScreen: View {
         let busy = phase != .compose
         let landed = phase == .landed
         return ZStack(alignment: .topLeading) {
-            under(busy: busy)
-
             // the blob, and the colour it becomes
             Canvas { ctx, _ in
                 _ = now
@@ -478,10 +484,6 @@ struct PayScreen: View {
             whoLabel(busy: busy)
 
             amountView
-
-            after(landed: landed)
-
-            goDisc(landed: landed)
         }
         .frame(width: PayEngine.w, height: PayEngine.h, alignment: .topLeading)
         .clipped()
@@ -695,7 +697,7 @@ struct PayScreen: View {
                 .landing(landed, delay: 0)
 
             Group {
-                if mode == .ask, !store.settings.upi.isEmpty, let qr = QRCode.image(for: myLink) {
+                if mode == .ask, !store.settings.mainUPI.isEmpty, let qr = QRCode.image(for: myLink) {
                     Image(uiImage: qr)
                         .interpolation(.none)
                         .resizable()
@@ -745,7 +747,7 @@ struct PayScreen: View {
         var c = URLComponents()
         c.scheme = "upi"
         c.host = "pay"
-        c.queryItems = [URLQueryItem(name: "pa", value: store.settings.upi),
+        c.queryItems = [URLQueryItem(name: "pa", value: store.settings.mainUPI),
                         URLQueryItem(name: "pn", value: store.settings.name),
                         URLQueryItem(name: "am", value: String(amount)),
                         URLQueryItem(name: "cu", value: "INR")]
@@ -769,7 +771,7 @@ struct PayScreen: View {
                 .font(.system(size: 13.5).monospacedDigit())
                 .foregroundStyle(tone)
                 .padding(.top, 7)
-            } else if store.settings.upi.isEmpty {
+            } else if store.settings.mainUPI.isEmpty {
                 Text("add your upi id first")
                     .font(.system(size: 23, weight: .medium)).tracking(-0.8)
                 Text("in edit profile, then they can scan to pay you")
@@ -780,13 +782,13 @@ struct PayScreen: View {
                 Text("\(short) scans it in any upi app, or pays your id")
                     .font(.system(size: 13.5)).foregroundStyle(Color(hex: 0xA2A2AA))
                 Button {
-                    UIPasteboard.general.string = store.settings.upi
+                    UIPasteboard.general.string = store.settings.mainUPI
                     aside = "copied"
                     Blip.shared.play([.init(f: 1320, d: 0.04, g: 0.03)])
                 } label: {
                     HStack(spacing: 7) {
                         PayMark().fill(tone).frame(width: 16, height: 12)
-                        Text(store.settings.upi)
+                        Text(store.settings.mainUPI)
                         Text(aside == "copied" ? "copied" : "copy")
                             .foregroundStyle(Color(hex: 0xA2A2AA))
                     }
@@ -795,7 +797,7 @@ struct PayScreen: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 7)
-                .accessibilityLabel("Copy your UPI ID, \(store.settings.upi)")
+                .accessibilityLabel("Copy your UPI ID, \(store.settings.mainUPI)")
             }
         }
         .foregroundStyle(paper)

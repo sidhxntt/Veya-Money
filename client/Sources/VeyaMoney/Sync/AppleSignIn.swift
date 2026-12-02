@@ -48,6 +48,7 @@ extension AppleSignIn: ASAuthorizationControllerDelegate {
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
         guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
               let token = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) }) else {
+            Log.auth.error("Apple returned no identity token")
             finish(.failure(AppleSignInError()))
             return
         }
@@ -58,8 +59,11 @@ extension AppleSignIn: ASAuthorizationControllerDelegate {
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         if (error as? ASAuthorizationError)?.code == .canceled {
+            Log.auth.info("Sign in with Apple closed")
             finish(.failure(CancellationError()))
         } else {
+            let code = (error as NSError).code
+            Log.auth.error("Sign in with Apple failed (\((error as NSError).domain, privacy: .public) \(code, privacy: .public))")
             finish(.failure(AppleSignInError()))
         }
     }

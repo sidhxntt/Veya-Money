@@ -8,11 +8,9 @@ import { mergeAccounts } from '../services/merge.js';
 import { forgetSessions } from '../lib/sessionCache.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import { normalisePhone } from '../lib/phone.js';
 import { deletePrefix } from '../lib/s3.js';
 import { seal, unseal } from '../lib/seal.js';
 import { passOwnership } from '../services/groups.js';
-import { checkOtp, requestOtp } from '../services/otp.js';
 import { authLimiter } from '../middleware/rateLimit.js';
 import { UPI_PATTERN } from './upi.js';
 import { body } from '../lib/validate.js';
@@ -23,8 +21,6 @@ export const meRouter = Router();
 export const publicUser = (u: User) => ({
   id: u.id, phone: u.phone, name: u.name, upi: u.upi, gender: u.gender, birthYear: u.birthYear, email: u.email,
   hasApple: Boolean(u.appleSub), hasGoogle: Boolean(u.googleSub),
-  /** No verified number on the account. A phone number is optional; the app can offer to add one, never require it. */
-  needsPhone: !u.phone,
   createdAt: u.createdAt,
 });
 
@@ -59,35 +55,10 @@ meRouter.patch('/', async (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
-// ---------------------------------------------------------------- phone number (optional)
-
-/** Add (or change) your phone number: send a code to it first. */
-meRouter.post('/phone/request', authLimiter, async (req, res) => {
-  const { phone } = body(req, z.object({ phone: z.string() }));
-  const normalised = normalisePhone(phone);
-  const owner = await prisma.user.findUnique({ where: { phone: normalised }, select: { id: true } });
-  if (owner && owner.id !== me(req)) throw phoneInUse();
-  res.json(await requestOtp(normalised));
-});
-
-/** Confirm the code and put the number on your account (and in every group you're in). */
-meRouter.post('/phone/verify', authLimiter, async (req, res) => {
-  const input = body(req, z.object({ phone: z.string(), code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') }));
-  const phone = normalisePhone(input.phone);
-  const owner = await prisma.user.findUnique({ where: { phone }, select: { id: true } });
-  if (owner && owner.id !== me(req)) throw phoneInUse();
-  await checkOtp(phone, input.code);
-  const user = await prisma.user.update({ where: { id: me(req) }, data: { phone } });
-  await prisma.$executeRaw`
-    UPDATE group_members SET phone = ${phone}, seq = nextval('group_seq'), updated_at = now()
-    WHERE user_id = ${user.id}::uuid AND left_at IS NULL`;
-  res.json({ user: publicUser(user) });
-});
-
 // ---------------------------------------------------------------- link Sign in with Apple
 
 /**
- * Attaches Sign in with Apple to the account you're signed in to (say you signed up with your number),
+ * Attaches Sign in with Apple to the account you're signed in to (say you signed up with Google),
  * so "Continue with Apple" opens this account instead of making a second, empty one.
  */
 meRouter.post('/link/apple', authLimiter, async (req, res) => {
@@ -135,11 +106,6 @@ meRouter.post('/link/google', authLimiter, async (req, res) => {
 
 /** Linking a sign-in that has its own account: the app can offer to merge (send the same token with `merge: true`). */
 const inUse = (code: string, message: string) => new HttpError(409, code, message, { canMerge: true });
-
-// TODO(account-merge): when the number is on another account (say they first signed up by phone on an
-// old iPhone, then used Apple here), offer to merge the two instead of refusing.
-const phoneInUse = () =>
-  new HttpError(409, 'phone_in_use', 'This number is already on another Veya Money account. Sign in with your number instead.');
 
 // ---------------------------------------------------------------- delete
 

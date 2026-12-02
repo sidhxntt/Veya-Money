@@ -98,7 +98,8 @@ struct LoggerHomeView: View {
 
     private var topBar: some View {
         let s = store.settings
-        let live = s.smsCapture || s.applePayCapture || s.screenshotCapture
+        // "Live" only once something has come through on this iPhone: the app can't see Shortcuts.
+        let state = AutoLogState(s, seen: CaptureLog.shared.seen)
         return HStack(spacing: 10) {
             // The tab's heading, lined up with the figure under it.
             TabHeading(title: "Home", leading: 8)
@@ -109,18 +110,13 @@ struct LoggerHomeView: View {
             Button {
                 store.push(.settingsAutoLogging)
             } label: {
-                HStack(spacing: 7) {
-                    TillPulseDot(on: live)
-                    Text(live ? "Live" : "Paused")
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Till.ink2)
-                .padding(.horizontal, 4)
-                .frame(height: 44)
-                .contentShape(Rectangle())
+                livePill(state)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(TillPress())
-            .accessibilityLabel(live ? "Payments log themselves. Auto-logging settings" : "Auto-logging is off. Settings")
+            .accessibilityLabel(state == .live ? "Payments log themselves. Auto-logging settings"
+                                : state == .setUp ? "Set up auto-logging" : "Auto-logging is off. Settings")
 
             // Your memoji (or initials if you haven't picked one) opens Profile, where Wren lives.
             Button {
@@ -135,6 +131,31 @@ struct LoggerHomeView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
+    }
+
+    /// Auto-logging at a glance: a white "Set up" pill until something has come through, then a live dot.
+    @ViewBuilder
+    private func livePill(_ state: AutoLogState) -> some View {
+        switch state {
+        case .setUp:
+            HStack(spacing: 5) {
+                Text("Set up")
+                Image(systemName: "arrow.right").font(.system(size: 11, weight: .bold))
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Till.ground)
+            .padding(.horizontal, 13)
+            .frame(height: 30)
+            .background(Capsule().fill(Till.ink))
+        case .live, .paused:
+            HStack(spacing: 7) {
+                TillPulseDot(on: state == .live)
+                Text(state == .live ? "Live" : "Paused")
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Till.ink2)
+            .padding(.horizontal, 4)
+        }
     }
 
     private var hero: some View {
@@ -162,6 +183,24 @@ struct LoggerHomeView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .padding(.top, 6)
+            // Caught payments aren't in the total until you decide on them: say how much is waiting.
+            let waiting = store.reviewSpend
+            if waiting.count > 0 {
+                Button {
+                    store.push(.review)
+                } label: {
+                    Text("Not yet counted: \(store.inr(waiting.amount)) in To review (\(waiting.count))")
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Till.ink2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TillPress())
+                .padding(.top, 4)
+                .accessibilityHint("Opens To review")
+            }
         }
         .padding(.horizontal, 24)
     }
@@ -723,9 +762,10 @@ private struct LoggerEmptyState: View {
         }
     }
 
-    /// The three ways payments log themselves, with whether each is on.
+    /// The three ways payments log themselves, with whether each is on and has come through yet.
     private var sources: some View {
         let s = store.settings
+        let seen = CaptureLog.shared.seen
         return Button {
             store.push(.settingsAutoLogging)
         } label: {
@@ -736,19 +776,19 @@ private struct LoggerEmptyState: View {
                     Text("Set up").font(.system(size: 13, weight: .semibold)).foregroundStyle(Till.toneColor)
                 }
                 HStack(spacing: 8) {
-                    source("message.fill", "Bank SMS", s.smsCapture)
-                    source("wave.3.right", "Apple Pay", s.applePayCapture)
-                    source("photo", "Screenshots", s.screenshotCapture)
+                    source("message.fill", "Bank SMS", s.smsCapture, AutoLogState.Way.sms.delivered(seen))
+                    source("envelope.fill", "Email", s.emailCapture, AutoLogState.Way.email.delivered(seen))
+                    source("photo", "Screenshots", s.screenshotCapture, AutoLogState.Way.screenshot.delivered(seen))
                 }
             }
             .padding(.top, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(TillPress(scale: 0.98))
-        .accessibilityLabel("Logs itself from bank SMS, Apple Pay and screenshots. Set up")
+        .accessibilityLabel("Logs itself from bank SMS, alert emails and screenshots. Set up")
     }
 
-    private func source(_ symbol: String, _ label: String, _ on: Bool) -> some View {
+    private func source(_ symbol: String, _ label: String, _ on: Bool, _ working: Bool) -> some View {
         VStack(spacing: 6) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
@@ -756,7 +796,9 @@ private struct LoggerEmptyState: View {
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(on ? Till.toneColor : .white.opacity(0.08)))
             Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(Till.ink).lineLimit(1).minimumScaleFactor(0.85)
-            Text(on ? "On" : "Off").font(.system(size: 10, weight: .medium)).foregroundStyle(on ? Till.good : Till.ink3)
+            Text(!on ? "Off" : working ? "Working" : "Not seen yet")
+                .font(.system(size: 10, weight: .medium)).foregroundStyle(on && working ? Till.good : Till.ink3)
+                .lineLimit(1).minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity)
     }

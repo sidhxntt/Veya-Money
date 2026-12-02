@@ -1,6 +1,6 @@
 # Veya Money backend
 
-The API behind the Veya Money iOS app. It handles accounts (Sign in with Apple and Google; phone OTP stays for the demo account and possible later use), sync of your personal data across devices, shared groups (expenses, splits, balances, settle-ups and invites), push notifications, receipt uploads and Wren.
+The API behind the Veya Money iOS app. It handles accounts (Sign in with Apple and Google), sync of your personal data across devices, shared groups (expenses, splits, balances, settle-ups and invites), push notifications, receipt uploads and Wren.
 
 **What's left** (keys you need to add, the app wiring, going live) is all in [TODO.md](TODO.md).
 
@@ -11,7 +11,7 @@ Stack: Node 22, Express 5, TypeScript, Prisma 7 and Postgres 16. BullMQ on Redis
 Most of the product runs on the phone. The iOS app is about 30,000 lines of Swift; this backend is about 2,000 lines of TypeScript (Nov 2026).
 
 **On the phone:**
-- Reading money: SMS, Apple Pay and screenshot parsing, categories, rules, the review queue.
+- Reading money: SMS, email and screenshot parsing, categories, rules, the review queue.
 - All money-plan maths: safe to spend, buckets, the 10 plan styles, goal schedules, debt payoff, sinking funds.
 - The Invest tab's risk profile and asset split.
 - Insights, statements, and how splits and balances are shown.
@@ -41,7 +41,7 @@ You only need Docker Desktop.
 ```sh
 cd server
 make up        # builds, migrates, seeds, starts everything
-make logs      # API + worker logs (OTP codes are printed here)
+make logs      # API + worker logs
 ```
 
 | What | Where |
@@ -52,7 +52,7 @@ make logs      # API + worker logs (OTP codes are printed here)
 | Redis | localhost:6379 |
 | Adminer (`make tools`) | http://localhost:8080 |
 
-To open the demo account from a debug build, tap **Use the demo account** on the sign-in screen: it signs in as **+91 98765 43210** with code **123456** (`OTP_DEV_CODE`; any number works with it outside production). The app itself only offers Apple and Google.
+To open the demo account from a debug build, tap **Use the demo account** on the sign-in screen. It calls `POST /v1/auth/dev`, the development sign-in (below), which only exists outside production. From a terminal: `curl -X POST localhost:3000/v1/auth/dev`. The app itself only offers Apple and Google.
 
 The seed gives the demo account everything the app shows: about 100 payments across five months, bills, subscriptions, budgets, goals, rules, the money plan, contacts and ten shared groups. It lives in `prisma/seed-data.json` (money in paise, ids as the app made them). To change the demo data, change it in the app, then `make seed-export` writes the account back to that file. `make reset` brings it back to the file.
 
@@ -67,7 +67,7 @@ Other commands are listed by `make help`: `make test`, `make migration name=…`
 - **worker** runs BullMQ jobs:
   - `push` sends through APNs. Without APNs keys it only logs the push.
   - `reminders` runs daily at 09:00 IST and pushes for unpaid bills and EMIs due today or in 3 days.
-  - `cleanup` runs daily at 03:30 IST. It deletes sign-in codes a day after they expire, `Idempotency-Key` replies after 24 hours, expired sessions, and invites a week after they expire.
+  - `cleanup` runs daily at 03:30 IST. It deletes `Idempotency-Key` replies after 24 hours, expired sessions, and invites a week after they expire.
 - **postgres**, **redis**, **storage** (RustFS, a local S3; plus **storage-init**, which makes the `veyamoney-receipts` bucket).
 
 ## Conventions
@@ -86,20 +86,17 @@ Other commands are listed by `make help`: `make test`, `make migration name=…`
 All `/v1` routes except `/v1/auth/*` need a bearer token.
 
 **Auth**
-- `POST /v1/auth/otp/request` `{phone}`: sends a code. Limit: 5 per hour per number.
-- `POST /v1/auth/otp/verify` `{phone, code, name?, deviceName?}` → `{accessToken, refreshToken, expiresIn, user, isNew}`
-- `POST /v1/auth/apple` `{identityToken, authorizationCode?, nonce, name?}`: same response. The nonce is required unless `APPLE_REQUIRE_NONCE=false`.
+- `POST /v1/auth/apple` `{identityToken, authorizationCode?, nonce, name?, deviceName?}` → `{accessToken, refreshToken, expiresIn, user, isNew}`. The nonce is required unless `APPLE_REQUIRE_NONCE=false`.
   - `nonce` is the raw value whose SHA-256 the app put in the Apple request.
   - `authorizationCode` is swapped for Apple's refresh token (kept encrypted) so it can be revoked on delete.
 - `POST /v1/auth/google` `{idToken, nonce?, deviceName?}`: same response. Needs `GOOGLE_CLIENT_IDS`. With `nonce`, the token must carry the same one.
-- A phone number is optional. `user.needsPhone` is true while the account has none; the app may offer to add one but never has to.
+- `POST /v1/auth/dev` `{phone?, name?, deviceName?}`: **development only**, same response. Signs in as the account with that number (made if there isn't one), or as the seeded demo account with no number. There's no check, so it only exists when `NODE_ENV` isn't `production` and `DEV_SIGN_IN` is on (the default outside production); otherwise it's a 404 like any unknown route, and the API won't start in production with `DEV_SIGN_IN` on. It logs the user id, never the number. The tests sign in through it.
 - `POST /v1/auth/refresh` `{refreshToken}` → a new pair.
 - `POST /v1/auth/logout` `{deviceToken?}`
 
 **Me**
 - `GET /v1/me`
 - `PATCH /v1/me` `{name?, upi?, gender?}`: name and UPI are copied into every group you're in.
-- `POST /v1/me/phone/request` `{phone}`, then `POST /v1/me/phone/verify` `{phone, code}`: adds a verified number (optional). A number already on another account gets `409 phone_in_use`.
 - `POST /v1/me/link/apple` `{identityToken, authorizationCode?, nonce}`: attaches Sign in with Apple to this account, so "Continue with Apple" opens it. An Apple Account that already has its own account gets `409 apple_in_use` (`details.canMerge`); send the same request with `merge: true` to merge that account into this one: its records (this account's win where both have one), group memberships, devices, receipt photos and sign-ins move over, and it's deleted. Refused with `409 merge_shared_group` while both accounts are in the same group.
 - `POST /v1/me/link/google` `{idToken, nonce?}`: the same for Google (`409 google_in_use`, `merge: true` to merge). Saves Google's email if the account has none.
 - `DELETE /v1/me`: deletes the account, its receipt photos, and revokes Sign in with Apple.
@@ -230,18 +227,33 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
 - **Live**: Grafana Cloud. `ops/grafana-cloud/config.alloy` runs Grafana Alloy next to the API and worker to send the
   same metrics and logs; its header lists the environment variables. Import
   `ops/observability/grafana/dashboards/veyamoney.json` into Grafana Cloud for the same dashboard.
+- **Alerts**: `make observe` loads Grafana-managed rules from `ops/observability/grafana/provisioning/alerting/`
+  (Alerting › Alert rules, folder "Veya Money"): 5xx share over 1%, p95 over 1 s (Wren left out), failing jobs,
+  failed jobs waiting, requests waiting for a Postgres connection, Wren errors, API or worker down, event loop lag.
+  Each says what to look at. Locally they notify no one (an email placeholder, no SMTP). For Grafana Cloud,
+  `ops/grafana-cloud/alert-rules.yaml` has the same rules in Prometheus format: Alerting › Alert rules › More ›
+  Import to Grafana-managed rules (or `mimirtool rules load`, see the file's header), then add a contact point.
+  Uptime: Grafana Cloud › Testing & synthetics › Synthetics › add an HTTP check on `https://<api>/health` every
+  minute (it answers 503 when Postgres or Redis is down).
+- **Errors** (Sentry, `@sentry/node`): off until `SENTRY_DSN` is set (also `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`,
+  `SENTRY_TRACES_SAMPLE_RATE`, default 0 = errors only). `src/instrument.ts` and `src/worker/instrument.ts` load
+  first (`node --import`, in the npm scripts and the Dockerfile). The API reports 5xx only (not 4xx), tagged with the
+  request id, route pattern and user id; the worker reports jobs that ran out of retries (queue, job name,
+  attempts). `src/lib/sentry.ts` strips bodies, headers, cookies, query strings and Prisma's query arguments, and
+  collects no PII; both processes flush on shutdown.
 
 ## Production
 
 `make image` builds the `prod` image (compiled JS, runtime deps only, runs as `node`). Run the `migrate` target of the same Dockerfile before each release.
 
 Set:
-- `NODE_ENV=production`. The API refuses to start with the development `JWT_SECRET`, `CORS_ORIGIN=*`, an
-  `OTP_DEV_CODE`, or the local storage keys.
+- `NODE_ENV=production`. The API refuses to start with the development `JWT_SECRET`, `CORS_ORIGIN=*`,
+  `DEV_SIGN_IN` on (leave it unset or `false`), or the local storage keys.
 - a real `JWT_SECRET` (`openssl rand -hex 32`) and an `ADMIN_TOKEN` (the same way) if you want /admin
 - real S3 in ap-south-1 (leave `S3_ENDPOINT` unset)
 - the Apple keys (Sign in with Apple, APNs), `GOOGLE_CLIENT_IDS`, `ANTHROPIC_API_KEY`, `APP_LINK_DOMAIN`, `APP_STORE_URL`
 - `DB_POOL_SIZE` to suit the database plan (the API and the worker each keep a pool)
 - leave `CORS_ORIGIN` empty (the app doesn't need it)
 
-Run `node dist/worker/index.js` as a second process (health check off).
+Run `node --import ./dist/worker/instrument.js dist/worker/index.js` as a second process (health check off).
+Set `SENTRY_DSN` (and `GIT_SHA` or `SENTRY_RELEASE`) on both for error reports.

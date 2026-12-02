@@ -43,13 +43,14 @@ private extension AppStore {
 /// How a payment was made, for "How you paid".
 private enum PaidWith: String, CaseIterable {
     case upi = "UPI & bank"
-    case card = "Card & Apple Pay"
+    case card = "Card"
     case cash = "Cash"
     case group = "Others paid first"
 
     static func of(_ source: String) -> PaidWith {
         switch source {
-        case "Apple Pay", "Card": return .card
+        // "Apple Pay": a card tap an older version logged.
+        case "Card", "Apple Pay": return .card
         case "Cash": return .cash
         case "Group": return .group
         default: return .upi

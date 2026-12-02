@@ -36,7 +36,11 @@ export function httpMetrics(req: Request, res: Response, next: NextFunction) {
     get: () => picked,
     set: (value: { path?: string } | undefined) => {
       picked = value;
-      if (value?.path !== undefined) route = `${req.baseUrl}${value.path}`;
+      if (value?.path !== undefined) {
+        route = `${req.baseUrl}${value.path}`;
+        // The error handler (and Sentry) read it there, after Express has reset baseUrl.
+        req.routePattern = route.length > 1 ? route.replace(/\/$/, '') : route;
+      }
     },
   });
   res.on('finish', () => {

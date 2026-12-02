@@ -10,6 +10,10 @@ final class AppConfig {
 
     /// Older than the server's minimum: the app shows "Update Veya Money" instead of anything else.
     private(set) var updateRequired = false
+    /// The oldest version the server allows, when it sets one ("1.2").
+    private(set) var minimum: String?
+    /// "Check again" on the update screen is asking the server.
+    private(set) var checking = false
     private(set) var appStoreURL: URL?
     /// Wren's answers from the server (the phone's own still work when this is off).
     private(set) var wren = true
@@ -19,14 +23,35 @@ final class AppConfig {
     /// This build's version, e.g. "1.0".
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
-    func load() async {
-        guard let reply = try? await APIClient.shared.send("GET", "/v1/app/config") else { return }
+    /// Returns whether the server answered.
+    @discardableResult
+    func load() async -> Bool {
+        guard let reply = try? await APIClient.shared.send("GET", "/v1/app/config") else { return false }
         let minimum = reply["minimumVersion"] as? String
-        updateRequired = minimum.map { Self.isOlder(Self.version, than: $0) } ?? false
+        self.minimum = minimum
+        let required = minimum.map { Self.isOlder(Self.version, than: $0) } ?? false
+        // Fades between the update screen and the app when it changes.
+        if required != updateRequired {
+            withAnimation(.easeInOut(duration: 0.4)) { updateRequired = required }
+        }
         appStoreURL = (reply["appStoreUrl"] as? String).flatMap(URL.init(string:))
         let features = reply["features"] as? JSON ?? [:]
         wren = features["wren"] as? Bool ?? true
         invites = features["invites"] as? Bool ?? true
+        return true
+    }
+
+    /// "Check again" on the update screen: asks the server, for long enough that the light on the arrow
+    /// reads as a check. Returns whether the server answered.
+    func checkAgain() async -> Bool {
+        guard !checking else { return false }
+        checking = true
+        defer { checking = false }
+        let started = Date()
+        let reached = await load()
+        let left = 0.9 - Date().timeIntervalSince(started)
+        if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+        return reached
     }
 
     /// "1.2" < "1.10" < "2": compared number by number, missing parts count as 0.
@@ -42,50 +67,156 @@ final class AppConfig {
     }
 }
 
-/// Shown instead of the app when this version is too old to keep working with the backend.
+/// Shown instead of the app when this version is too old to keep working with the backend. The lock
+/// screen's look: Till's black under the glyph smoke, the name at the top, an up-arrow in the board's dots
+/// (it bobs; while checking, a light runs up it), what's needed, then the white pill and "Check again".
 struct UpdateRequiredView: View {
     private var config = AppConfig.shared
     @Environment(\.openURL) private var openURL
+    /// What the last "Check again" found, under the arrow.
+    @State private var note: String?
 
     var body: some View {
-        ZStack {
-            Till.ground.ignoresSafeArea()
+        ZStack(alignment: .top) {
+            GlyphSmoke(tone: .white, ink: .white.opacity(0.32), ground: Till.ground, shade: 0) { Color.clear }
+                .ignoresSafeArea()
+
             VStack(alignment: .leading, spacing: 0) {
-                Text("Veya Money").font(Almanac.font(19, .bold)).tracking(-0.57).foregroundStyle(.white)
+                Text("Veya Money")
+                    .font(Almanac.font(19, .bold))
+                    .tracking(-0.57)
+                    .frame(height: 44)
+                    .padding(.top, 6)
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("Time to update")
-                    .font(Almanac.font(37, .bold))
-                    .tracking(-0.028 * 37)
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("This version of Veya Money is too old to keep your money in sync. Update to the latest one to carry on. Everything you've logged is safe.")
-                    .font(Almanac.font(16, .medium))
-                    .lineSpacing(5)
-                    .foregroundStyle(.white.opacity(0.82))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 14)
-                if let url = config.appStoreURL {
-                    Button { openURL(url) } label: {
-                        Text("Update in the App Store")
-                            .font(Almanac.font(17, .semibold))
-                            .foregroundStyle(Till.ground)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 56)
-                            .background(Capsule().fill(.white))
-                    }
-                    .buttonStyle(TillPress(scale: 0.97))
-                    .padding(.top, 28)
-                } else {
-                    Text("Open the App Store and update Veya Money.")
-                        .font(Almanac.font(15, .semibold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .padding(.top, 20)
+
+                Spacer(minLength: 12)
+
+                VStack(spacing: 16) {
+                    UpdateArrowDots(checking: config.checking)
+                        .accessibilityHidden(true)
+                    Text(note ?? versionLine)
+                        .font(Almanac.font(13, .semibold))
+                        .opacity(0.6)
+                        .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
                 }
+                .frame(maxWidth: .infinity)
+
+                Spacer(minLength: 12)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Time to update.")
+                        .font(Almanac.font(37, .bold))
+                        .tracking(-0.028 * 37)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("This version is too old to keep your money in sync. Everything you\u{2019}ve logged is safe.")
+                        .font(Almanac.font(16, .medium))
+                        .lineSpacing(5)
+                        .opacity(0.82)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 14)
+                }
+                .padding(.horizontal, 4)
+
+                Button {
+                    // The server's App Store link, or the App Store app itself until there is one.
+                    openURL(config.appStoreURL ?? URL(string: "itms-apps://apps.apple.com")!)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "apple.logo").font(.system(size: 17, weight: .semibold))
+                        Text("Update in the App Store")
+                    }
+                    .font(Almanac.font(17, .semibold))
+                    .foregroundStyle(Till.ground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(Capsule().fill(.white))
+                }
+                .buttonStyle(TillPress(scale: 0.97))
+                .padding(.top, 28)
+
+                Button {
+                    Task { @MainActor in
+                        let reached = await config.checkAgain()
+                        // If the minimum came down, the app opens and this screen goes; otherwise say so.
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            note = reached ? "Still needs \(config.minimum ?? "a newer version") \u{00B7} checked just now"
+                                           : "Couldn\u{2019}t reach Veya Money. Try again in a moment."
+                        }
+                    }
+                } label: {
+                    Text(config.checking ? "Checking\u{2026}" : "Check again")
+                        .font(Almanac.font(14, .semibold))
+                        .opacity(0.8)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .contentTransition(.opacity)
+                }
+                .disabled(config.checking)
+                .padding(.top, 4)
             }
+            .foregroundStyle(.white)
             .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.bottom, 6)
         }
         .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.25), value: config.checking)
+    }
+
+    /// "You have 1.0 · needs 1.2".
+    private var versionLine: String {
+        "You have \(AppConfig.version)" + (config.minimum.map { " \u{00B7} needs \($0)" } ?? "")
+    }
+}
+
+/// An up-arrow on the board's dot grid: a dim dot wherever one could be, the arrow lit. It bobs gently;
+/// while checking, a light runs up it row by row. Still under Reduce Motion.
+private struct UpdateArrowDots: View {
+    var checking: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let columns = 13
+    private static let rows = 12
+    private static let step: CGFloat = 13
+    private static let radius: CGFloat = 4.6
+    /// The arrow as (column, row): a head six rows tall, then a shaft five dots wide.
+    private static let cells: [(Int, Int)] = {
+        var out: [(Int, Int)] = []
+        for row in 0..<Self.rows {
+            for column in 0..<Self.columns where (row < 6 && abs(column - 6) <= row) || (row >= 6 && (4...8).contains(column)) {
+                out.append((column, row))
+            }
+        }
+        return out
+    }()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let bob = checking || reduceMotion ? 0 : sin(t * 1.6) * 3
+            // The lit row, climbing from the bottom of the shaft past the tip.
+            let scan: Double? = checking && !reduceMotion
+                ? Double(Self.rows) - (t * 14).truncatingRemainder(dividingBy: Double(Self.rows + 2))
+                : nil
+            Canvas { ctx, size in
+                let s = Self.step
+                let ox = size.width / 2 - CGFloat(Self.columns - 1) / 2 * s
+                let oy = Self.radius + 4
+                func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ color: Color) {
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(color))
+                }
+                for row in -1...Self.rows {
+                    for column in 0..<Self.columns {
+                        dot(ox + CGFloat(column) * s, oy + CGFloat(row) * s, 1.3, .white.opacity(0.07))
+                    }
+                }
+                for (column, row) in Self.cells {
+                    let shade = scan.map { abs(Double(row) - $0) < 1.3 ? 1.0 : 0.3 } ?? 1.0
+                    dot(ox + CGFloat(column) * s, oy + CGFloat(row) * s + bob, Self.radius, Color(hex: 0xF4F4F2).opacity(shade))
+                }
+            }
+        }
+        .frame(width: CGFloat(Self.columns - 1) * Self.step + Self.radius * 2 + 2,
+               height: CGFloat(Self.rows + 1) * Self.step + Self.radius * 2 + 8)
     }
 }

@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { config } from '../config.js';
+import { config, isProd } from '../config.js';
 import { exchangeAppleCode, verifyAppleToken } from '../lib/apple.js';
 import { prisma } from '../lib/db.js';
+import { demoPhone, seedDemo } from '../lib/demoSeed.js';
 import { unauthorized } from '../lib/errors.js';
 import { verifyGoogleToken } from '../lib/google.js';
+import { logger } from '../lib/logger.js';
 import { normalisePhone } from '../lib/phone.js';
 import { seal } from '../lib/seal.js';
-import { checkOtp, requestOtp } from '../services/otp.js';
 import { newRefreshToken, sha256, signAccessToken } from '../lib/tokens.js';
 import { body } from '../lib/validate.js';
 import { me, requireAuth } from '../middleware/auth.js';
@@ -33,26 +34,32 @@ async function startSession(userId: string, deviceName?: string) {
   };
 }
 
-// ---------------------------------------------------------------- phone OTP
+// ---------------------------------------------------------------- development sign-in
 
-authRouter.post('/otp/request', async (req, res) => {
-  const { phone } = body(req, z.object({ phone: z.string() }));
-  res.json(await requestOtp(normalisePhone(phone)));
-});
+/**
+ * Development and tests only: signs in as the account with this phone number (made if there isn't one),
+ * or as the seeded demo account when no number is sent. There is no check at all, so it doesn't exist in
+ * production (never registered there) or when `DEV_SIGN_IN=false`: it answers like any unknown route.
+ */
+const devSignInOn = () => config.NODE_ENV !== 'production' && config.DEV_SIGN_IN;
 
-authRouter.post('/otp/verify', async (req, res) => {
-  const input = body(req, z.object({
-    phone: z.string(),
-    code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code'),
-    name: z.string().trim().max(80).optional(),
-    deviceName: z.string().max(80).optional(),
-  }));
-  const phone = normalisePhone(input.phone);
-  await checkOtp(phone, input.code);
-  const existing = await prisma.user.findUnique({ where: { phone } });
-  const user = existing ?? await prisma.user.create({ data: { phone, name: input.name ?? '' } });
-  res.json({ ...(await startSession(user.id, input.deviceName)), user: publicUser(user), isNew: !existing });
-});
+if (!isProd) {
+  authRouter.post('/dev', async (req, res, next) => {
+    if (!devSignInOn()) return next();
+    const input = body(req, z.object({
+      phone: z.string().optional(),
+      name: z.string().trim().max(80).optional(),
+      deviceName: z.string().max(80).optional(),
+    }).default({}));
+    const phone = input.phone ? normalisePhone(input.phone) : demoPhone();
+    // The demo account comes from prisma/seed-data.json; seed it if the database doesn't have it yet.
+    if (!input.phone && !(await prisma.user.findUnique({ where: { phone }, select: { id: true } }))) await seedDemo(false);
+    const existing = await prisma.user.findUnique({ where: { phone } });
+    const user = existing ?? await prisma.user.create({ data: { phone, name: input.name ?? '' } });
+    logger.info({ userId: user.id, isNew: !existing }, 'development sign-in');
+    res.json({ ...(await startSession(user.id, input.deviceName)), user: publicUser(user), isNew: !existing });
+  });
+}
 
 // ---------------------------------------------------------------- Sign in with Apple
 

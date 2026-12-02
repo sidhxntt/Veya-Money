@@ -83,13 +83,31 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
 
 /// Where payments come from. Each one can be excluded from spending totals.
 enum AccountKey: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
-    case hdfc, icici, sbi, axis, kotak, bob, pnb, canara, union, idfc, indusind, yes, applePay, screenshots, cash
+    case hdfc, icici, sbi, axis, kotak, bob, pnb, canara, union, idfc, indusind, yes
+    case federal, au, rbl, idbi, indianBank, boi, central, hsbc, standardChartered, dbs, airtel, paytm, ippb
+    case amex, onecard, slice, uni, scapia, sbiCard
+    /// Alerts from a bank the app doesn't know by name ("Bank SMS").
+    case otherBank
+    /// An "applePay" key synced by an older version (it logged Wallet taps) has no case: decoding skips it
+    /// (`SettingsExtras.byKey`, `Lossy`), and its rows count under `.cash` (see `legacySources`).
+    case screenshots, cash
 
     var id: String { rawValue }
 
     /// The banks whose alerts the app recognises (each gets its own row once one of its alerts arrives).
-    static let banks: [AccountKey] = [.hdfc, .icici, .sbi, .axis, .kotak, .bob, .pnb, .canara, .union, .idfc, .indusind, .yes]
-    var isBank: Bool { Self.banks.contains(self) }
+    static let banks: [AccountKey] = [.hdfc, .icici, .sbi, .axis, .kotak, .bob, .pnb, .canara, .union, .idfc, .indusind, .yes,
+                                      .federal, .au, .rbl, .idbi, .indianBank, .boi, .central, .hsbc, .standardChartered, .dbs,
+                                      .airtel, .paytm, .ippb]
+    /// Companies that only issue credit cards. A card of theirs is a credit card unless the alert says otherwise.
+    static let cardIssuers: [AccountKey] = [.amex, .onecard, .slice, .uni, .scapia, .sbiCard]
+    /// The keys the first versions of the app knew. Synced data for them stays in the old shape, so an iPhone
+    /// still on an older version can read it.
+    static let original: Set<AccountKey> = [.hdfc, .icici, .sbi, .axis, .kotak, .bob, .pnb, .canara, .union, .idfc, .indusind, .yes,
+                                            .screenshots, .cash]
+
+    /// A bank, a card company or "other banks": alerts come from it, and it shows once one has.
+    var isBank: Bool { Self.banks.contains(self) || Self.cardIssuers.contains(self) || self == .otherBank }
+    var isCardIssuer: Bool { Self.cardIssuers.contains(self) }
 
     var label: String {
         switch self {
@@ -105,18 +123,39 @@ enum AccountKey: String, Codable, CodingKeyRepresentable, CaseIterable, Identifi
         case .idfc: return "IDFC FIRST Bank"
         case .indusind: return "IndusInd Bank"
         case .yes: return "YES Bank"
-        case .applePay: return "Apple Pay"
+        case .federal: return "Federal Bank"
+        case .au: return "AU Small Finance Bank"
+        case .rbl: return "RBL Bank"
+        case .idbi: return "IDBI Bank"
+        case .indianBank: return "Indian Bank"
+        case .boi: return "Bank of India"
+        case .central: return "Central Bank of India"
+        case .hsbc: return "HSBC"
+        case .standardChartered: return "Standard Chartered"
+        case .dbs: return "DBS Bank"
+        case .airtel: return "Airtel Payments Bank"
+        case .paytm: return "Paytm Payments Bank"
+        case .ippb: return "India Post Payments Bank"
+        case .amex: return "American Express"
+        case .onecard: return "OneCard"
+        case .slice: return "slice"
+        case .uni: return "Uni Cards"
+        case .scapia: return "Scapia"
+        case .sbiCard: return "SBI Card"
+        case .otherBank: return "Other banks"
         case .screenshots: return "Screenshots"
         case .cash: return "Cash, UPI & manual entries"
         }
     }
 
     var sources: [String] {
+        // Alerts from a bank the app doesn't know by name are logged as "Bank SMS" or "Email".
+        if self == .otherBank { return ["Bank SMS", "Email", "Bank Email"] }
         if isBank { return ["\(shortName) SMS", "\(shortName) Email"] }
         switch self {
-        case .applePay: return ["Apple Pay"]
         case .screenshots: return ["Screenshot"]
-        case .cash: return ["Cash", "Manual", "UPI", "Card", "Bank", "Bill scan", "GPay", "PhonePe", "Paytm", "BHIM", "Bank SMS", "Email", "Recurring"]
+        case .cash: return ["Cash", "Manual", "UPI", "Card", "Bank", "Bill scan", "GPay", "PhonePe", "Paytm", "BHIM", "Recurring"]
+            + Self.legacySources
         default: return []
         }
     }
@@ -136,17 +175,169 @@ enum AccountKey: String, Codable, CodingKeyRepresentable, CaseIterable, Identifi
         case .idfc: return "IDFC FIRST"
         case .indusind: return "IndusInd"
         case .yes: return "YES Bank"
-        case .applePay: return "Apple Pay"
+        case .federal: return "Federal"
+        case .au: return "AU Bank"
+        case .rbl: return "RBL"
+        case .idbi: return "IDBI"
+        case .indianBank: return "Indian Bank"
+        case .boi: return "BOI"
+        case .central: return "Central Bank"
+        case .hsbc: return "HSBC"
+        case .standardChartered: return "StanChart"
+        case .dbs: return "DBS"
+        case .airtel: return "Airtel Bank"
+        case .paytm: return "Paytm Bank"
+        case .ippb: return "IPPB"
+        case .amex: return "Amex"
+        case .onecard: return "OneCard"
+        case .slice: return "slice"
+        case .uni: return "Uni"
+        case .scapia: return "Scapia"
+        case .sbiCard: return "SBI Card"
+        case .otherBank: return "Bank"
         case .screenshots: return "Screenshots"
         case .cash: return "Cash"
         }
     }
+
+    /// Sources only older versions logged: "Apple Pay" (a Wallet tap, a card payment). Their rows still show
+    /// and count, under Cash, UPI & manual entries.
+    static let legacySources = ["Apple Pay"]
 
     /// Group shares (source "Group") always count, so they map to nil.
     static func forSource(_ source: String) -> AccountKey? {
         if source == "Group" { return nil }
         return AccountKey.allCases.first { $0.sources.contains(source) } ?? .cash
     }
+}
+
+/// One of your accounts or cards, learnt from its own alerts: the bank, the digits its alerts use, and what it is.
+struct OwnAccount: Codable, Hashable, Sendable, Identifiable {
+    enum Kind: String, Codable, Hashable, Sendable {
+        case savings, creditCard, debitCard, prepaid
+
+        var label: String {
+            switch self {
+            case .savings: return "Account"
+            case .creditCard: return "Credit Card"
+            case .debitCard: return "Debit Card"
+            case .prepaid: return "Prepaid Card"
+            }
+        }
+
+        var isCard: Bool { self != .savings }
+    }
+
+    var bank: AccountKey
+    /// The last digits as its alerts write them: four, three in some ICICI alerts, five for Amex.
+    var digits: String
+    var kind: Kind = .savings
+    /// What a credit card's alerts last said about its limit and dues.
+    var card: CardLimits? = nil
+    /// Switched off in Accounts & sources: its payments are kept but don't count (a spouse's add-on card,
+    /// a parent's account). Nil counts.
+    var excluded: Bool? = nil
+
+    /// "hdfc-0937". A balance from an alert that named no digits is kept under the bank alone ("hdfc"),
+    /// which is also how balances were kept before accounts had digits.
+    var id: String { Self.id(bank, digits) }
+    static func id(_ bank: AccountKey, _ digits: String?) -> String {
+        guard let digits, !digits.isEmpty else { return bank.rawValue }
+        return "\(bank.rawValue)-\(digits)"
+    }
+
+    /// The bank and, for a card, what kind: "HDFC", "HDFC Credit Card", "Amex".
+    var shortName: String {
+        guard kind.isCard, !(bank.isCardIssuer && kind == .creditCard) else { return bank.shortName }
+        return "\(bank.shortName) \(kind.label)"
+    }
+
+    /// "HDFC ••0937", "HDFC Credit Card ••1234".
+    var name: String { digits.isEmpty ? shortName : "\(shortName) ••\(digits)" }
+
+    /// Whether `other` digits name this account. Banks shorten them differently ("XX937", "0937", "31004"),
+    /// so the shorter must end the longer, and at least three must match.
+    func matches(_ other: String) -> Bool {
+        guard !digits.isEmpty, !other.isEmpty, min(digits.count, other.count) >= 3 else { return false }
+        return digits.hasSuffix(other) || other.hasSuffix(digits)
+    }
+}
+
+/// A credit card's limit and dues, as its alerts last gave them. Rupees.
+struct CardLimits: Codable, Hashable, Sendable {
+    /// The card's whole credit limit.
+    var limit: Int? = nil
+    /// What you can still spend ("Avl Lmt", "Available limit", a card's "Available Bal").
+    var available: Int? = nil
+    /// The total due on the last statement.
+    var due: Int? = nil
+    var minimumDue: Int? = nil
+    /// When the alert that said so was sent.
+    var date: Date? = nil
+
+    var isEmpty: Bool { limit == nil && available == nil && due == nil && minimumDue == nil }
+}
+
+/// Your accounts and cards, in the order the app learnt them.
+struct OwnAccounts: Codable, Hashable, Sendable, ExpressibleByDictionaryLiteral, ExpressibleByArrayLiteral {
+    var list: [OwnAccount] = []
+
+    init(_ list: [OwnAccount] = []) { self.list = list }
+    init(arrayLiteral elements: OwnAccount...) { list = elements }
+    /// One savings account per bank, the way the app kept them before (`[.hdfc: "0937"]`).
+    init(dictionaryLiteral elements: (AccountKey, String)...) {
+        list = elements.map { OwnAccount(bank: $0.0, digits: $0.1) }
+    }
+
+    var isEmpty: Bool { list.isEmpty }
+
+    /// The digits of your first account at a bank.
+    subscript(bank: AccountKey) -> String? {
+        list.first { $0.bank == bank && !$0.digits.isEmpty }?.digits
+    }
+
+    /// An account's digits, nil when its alerts never named them.
+    subscript(account: OwnAccount) -> String? {
+        account.digits.isEmpty ? nil : account.digits
+    }
+
+    func at(_ bank: AccountKey) -> [OwnAccount] { list.filter { $0.bank == bank } }
+
+    /// The account these digits name: at `bank` when given, else at any bank.
+    func account(_ bank: AccountKey?, digits: String) -> OwnAccount? {
+        list.first { (bank == nil || $0.bank == bank) && $0.matches(digits) }
+    }
+
+    func account(id: String) -> OwnAccount? { list.first { $0.id == id } }
+
+    mutating func update(_ account: OwnAccount) {
+        if let index = list.firstIndex(where: { $0.id == account.id }) { list[index] = account } else { list.append(account) }
+    }
+
+    /// Reads the list, and the `{"hdfc": "0937"}` the app synced before it knew more than one account per bank.
+    /// Entries a newer version wrote that this one can't read are skipped.
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let rows = try? single.decode([Lossy<OwnAccount>].self) {
+            list = rows.compactMap(\.value)
+        } else {
+            let old = try single.decode([String: String].self)
+            list = old.compactMap { key, digits in
+                AccountKey(rawValue: key).map { OwnAccount(bank: $0, digits: digits) }
+            }.sorted { $0.id < $1.id }
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var single = encoder.singleValueContainer()
+        try single.encode(list)
+    }
+}
+
+/// A value that decodes to nil instead of failing the whole list.
+struct Lossy<Value: Decodable>: Decodable {
+    var value: Value?
+    init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
 }
 
 // MARK: - People & groups
@@ -245,10 +436,14 @@ struct Person: Codable, Identifiable, Hashable, Sendable {
     let id: String
     var name: String
     var initials: String
+    /// One UPI ID, or several separated by commas or spaces. Payment links use the first (`mainUPI`).
     var upi: String
     var gender: Gender = .unspecified
     /// Someone outside your contacts added for one expense (a friend's friend, a parent who paid).
     var isGuest: Bool = false
+
+    /// The UPI ID to pay them on: the first of theirs.
+    var mainUPI: String { Ledger.mainUPI(upi) }
 }
 
 struct FinGroup: Codable, Identifiable, Hashable, Sendable {
@@ -473,6 +668,8 @@ struct AccountBalance: Codable, Hashable, Sendable {
     var amount: Int
     var day: Int
     var monthsAgo: Int = 0
+    /// When the alert that gave it was sent, so a late, older alert doesn't replace it.
+    var date: Date? = nil
 }
 
 struct Txn: Codable, Identifiable, Hashable, Sendable {
@@ -513,13 +710,32 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// SHA-256 of `rawText`. It syncs instead of the message, so every device can still spot the same
     /// alert twice and tell a row your bank confirmed from one typed in.
     var rawHash: String? = nil
+    /// The hash of a second alert about the same money: the other side of a transfer or card bill, or
+    /// the bank putting back cash an ATM didn't give. Seen again, it's already logged.
+    var pairedHash: String? = nil
+    /// For a transfer or card bill read from an alert: true for the side where the money arrived, so the
+    /// other side can be paired with it.
+    var arriving: Bool? = nil
+    /// Cash you paid into a bank account: it comes out of cash in hand.
+    var cashDeposit: Bool? = nil
+    /// Which of your accounts or cards the alert was about (`OwnAccount.id`, "hdfc-1234"), so switching one
+    /// off in Accounts & sources leaves its rows out. Nil for rows from before, and when the alert named none.
+    var accountID: String? = nil
 
     var sortKey: Int { day * 10_000 + minute }
-    /// Read from a bank alert, Apple Pay or a screenshot, here or on another device.
+    /// Read from a bank alert, an email or a screenshot, here or on another device.
     var fromAlert: Bool { rawText != nil || rawHash != nil }
 
     static func alertHash(_ raw: String) -> String {
-        SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Lowercase hex, byte by byte (the same text "%02x" gives, without a String(format:) per byte).
+        let digits = Array("0123456789abcdef".utf8)
+        var hex: [UInt8] = []
+        hex.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(raw.utf8)) {
+            hex.append(digits[Int(byte >> 4)])
+            hex.append(digits[Int(byte & 0x0F)])
+        }
+        return String(decoding: hex, as: UTF8.self)
     }
 }
 
@@ -591,15 +807,17 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
 
 struct AppSettings: Codable, Hashable, Sendable {
     var name = ""
+    /// Your UPI ID, or several separated by commas or spaces (to spot money moving between them). Friends
+    /// pay the first (`mainUPI`).
     var upi = ""
     var phone = ""
     var gender: Gender = .unspecified
     /// The year you were born, so your age stays right as the years pass. Nil if you'd rather not say.
     var birthYear: Int? = nil
     var smsCapture = true
-    var applePayCapture = true
     var screenshotCapture = true
-    var emailCapture = false
+    /// On like the others: no email reaches the app until you add the Email automation, so off only turned it away.
+    var emailCapture = true
     var faceID = true
     var hideAmounts = false
     var indianFormat = true
@@ -613,6 +831,9 @@ struct AppSettings: Codable, Hashable, Sendable {
     var notifyGoals = true
     var notifyIncome = true
     var notifyPlan = true
+
+    /// The UPI ID friends pay you on: the first of yours.
+    var mainUPI: String { Ledger.mainUPI(upi) }
 
     var initials: String {
         let letters = name.split(separator: " ").compactMap { $0.first }.map { String($0).uppercased() }

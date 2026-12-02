@@ -131,11 +131,11 @@ struct SettleUpView: View {
     private var receiveCard: some View {
         WhiteCard {
             Text("Help them pay you").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-            if store.settings.upi.isEmpty {
+            if store.settings.mainUPI.isEmpty {
                 PrimaryButton(title: "Add your UPI ID") { store.push(.settingsProfile) }
             } else {
                 PrimaryButton(title: "Show my UPI QR") { store.sheet = .myQR(target.groupID) }
-                secondaryButton("Copy my UPI ID · \(store.settings.upi)") { copy(store.settings.upi) }
+                secondaryButton("Copy my UPI ID · \(store.settings.mainUPI)") { copy(store.settings.mainUPI) }
             }
             secondaryButton("Send WhatsApp reminder") {
                 if let other { store.remind(groupID: target.groupID, personID: other, amount: amount) }
@@ -228,7 +228,7 @@ struct MyQRSheet: View {
     @State private var image: UIImage?
 
     var body: some View {
-        let upi = store.settings.upi
+        let upi = store.settings.mainUPI
         let link = "upi://pay?pa=\(upi)&pn=\(store.settings.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")&cu=INR"
         let text = "Pay \(store.settings.name) on UPI: \(upi)"
         ShareSheetLayout(title: "Scan to pay \(store.settings.name)",
@@ -293,14 +293,24 @@ struct MyQRSheet: View {
     }
 }
 
+/// A UPI link as a QR code. Each code is made once and kept (screens ask for it on every redraw, Pay on
+/// every frame), with one Core Image context for all of them: making a context is the costly part.
+@MainActor
 enum QRCode {
+    private static let context = CIContext()
+    private static var made: [String: UIImage] = [:]
+
     static func image(for string: String) -> UIImage? {
+        if let image = made[string] { return image }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)) else { return nil }
-        let context = CIContext()
-        guard let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
+        let image = UIImage(cgImage: cgImage)
+        // A handful of links at most (yours, a settle-up, a group invite); start over past that.
+        if made.count >= 16 { made.removeAll() }
+        made[string] = image
+        return image
     }
 }

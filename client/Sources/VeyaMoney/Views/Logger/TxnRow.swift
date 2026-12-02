@@ -119,7 +119,7 @@ struct TxnRow: View {
 // MARK: - Row icon
 
 /// The same look as the Groups activity list: the category tile with a small badge in the corner.
-/// Group shares show who paid; your own payments show where they were caught (SMS, Apple Pay,
+/// Group shares show who paid; your own payments show where they were caught (SMS, email,
 /// screenshot, cash…). Settle-ups keep the person's avatar.
 struct TxnIcon: View {
     @Environment(AppStore.self) private var store
@@ -200,8 +200,8 @@ struct TxnIcon: View {
 
     static func sourceSymbol(_ source: String) -> String {
         switch source {
-        case "Apple Pay": return "wave.3.right"
-        case "Card": return "creditcard.fill"
+        // "Apple Pay": a card tap an older version logged.
+        case "Card", "Apple Pay": return "creditcard.fill"
         case "Screenshot": return "photo.fill"
         case "Cash": return "banknote.fill"
         case "Bank": return "building.columns.fill"

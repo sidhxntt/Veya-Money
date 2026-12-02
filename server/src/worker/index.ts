@@ -1,3 +1,4 @@
+import './instrument.js'; // first: Sentry (a no-op without SENTRY_DSN)
 import { createServer } from 'node:http';
 import { Queue, Worker } from 'bullmq';
 import { config } from '../config.js';
@@ -5,6 +6,7 @@ import { jobsDone, registry, watchQueues } from '../lib/metrics.js';
 import { prisma } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 import { QUEUES, redis, type PushJob } from '../lib/queue.js';
+import { closeSentry, reportJobFailure } from '../lib/sentry.js';
 import { closePush, sendPush } from './push.js';
 import { runCleanup } from './cleanup.js';
 import { runDailyReminders } from './reminders.js';
@@ -40,6 +42,7 @@ for (const w of [push, reminders, cleanup]) {
   w.on('failed', (job, err) => {
     jobsDone.inc({ queue: w.name, result: 'failed' });
     logger.error({ queue: w.name, job: job?.id, err }, 'job failed');
+    reportJobFailure(w.name, job, err);
   });
   w.on('completed', () => jobsDone.inc({ queue: w.name, result: 'completed' }));
 }
@@ -59,7 +62,7 @@ async function shutdown() {
   metricsServer.close();
   await Promise.allSettled([push.close(), reminders.close(), cleanup.close(), reminderQueue.close(), cleanupQueue.close()]);
   closePush();
-  await Promise.allSettled([prisma.$disconnect(), connection.quit()]);
+  await Promise.allSettled([prisma.$disconnect(), connection.quit(), closeSentry()]);
   process.exit(0);
 }
 process.on('SIGTERM', () => void shutdown());

@@ -24,6 +24,8 @@ final class SyncEngine {
     private(set) var hasApple = false
     /// The same for Google.
     private(set) var hasGoogle = false
+    /// This iPhone has a session (the account may not be loaded yet).
+    var isSignedIn: Bool { api.isSignedIn }
 
     @ObservationIgnored private let api = APIClient.shared
     @ObservationIgnored private var store: AppStore { AppStore.shared }
@@ -94,23 +96,35 @@ final class SyncEngine {
             return
         }
         phase = .loading
+        let started = ContinuousClock.now
+        Log.sync.debug("Loading the account")
         do {
             if try await load(sendFirst: sendFirst) {
+                Log.sync.notice("Server unreachable: opened on this iPhone's copy (\(Log.ms(since: started), privacy: .public) ms)")
                 // Opened on this iPhone's copy: usable, with changes queued until the server is back.
                 phase = .failed("You\u{2019}re offline. This is what was saved on this iPhone; changes go up when you\u{2019}re back.")
                 AppLock.shared.follow(store.settings.faceID)
                 watch()
+                await logQueued()
                 return
             }
             phase = .ready
             lastLoad = Date()
+            Log.sync.info("Loaded in \(Log.ms(since: started), privacy: .public) ms: \(self.recordCache.count, privacy: .public) records, \(self.groupCache.count, privacy: .public) groups")
             AppLock.shared.follow(store.settings.faceID)
             watch()
-            await Notifications.shared.setUp()
+            await logQueued()
+            // Started in the background for a Shortcut: nobody's there to answer a permission prompt.
+            if UIApplication.shared.applicationState != .background { await Notifications.shared.setUp() }
         } catch let error as APIError where error.isUnauthorized {
+            Log.sync.notice("The server ended the session: signing out")
             store.logOut()
             store.showToast("You were signed out. Sign in again.")
         } catch {
+            Log.sync.error("Load failed after \(Log.ms(since: started), privacy: .public) ms: \(Self.summary(error), privacy: .public)")
+            if let error = error as? APIError, Diagnostics.worthReporting(status: error.status) {
+                Diagnostics.report(area: "sync", phase: "load", status: error.status, requestID: error.requestID)
+            }
             phase = .failed(Self.describe(error))
         }
     }
@@ -130,11 +144,10 @@ final class SyncEngine {
     @ObservationIgnored private var lastLoad: Date?
 
     #if DEBUG
-    /// Development only: the demo account the backend seeds (`make up`), through its phone sign-in and
-    /// development code. People sign in with Apple or Google.
+    /// Development only: the demo account the backend seeds (`make up`), through its development sign-in
+    /// (`/v1/auth/dev`). People sign in with Apple or Google.
     func signInToDemo() async throws -> Bool {
-        try await api.requestCode(phone: "+919876543210")
-        let isNew = try await api.signIn(phone: "+919876543210", code: "123456")
+        let isNew = try await api.signInToDemo()
         try await loadAfterSignIn()
         return isNew
     }
@@ -265,8 +278,10 @@ final class SyncEngine {
         var body: JSON = [:]
         if let token = Notifications.shared.deviceToken { body["deviceToken"] = token }
         do { try await api.send("POST", "/v1/auth/logout", body) } catch {
-            print("[sync] logout: \(Self.describe(error))")
+            Log.auth.notice("Logout didn't reach the server (\(Self.summary(error), privacy: .public)); ending the session here")
         }
+        // Alerts still waiting for an account aren't the next person's.
+        CaptureQueue.shared.clear()
     }
 
     /// Stops saving and forgets the session. Call before clearing the store, or the clear would be saved.
@@ -293,6 +308,15 @@ final class SyncEngine {
         expenseVersions = [:]
         pendingKeys = [:]
         api.signOut()
+    }
+
+    /// An error as it may be logged: its kind, HTTP status and the server's code, never its message (a
+    /// server message can name people).
+    nonisolated static func summary(_ error: Error) -> String {
+        if let error = error as? APIError { return "HTTP \(error.status) \(error.code)" }
+        if let error = error as? URLError { return "URLError \(error.code.rawValue)" }
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code)"
     }
 
     static func describe(_ error: Error) -> String {
@@ -380,7 +404,7 @@ final class SyncEngine {
             }
             return rows.compactMap { row in
                 do { return try Wire.decode(type, from: row.data) } catch {
-                    print("[sync] skipped \(entity)/\(row.id): \(error)")
+                    Log.sync.error("Skipped \(entity, privacy: .public)/\(row.id, privacy: .public): unreadable (\(String(describing: error), privacy: .private))")
                     return nil
                 }
             }
@@ -394,7 +418,7 @@ final class SyncEngine {
             var merged = Wire.object(fallback) as? JSON ?? [:]
             for (key, value) in data { merged[key] = value }
             do { return try Wire.decode(T.self, from: merged) } catch {
-                print("[sync] can't read \(entity)/me, leaving the server's copy alone: \(error)")
+                Log.sync.error("Can't read \(entity, privacy: .public)/me, leaving the server's copy alone (\(String(describing: error), privacy: .private))")
                 unreadable.insert("\(entity)/me")
                 return fallback
             }
@@ -405,7 +429,8 @@ final class SyncEngine {
         let extras = (single("settings").flatMap { try? Wire.decode(SettingsExtras.self, from: $0) }) ?? SettingsExtras()
         if let user = meReply["user"] as? JSON {
             settings.name = user["name"] as? String ?? settings.name
-            settings.upi = user["upi"] as? String ?? ""
+            // The server keeps one UPI ID, the one friends pay; the settings record keeps all of yours.
+            settings.upi = Self.upiList(saved: settings.upi, server: user["upi"] as? String)
             settings.phone = Self.displayPhone(user["phone"] as? String) ?? settings.phone
             settings.gender = (user["gender"] as? String).flatMap(Gender.init(rawValue:)) ?? .unspecified
             settings.birthYear = user["birthYear"] as? Int
@@ -413,36 +438,39 @@ final class SyncEngine {
             hasApple = user["hasApple"] as? Bool ?? false
             hasGoogle = user["hasGoogle"] as? Bool ?? false
         }
-        store.settings = settings
+        store.refill(\.settings, settings)
 
         var people: [String: Person] = ["me": store.me]
         for person in list("person", Person.self) { people[person.id] = person }
 
-        store.txns = list("txn", Txn.self).sorted { ($0.monthsAgo, -$0.sortKey) < ($1.monthsAgo, -$1.sortKey) }
-        store.bills = list("bill", Bill.self)
-        store.subscriptions = list("subscription", Subscription.self)
-        store.lent = list("lent", LentItem.self)
-        store.goals = list("goal", Goal.self)
-        store.rules = list("rule", Rule.self)
-        store.recurring = list("recurring", Recurring.self)
+        let txns = list("txn", Txn.self)
+        let twins = Self.twins(in: txns)
+        store.refill(\.txns, txns.filter { !twins.contains($0.id) }.sorted { ($0.monthsAgo, -$0.sortKey) < ($1.monthsAgo, -$1.sortKey) })
+        store.refill(\.bills, list("bill", Bill.self))
+        store.refill(\.subscriptions, list("subscription", Subscription.self))
+        store.refill(\.lent, list("lent", LentItem.self))
+        store.refill(\.goals, list("goal", Goal.self))
+        store.refill(\.rules, list("rule", Rule.self))
+        store.refill(\.recurring, list("recurring", Recurring.self))
         var budgets: [Category: Int] = [:]
         for row in byEntity["budget"] ?? [] {
             guard let data = row.data as? JSON, let category = (data["category"] as? String).flatMap(Category.init(rawValue:)) else { continue }
             budgets[category] = data["limit"] as? Int ?? 0
         }
-        store.budgets = budgets
-        store.balances = extras.balances
-        store.cashAtMonthStart = extras.cashAtMonthStart
-        store.accountIncluded = extras.accountIncluded
-        store.accountDigits = extras.accountDigits
-        store.reminded = extras.reminded
-        store.dismissedRecurring = extras.dismissedRecurring
+        store.refill(\.budgets, budgets)
+        store.refill(\.balances, extras.allBalances)
+        store.refill(\.cashAtMonthStart, extras.cashAtMonthStart)
+        store.refill(\.accountIncluded, extras.allIncluded)
+        store.refill(\.accountDigits, extras.accounts)
+        store.refill(\.reminded, extras.reminded)
+        store.refill(\.dismissedRecurring, extras.dismissedRecurring)
+        store.keepDeletedAlerts(store.deletedAlerts.merging(extras.deletedAlerts ?? [:]) { max($0, $1) })
 
         var planner = PlannerState()
         planner.incomes = list("income", Income.self)
         planner.emis = list("emi", EMI.self)
         planner.savings = list("savings", SavingsEntry.self)
-        store.aiKept = list("kept", KeptAnswer.self).map(\.message)
+        store.refill(\.aiKept, list("kept", KeptAnswer.self).map(\.message))
         if single("plan") != nil { singleton("plan", PlanDoc(planner)).apply(to: &planner) }
         store.planner = planner
 
@@ -503,11 +531,11 @@ final class SyncEngine {
                                               kind: extra.kind, note: s["note"] as? String ?? ""))
             }
         }
-        store.people = people
-        store.groups = groups
-        store.groupOrder = extras.groupOrder.filter { groups[$0] != nil } + groups.keys.filter { !extras.groupOrder.contains($0) }.sorted()
-        store.groupExpenses = expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) }
-        store.settlements = settlements
+        store.refill(\.people, people)
+        store.refill(\.groups, groups)
+        store.refill(\.groupOrder, extras.groupOrder.filter { groups[$0] != nil } + groups.keys.filter { !extras.groupOrder.contains($0) }.sorted())
+        store.refill(\.groupExpenses, expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) })
+        store.refill(\.settlements, settlements)
         if store.selectedGroupID.map({ groups[$0] == nil }) ?? true { store.selectedGroupID = store.groupOrder.first }
 
         // What the server has now is exactly what was just loaded.
@@ -517,9 +545,12 @@ final class SyncEngine {
             for (id, row) in cache.expenses { if let version = row["version"] as? Int { expenseVersions[id] = version } }
         }
         sentRecords = personalRecords().mapValues { Wire.fingerprint($0.data) }
+        // A twin left out above is still on the server: the next save deletes it there.
+        for id in twins { sentRecords["txn/\(id)"] = Data() }
         sentMe = Wire.fingerprint(meDoc())
         sentGroups = groupWires().mapValues(Self.fingerprints)
         loaded = true
+        if !twins.isEmpty { scheduleSave() }
         if fromCopy {
             // What hadn't gone up before the app closed still has to: mark it unsent.
             for key in pendingOverlay.keys { sentRecords[key] = Data() }
@@ -537,8 +568,12 @@ final class SyncEngine {
     private func keepOfflineCopy() {
         guard loaded, let userID = api.userID, meCache != nil else { return }
         var pending: JSON = [:]
-        let current = personalRecords()
-        for (key, record) in current where !unreadable.contains(key) && sentRecords[key] != Wire.fingerprint(record.data) {
+        // The save just before worked every record out; reuse that unless anything has changed since.
+        let snapshot = recordSnapshot.flatMap { $0.revision == storeRevision ? $0 : nil }
+        recordSnapshot = nil
+        let current = snapshot?.records ?? personalRecords()
+        for (key, record) in current where !unreadable.contains(key)
+            && sentRecords[key] != (snapshot?.prints[key] ?? Wire.fingerprint(record.data)) {
             pending[key] = ["entity": record.entity, "id": record.id, "op": "upsert", "data": record.data]
         }
         for key in sentRecords.keys where current[key] == nil {
@@ -580,9 +615,10 @@ final class SyncEngine {
             do {
                 try await api.send("POST", "/v1/sync/push", ["changes": Array(changes[start..<min(start + 500, changes.count)])])
             } catch where Self.turnedDown(error) {
-                print("[sync] offline changes turned down: \(Self.describe(error))")
+                Log.sync.notice("Offline changes turned down: \(Self.summary(error), privacy: .public)")
             }
         }
+        if !changes.isEmpty { Log.sync.info("Sent \(changes.count, privacy: .public) changes made offline") }
         pendingOverlay = [:]
     }
 
@@ -599,14 +635,19 @@ final class SyncEngine {
             groupCache = [:]
             fullPullAt = Date()
         }
+        var pulled = 0
         while true {
             let page = try await api.send("GET", "/v1/sync/pull?since=\(recordCursor)&limit=1000")
             for change in page["changes"] as? [JSON] ?? [] {
                 guard let entity = change["entity"] as? String, let id = change["id"] as? String else { continue }
                 recordCache["\(entity)/\(id)"] = change
+                pulled += 1
             }
             recordCursor = page["cursor"] as? Int ?? recordCursor
-            if (page["hasMore"] as? Bool) != true { return Array(recordCache.values) }
+            if (page["hasMore"] as? Bool) != true {
+                Log.sync.debug("Pulled \(pulled, privacy: .public) changed records (cursor \(self.recordCursor, privacy: .public))")
+                return Array(recordCache.values)
+            }
         }
     }
 
@@ -674,8 +715,10 @@ final class SyncEngine {
             _ = store.txns; _ = store.bills; _ = store.subscriptions; _ = store.budgets; _ = store.lent; _ = store.goals
             _ = store.rules; _ = store.recurring; _ = store.balances; _ = store.cashAtMonthStart; _ = store.settings
             _ = store.planner; _ = store.accountIncluded; _ = store.accountDigits; _ = store.reminded; _ = store.dismissedRecurring
-            _ = store.aiKept
-        } onChange: {
+            _ = store.aiKept; _ = store.deletedAlerts
+        } onChange: { [weak self] in
+            // Right away (this runs just before the change), so a records snapshot taken earlier reads as old.
+            MainActor.assumeIsolated { self?.storeRevision &+= 1 }
             Task { @MainActor [weak self] in
                 self?.scheduleSave()
                 self?.observe()
@@ -692,6 +735,68 @@ final class SyncEngine {
         }
     }
 
+    // MARK: - Shortcuts and Siri
+
+    /// Shortcuts and Siri run their actions while the app is closed: iOS starts it in the background, with
+    /// nothing loaded. Load the account first (from the server, or this iPhone's copy when offline), so the
+    /// payment is checked against your rules and earlier payments, and then saved. False when signed out,
+    /// or when there's no account to log into (the server can't be reached and there's no copy here).
+    func ensureLoaded() async -> Bool {
+        guard api.isSignedIn else { return false }
+        // A load under way refills the store: wait for it, so the payment lands in what it loads.
+        for _ in 0..<150 where phase == .loading { try? await Task.sleep(for: .milliseconds(100)) }
+        if !loaded, phase != .loading { await start() }
+        return loaded
+    }
+
+    /// Sends what changed now, without the usual pause: iOS may suspend the app as soon as a Shortcut ends.
+    /// Waits for a save already running, so this change isn't left for later.
+    func saveNow() async {
+        saveTask?.cancel()
+        while saving { try? await Task.sleep(for: .milliseconds(100)) }
+        await save()
+    }
+
+    @ObservationIgnored private var loggingQueued = false
+
+    /// Payments Shortcuts handed over before the account could load (signed out, onboarding, no account
+    /// here): logged now, oldest first, and forgotten once saved, or kept in the offline copy when offline.
+    func logQueued() async {
+        let queue = CaptureQueue.shared
+        let items = queue.items
+        guard loaded, !loggingQueued, !items.isEmpty else { return }
+        loggingQueued = true
+        defer { loggingQueued = false }
+        Log.capture.info("Logging \(items.count, privacy: .public) queued captures")
+        for item in items { item.log(in: store) }
+        await saveNow()
+        queue.remove(Set(items.map(\.id)))
+    }
+
+    /// Rows that repeat another: the same bank SMS or email logged on two iPhones before either had synced
+    /// (one message fingerprint, the same amount, a day apart at most). Returns the ids to drop. Every phone
+    /// keeps the same one: one already split with a group, then one you've sorted, then the lower id. A row
+    /// split with a group is never dropped. Screenshots (and old Apple Pay rows) are left alone: they come
+    /// from one phone only, and the same coffee twice reads the same.
+    nonisolated static func twins(in txns: [Txn]) -> Set<String> {
+        var byMessage: [String: [Txn]] = [:]
+        for t in txns where t.source.contains("SMS") || t.source.contains("Email") {
+            guard let hash = t.rawHash ?? t.rawText.map(Txn.alertHash) else { continue }
+            byMessage[hash, default: []].append(t)
+        }
+        var dropped: Set<String> = []
+        for rows in byMessage.values where rows.count > 1 {
+            let rank = { (t: Txn) -> (Int, Int, String) in (t.groupExpenseID == nil ? 1 : 0, t.status == .review ? 1 : 0, t.id) }
+            let ranked = rows.sorted { rank($0) < rank($1) }
+            var kept: [Txn] = []
+            for row in ranked {
+                let twin = kept.contains { $0.monthsAgo == row.monthsAgo && abs($0.day - row.day) <= 1 && $0.total == row.total && $0.kind == row.kind }
+                if twin, row.groupExpenseID == nil, row.settlementID == nil { dropped.insert(row.id) } else { kept.append(row) }
+            }
+        }
+        return dropped
+    }
+
     /// Sends everything that changed since the last save. One at a time; a change mid-save queues another.
     func save() async {
         guard loaded, phase != .signedOut else { return }
@@ -699,6 +804,9 @@ final class SyncEngine {
         saving = true
         offline = false
         rejected = false
+        failedStatus = nil
+        failedRequestID = nil
+        let started = ContinuousClock.now
         var failures = 0
         failures += await uploadReceipts()
         failures += await saveMe()
@@ -706,6 +814,18 @@ final class SyncEngine {
         failures += await saveGroups()
         saving = false
         keepOfflineCopy()
+        if failures > 0 || rejected {
+            Log.sync.notice("Saved with \(failures, privacy: .public) failures in \(Log.ms(since: started), privacy: .public) ms (offline: \(self.offline, privacy: .public), turned down: \(self.rejected, privacy: .public))")
+        } else {
+            Log.sync.debug("Saved in \(Log.ms(since: started), privacy: .public) ms")
+        }
+        // A server fault or a malformed write is worth a crash report, once until a save goes through.
+        if let status = failedStatus {
+            if !reportedSave { Diagnostics.report(area: "sync", phase: "save", status: status, requestID: failedRequestID) }
+            reportedSave = true
+        } else if failures == 0 {
+            reportedSave = false
+        }
         if failures > 0, !warned {
             warned = true
             store.showToast("Couldn't save some changes. They'll go with the next one.")
@@ -723,6 +843,11 @@ final class SyncEngine {
             await start()
         }
     }
+
+    /// The HTTP status of a failed write this save that's worth a report (`Diagnostics.worthReporting`).
+    @ObservationIgnored private var failedStatus: Int?
+    @ObservationIgnored private var failedRequestID: String?
+    @ObservationIgnored private var reportedSave = false
 
     /// Whether the store holds anything the server hasn't got yet.
     private func hasUnsentChanges() -> Bool {
@@ -755,7 +880,7 @@ final class SyncEngine {
             var copy = txn
             copy.receipt = nil  // Photos go through /v1/uploads, not the record.
             // The message itself never leaves the phone; its hash is enough to spot it again.
-            copy.rawHash = copy.rawText.map(Txn.alertHash) ?? copy.rawHash
+            copy.rawHash = copy.rawText.map { hashOf($0) } ?? copy.rawHash
             copy.rawText = nil
             put("txn", txn.id, Wire.object(copy))
         }
@@ -780,13 +905,12 @@ final class SyncEngine {
         put("plan", "me", Wire.object(PlanDoc(store.planner)))
 
         var extras = SettingsExtras()
-        extras.balances = store.balances
+        extras.setAccounts(store.accountDigits, balances: store.balances, included: store.accountIncluded)
         extras.cashAtMonthStart = store.cashAtMonthStart
-        extras.accountIncluded = store.accountIncluded
-        extras.accountDigits = store.accountDigits
         extras.reminded = store.reminded
         extras.dismissedRecurring = store.dismissedRecurring
         extras.groupOrder = store.groupOrder
+        extras.deletedAlerts = store.deletedAlerts.isEmpty ? nil : store.deletedAlerts
         // One flat object: the server's push worker reads notifyBills / notifyGroups straight off it.
         var settings = Wire.object(store.settings) as? JSON ?? [:]
         for (key, value) in Wire.object(extras) as? JSON ?? [:] { settings[key] = value }
@@ -796,9 +920,11 @@ final class SyncEngine {
 
     private func saveRecords() async -> Int {
         let current = personalRecords()
+        var prints: [String: Data] = [:]
         var changes: [(key: String, body: JSON, fingerprint: Data?)] = []
         for (key, record) in current where !unreadable.contains(key) {
             let fingerprint = Wire.fingerprint(record.data)
+            prints[key] = fingerprint
             if sentRecords[key] != fingerprint {
                 var body: JSON = ["entity": record.entity, "id": record.id, "op": "upsert", "data": record.data]
                 if let version = recordVersions[key] { body["baseVersion"] = version }
@@ -811,7 +937,9 @@ final class SyncEngine {
             if let version = recordVersions[key] { body["baseVersion"] = version }
             changes.append((key, body, nil))
         }
+        recordSnapshot = (storeRevision, current, prints)
         guard !changes.isEmpty else { return 0 }
+        Log.sync.debug("Pushing \(changes.count, privacy: .public) record changes")
         var failures = 0
         for start in stride(from: 0, to: changes.count, by: 500) {
             let batch = Array(changes[start..<min(start + 500, changes.count)])
@@ -850,7 +978,7 @@ final class SyncEngine {
             pendingOverlay[change.key] = nil
         }
         if !conflicted.isEmpty {
-            print("[sync] changed on another device: \(conflicted.sorted().joined(separator: ", "))")
+            Log.sync.notice("\(conflicted.count, privacy: .public) changed on another device: \(conflicted.sorted().joined(separator: ", "), privacy: .public)")
             if !rejected { store.showToast("Changed on another device, so you're seeing the latest.") }
             rejected = true
         }
@@ -878,6 +1006,24 @@ final class SyncEngine {
 
     /// Photos by key: uploaded from here, or fetched to be shown. For this session only.
     @ObservationIgnored private var receiptCache: [String: Data] = [:]
+    /// Alert fingerprints by message, so each is worked out once rather than on every save.
+    @ObservationIgnored private var alertHashes: [String: String] = [:]
+    /// Bumped just before anything saved changes (see `observe`), so a snapshot of the records can tell
+    /// whether it's still current.
+    @ObservationIgnored private var storeRevision = 0
+    /// Every record and its fingerprint as the last save worked them out, and the revision they were taken
+    /// at. The offline copy written right after the save reuses them, instead of turning every payment,
+    /// bill and goal into JSON a second time, unless something changed in between.
+    @ObservationIgnored private var recordSnapshot: (revision: Int, records: [String: (entity: String, id: String, data: Any)],
+                                                    prints: [String: Data])?
+
+    /// An alert's fingerprint (`Txn.alertHash`), remembered: every save fingerprints every row's message.
+    private func hashOf(_ raw: String) -> String {
+        if let known = alertHashes[raw] { return known }
+        let hash = Txn.alertHash(raw)
+        alertHashes[raw] = hash
+        return hash
+    }
     /// Payments and expenses whose photo the server turned down: not tried again this session.
     @ObservationIgnored private var receiptsRefused: Set<String> = []
 
@@ -910,7 +1056,7 @@ final class SyncEngine {
     }
 
     private func receiptFailed(_ id: String, _ error: Error) -> Int {
-        print("[sync] receipt \(id) failed: \(Self.describe(error))")
+        Log.sync.error("Receipt for \(id, privacy: .public) failed: \(Self.summary(error), privacy: .public)")
         guard Self.turnedDown(error) else {
             offline = true
             return 1
@@ -985,6 +1131,13 @@ final class SyncEngine {
 
     // MARK: - You
 
+    /// Your UPI IDs after a load: the settings record's list when it holds the one the server has, else the
+    /// server's (changed on another iPhone, or by an older version that keeps one).
+    nonisolated static func upiList(saved: String, server: String?) -> String {
+        guard let server, !server.isEmpty else { return "" }
+        return Ledger.upiIDs(saved).contains(server.lowercased()) ? saved : server
+    }
+
     private func meDoc() -> JSON {
         let s = store.settings
         return ["name": s.name, "upi": s.upi, "gender": s.gender.rawValue, "birthYear": s.birthYear ?? NSNull()]
@@ -997,15 +1150,18 @@ final class SyncEngine {
         let s = store.settings
         var body: JSON = ["gender": s.gender.rawValue, "birthYear": s.birthYear ?? NSNull()]
         if !s.name.trimmingCharacters(in: .whitespaces).isEmpty { body["name"] = s.name }
-        if s.upi.isEmpty { body["upi"] = NSNull() } else if s.upi.range(of: #"^[\w.\-]{2,}@[a-zA-Z]{2,}$"#, options: .regularExpression) != nil {
-            body["upi"] = s.upi
+        // The server keeps one UPI ID: the first of yours, the one friends pay.
+        let upi = s.mainUPI
+        if upi.isEmpty { body["upi"] = NSNull() } else if upi.range(of: #"^[\w.\-]{2,}@[a-zA-Z]{2,}$"#, options: .regularExpression) != nil {
+            body["upi"] = upi
         }
         do {
             try await write("PATCH", "/v1/me", body)
             sentMe = fingerprint
             return 0
         } catch {
-            print("[sync] profile failed: \(Self.describe(error))")
+            Log.sync.error("Profile save failed: \(Self.summary(error), privacy: .public)")
+            if let error = error as? APIError, Diagnostics.worthReporting(status: error.status) { failedStatus = error.status; failedRequestID = error.requestID }
             return 1
         }
     }
@@ -1052,7 +1208,7 @@ final class SyncEngine {
                     "role": isKitty ? "kitty" : (person?.isGuest == true ? "guest" : "member"),
                     "extra": Wire.object(MemberExtra(personId: personID, initials: person?.initials, gender: person?.gender)),
                 ]
-                if let upi = person?.upi, !upi.isEmpty { row["upi"] = upi }
+                if let upi = person?.mainUPI, !upi.isEmpty { row["upi"] = upi }
                 members[personID] = row
             }
 
@@ -1264,7 +1420,8 @@ final class SyncEngine {
     /// Turned down by the server (a 4xx, say "settle up first"): sending it again won't help, so its
     /// reason is shown and the save ends with a reload that puts back the server's copy.
     private func fail(_ what: String, _ error: Error) -> Int {
-        print("[sync] \(what) failed: \(Self.describe(error))")
+        Log.sync.error("\(what, privacy: .public) failed: \(Self.summary(error), privacy: .public)")
+        if let error = error as? APIError, Diagnostics.worthReporting(status: error.status) { failedStatus = error.status; failedRequestID = error.requestID }
         guard Self.turnedDown(error) else {
             offline = true
             return 1

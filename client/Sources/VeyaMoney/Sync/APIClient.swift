@@ -9,6 +9,8 @@ struct APIError: LocalizedError {
     var status: Int
     var code: String
     var message: String
+    /// The request's id (`X-Request-Id`), the same one the backend logs and tags its Sentry events with.
+    var requestID: String? = nil
 
     var errorDescription: String? { message }
     var isUnauthorized: Bool { status == 401 }
@@ -50,6 +52,7 @@ final class APIClient {
         do {
             return try await perform(method, path, body, idempotencyKey: idempotencyKey)
         } catch let error as APIError where error.isUnauthorized && session != nil && !path.hasPrefix("/v1/auth/") {
+            Log.auth.info("401 on \(Log.route(path), privacy: .public): refreshing the session")
             try await refresh(replacing: token)
             return try await perform(method, path, body, idempotencyKey: idempotencyKey)
         }
@@ -71,36 +74,56 @@ final class APIClient {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        // Our own id for the request: the backend keeps it, so a failure can be matched to its log line and
+        // Sentry event even when no reply came back.
+        let sentID = UUID().uuidString.lowercased()
+        request.setValue(sentID, forHTTPHeaderField: "X-Request-Id")
+        // Logged by route ("/v1/groups/:id"), never with the body, query or token.
+        let route = Log.route(path)
+        let started = ContinuousClock.now
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            let code = (error as? URLError)?.code.rawValue ?? 0
+            Log.network.notice("\(method, privacy: .public) \(route, privacy: .public) didn't get through (URLError \(code, privacy: .public)) after \(Log.ms(since: started), privacy: .public) ms, request \(sentID, privacy: .public)")
+            throw error
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let requestID = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Request-Id") ?? sentID
         let object = (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:]
         guard (200..<300).contains(status) else {
             let error = object["error"] as? JSON
+            let code = error?["code"] as? String ?? "http_\(status)"
+            // The server's code ("settle_first") is a fixed word; its message can name people, so it isn't logged.
+            if status >= 500 {
+                Log.network.error("\(method, privacy: .public) \(route, privacy: .public) → \(status, privacy: .public) \(code, privacy: .public) in \(Log.ms(since: started), privacy: .public) ms, request \(requestID, privacy: .public)")
+            } else {
+                Log.network.notice("\(method, privacy: .public) \(route, privacy: .public) → \(status, privacy: .public) \(code, privacy: .public) in \(Log.ms(since: started), privacy: .public) ms, request \(requestID, privacy: .public)")
+            }
             var message = error?["message"] as? String ?? "Something went wrong (\(status))"
             // A server fault: add the request's reference, so a report can be matched to the backend's logs.
-            if status >= 500, let reference = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Request-Id") {
-                message += " (ref \(reference.prefix(8)))"
+            if status >= 500 {
+                message += " (ref \(requestID.prefix(8)))"
             }
-            throw APIError(status: status, code: error?["code"] as? String ?? "http_\(status)", message: message)
+            throw APIError(status: status, code: code, message: message, requestID: requestID)
         }
+        Log.network.debug("\(method, privacy: .public) \(route, privacy: .public) → \(status, privacy: .public) in \(Log.ms(since: started), privacy: .public) ms, request \(requestID, privacy: .public)")
         return object
     }
 
     // MARK: Session
 
-    /// Texts a sign-in code to a phone. In development the backend prints it in its log (`make logs`) and
-    /// also takes its `OTP_DEV_CODE`.
-    func requestCode(phone: String) async throws {
-        _ = try await perform("POST", "/v1/auth/otp/request", ["phone": phone])
-    }
-
-    /// Signs in with the code from the text. Returns whether the account is new.
-    func signIn(phone: String, code: String) async throws -> Bool {
-        let reply = try await perform("POST", "/v1/auth/otp/verify",
-                                      ["phone": phone, "code": code, "deviceName": UIDevice.current.name])
+    #if DEBUG
+    /// Development only: signs in to the demo account the backend seeds, through `/v1/auth/dev`. The
+    /// backend has that route only outside production. Returns whether the account is new.
+    func signInToDemo() async throws -> Bool {
+        let reply = try await perform("POST", "/v1/auth/dev", ["deviceName": UIDevice.current.name])
         try begin(reply)
+        Log.auth.info("Signed in to the demo account (new account: \(reply["isNew"] as? Bool ?? false, privacy: .public))")
         return reply["isNew"] as? Bool ?? false
     }
+    #endif
 
     /// Signs in with what Sign in with Apple returned. Returns whether the account is new.
     func signIn(apple: AppleSignIn.Result) async throws -> Bool {
@@ -109,6 +132,7 @@ final class APIClient {
         if let name = apple.name, !name.isEmpty { body["name"] = name }
         let reply = try await perform("POST", "/v1/auth/apple", body)
         try begin(reply)
+        Log.auth.info("Signed in with Apple (new account: \(reply["isNew"] as? Bool ?? false, privacy: .public))")
         return reply["isNew"] as? Bool ?? false
     }
 
@@ -117,12 +141,15 @@ final class APIClient {
         let reply = try await perform("POST", "/v1/auth/google",
                                       ["idToken": google.idToken, "nonce": google.nonce, "deviceName": UIDevice.current.name])
         try begin(reply)
+        Log.auth.info("Signed in with Google (new account: \(reply["isNew"] as? Bool ?? false, privacy: .public))")
         return reply["isNew"] as? Bool ?? false
     }
 
     func signOut() {
+        if session != nil { Log.auth.info("Signed out on this iPhone") }
         session = nil
         SessionStore.save(nil)
+        Diagnostics.setUser(nil)
     }
 
     /// One refresh at a time. Requests that got a 401 together share it, and one whose token was already
@@ -142,9 +169,14 @@ final class APIClient {
         do {
             let reply = try await perform("POST", "/v1/auth/refresh", ["refreshToken": refreshToken])
             try begin(reply, userID: userID)
+            Log.auth.info("Session refreshed")
         } catch let error as APIError where error.isUnauthorized {
             // The refresh token was revoked or expired: start over. A dropped connection keeps the session.
+            Log.auth.notice("Refresh turned down (\(error.code, privacy: .public)): signing out")
             signOut()
+            throw error
+        } catch {
+            Log.auth.notice("Refresh didn't get through; keeping the session")
             throw error
         }
     }
@@ -156,6 +188,9 @@ final class APIClient {
         }
         session = Session(accessToken: access, refreshToken: refresh, userID: user)
         SessionStore.save(session)
+        // The account id is an opaque UUID: fine to show in Console, and the only thing crash reports know.
+        Log.auth.debug("Session for account \(user, privacy: .public)")
+        Diagnostics.setUser(user)
     }
 }
 

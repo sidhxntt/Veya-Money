@@ -17,15 +17,23 @@ packages:
   Lottie:
     url: https://github.com/airbnb/lottie-spm.git
     from: "4.5.0"
+  # Crash reports (off until SENTRY_DSN is set; see App/Diagnostics.swift).
+  Sentry:
+    url: https://github.com/getsentry/sentry-cocoa
+    from: "9.36.0"
 targets:
   VeyaMoney:
     type: application
     platform: iOS
+    scheme:
+      testTargets: [VeyaMoneyTests]
     sources:
       - path: Sources/VeyaMoney
     dependencies:
       - package: Inject
       - package: Lottie
+      - package: Sentry
+        product: Sentry
       - target: VeyaMoneyWidgets
     # Sign in with Apple, push, and invite links that open the app (Associated Domains). The App ID needs
     # all three capabilities on (developer.apple.com, or let automatic signing add them on `make phone`).
@@ -51,6 +59,10 @@ targets:
         VeyaMoneyAPIURL: $(VEYAMONEY_API_URL)
         # Continue with Google: the iOS OAuth client id (see GOOGLE_CLIENT_ID below).
         GoogleClientID: $(GOOGLE_CLIENT_ID)
+        # Crash reports: the Sentry DSN (empty: Sentry never starts) and whether it may run in a debug or
+        # simulator build (see SENTRY_DSN below).
+        SentryDSN: $(SENTRY_DSN)
+        SentryDebugEnabled: $(SENTRY_DEBUG_ENABLED)
         # The local backend is plain http: allow it on localhost and the LAN only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -81,6 +93,14 @@ targets:
         # The website that serves invite links (/invite/CODE) and the app-links file iOS checks
         # (web/public/.well-known/apple-app-site-association). Also the backend's APP_LINK_DOMAIN.
         APP_LINK_DOMAIN: veyamoney.netlify.app
+        # Crash reports with Sentry (App/Diagnostics.swift). Empty, Sentry never starts. It also stays off in
+        # debug and simulator builds unless SENTRY_DEBUG_ENABLED is YES. The DSN is not a secret.
+        SENTRY_DSN: https://673b11d39a0bf9e5ec3d0f4b8f8fad72@o4509246926618624.ingest.us.sentry.io/4512533494628352
+        SENTRY_DEBUG_ENABLED: NO
+        # Where Release builds upload their dSYMs (the script below). The token is a secret: never here, pass
+        # it in the environment (SENTRY_AUTH_TOKEN=… xcodebuild …) or in an untracked xcconfig.
+        SENTRY_ORG: veyastudios
+        SENTRY_PROJECT: veyamoney-ios
         # xcodegen defaults to the legacy "iPhone Developer" identity, which does
         # not exist here. The mismatch makes xcodebuild skip signing the bundle on
         # incremental builds once a framework is embedded, and the simulator then
@@ -90,6 +110,49 @@ targets:
         # Lets InjectionIII swap method implementations at runtime. Debug only.
         debug:
           OTHER_LDFLAGS: -Xlinker -interposable
+        # dSYMs, so crash reports can be symbolicated.
+        release:
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+    # Release builds: send the dSYMs to Sentry when SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT are set
+    # and sentry-cli is installed (brew install getsentry/tools/sentry-cli). Otherwise a note, and the build goes on.
+    postBuildScripts:
+      - name: Upload dSYMs to Sentry
+        basedOnDependencyAnalysis: false
+        # Never print the environment: it holds SENTRY_AUTH_TOKEN.
+        showEnvVars: false
+        inputFiles:
+          - ${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${TARGET_NAME}
+        script: |
+          [ "$CONFIGURATION" = "Release" ] || exit 0
+          # The token comes from SENTRY_AUTH_TOKEN or ~/.sentryclirc ([auth] token=…), never from the repo.
+          if { [ -z "$SENTRY_AUTH_TOKEN" ] && ! grep -qs '^token=' "$HOME/.sentryclirc"; } || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT" ]; then
+            echo "note: dSYMs not sent to Sentry: put a token in SENTRY_AUTH_TOKEN or ~/.sentryclirc, and set SENTRY_ORG and SENTRY_PROJECT."
+            exit 0
+          fi
+          export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+          if ! command -v sentry-cli >/dev/null 2>&1; then
+            echo "note: dSYMs not sent to Sentry: sentry-cli isn't installed (brew install getsentry/tools/sentry-cli)."
+            exit 0
+          fi
+          sentry-cli debug-files upload --include-sources "$DWARF_DSYM_FOLDER_PATH" \
+            || echo "warning: sentry-cli couldn't upload the dSYMs; crash reports from this build won't be symbolicated."
+
+  # Unit tests (`make test`): the alert reader, names, accounts and how alerts become rows. Hosted in the app,
+  # so they see its internals with @testable import.
+  VeyaMoneyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/VeyaMoneyTests
+    dependencies:
+      - target: VeyaMoney
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: in.veyastudio.veyamoney.tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/VeyaMoney.app/VeyaMoney
+        BUNDLE_LOADER: $(TEST_HOST)
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
 
   # Home Screen and Lock Screen "Quick log" widgets. They only open veyamoney:// links.
   VeyaMoneyWidgets:

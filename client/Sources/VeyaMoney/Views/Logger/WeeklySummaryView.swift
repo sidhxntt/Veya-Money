@@ -113,10 +113,7 @@ struct WeeklySummaryView: View {
     }
 
     private func weekday(_ ordinal: Int) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_IN")
-        formatter.dateFormat = "EEE"
-        return formatter.string(from: store.date(ordinal: ordinal))
+        Formatters.date("EEE").string(from: store.date(ordinal: ordinal))
     }
 
     private func shortAmount(_ value: Int) -> String {

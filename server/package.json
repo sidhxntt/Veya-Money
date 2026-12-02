@@ -8,11 +8,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "dev:worker": "tsx watch src/worker/index.ts",
+    "dev": "tsx watch --import ./src/instrument.ts src/index.ts",
+    "dev:worker": "tsx watch --import ./src/worker/instrument.ts src/worker/index.ts",
     "build": "tsc -p tsconfig.build.json",
-    "start": "node dist/index.js",
-    "start:worker": "node dist/worker/index.js",
+    "start": "node --enable-source-maps --import ./dist/instrument.js dist/index.js",
+    "start:worker": "node --enable-source-maps --import ./dist/worker/instrument.js dist/worker/index.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
@@ -30,6 +30,7 @@
     "@parse/node-apn": "^6.4.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@sentry/node": "11.23.0",
     "bullmq": "^5.30.0",
     "compression": "^1.8.2",
     "cors": "^2.8.5",

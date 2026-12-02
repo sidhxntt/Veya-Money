@@ -1,31 +1,70 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, productionProblems } from '../src/config.js';
+import { demoPhone } from '../src/lib/demoSeed.js';
+import { logger } from '../src/lib/logger.js';
 import { api, newPhone, signIn } from './helpers.js';
 
-describe('auth', () => {
-  it('signs up with the dev OTP code and marks the account new', async () => {
+const saved = { ...config };
+afterEach(() => {
+  Object.assign(config, saved);
+  vi.restoreAllMocks();
+});
+
+describe('development sign-in', () => {
+  it('signs up with a number and marks the account new, then signs back in to the same account', async () => {
     const s = await signIn();
     expect(s.body.isNew).toBe(true);
     expect(s.body.user.phone).toMatch(/^\+91\d{10}$/);
+    expect(s.body).toMatchObject({ accessToken: expect.any(String), refreshToken: expect.any(String), expiresIn: expect.any(Number) });
+    await api().get('/v1/me').set(s.auth).expect(200);
     const again = await signIn(s.phone);
     expect(again.body.isNew).toBe(false);
     expect(again.userId).toBe(s.userId);
   });
 
-  it('rejects a wrong code with a message (400, so the app does not think its session ended)', async () => {
-    const phone = newPhone();
-    await api().post('/v1/auth/otp/request').send({ phone }).expect(200);
-    const res = await api().post('/v1/auth/otp/verify').send({ phone, code: '000000' });
-    expect(res.status).toBe(400);
-    expect(res.body.error.message).toContain("isn't right");
-  });
-
-  it('accepts 10-digit, +91 and spaced numbers as the same person', async () => {
+  it('accepts 10-digit, +91 and spaced numbers as the same person, and refuses a bad one', async () => {
     const s = await signIn();
     const spaced = `+91 ${s.phone.slice(0, 5)} ${s.phone.slice(5)}`;
     const again = await signIn(spaced);
     expect(again.userId).toBe(s.userId);
+    await api().post('/v1/auth/dev').send({ phone: '12345' }).expect(400);
   });
 
+  it('with no number, signs in to the seeded demo account', async () => {
+    const res = await api().post('/v1/auth/dev').expect(200);
+    expect(res.body.user.phone).toBe(demoPhone());
+    expect(res.body.isNew).toBe(false);
+    const again = await api().post('/v1/auth/dev').send({ deviceName: 'iPhone 17' }).expect(200);
+    expect(again.body.user.id).toBe(res.body.user.id);
+  });
+
+  it("doesn't exist when DEV_SIGN_IN is off, or in production", async () => {
+    config.DEV_SIGN_IN = false;
+    const off = await api().post('/v1/auth/dev').send({ phone: newPhone() }).expect(404);
+    expect(off.body.error.code).toBe('not_found');
+    config.DEV_SIGN_IN = true;
+    config.NODE_ENV = 'production';
+    await api().post('/v1/auth/dev').send({ phone: newPhone() }).expect(404);
+  });
+
+  it('is refused by the production check when on', () => {
+    expect(productionProblems({ ...config, DEV_SIGN_IN: true }).join()).toContain('DEV_SIGN_IN');
+    expect(productionProblems({ ...config, DEV_SIGN_IN: false }).join()).not.toContain('DEV_SIGN_IN');
+  });
+
+  it('logs the user id, never the phone number', async () => {
+    const lines: string[] = [];
+    for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const) {
+      vi.spyOn(logger, level).mockImplementation(((...args: unknown[]) => { lines.push(JSON.stringify(args)); }) as never);
+    }
+    const phone = newPhone();
+    const s = await signIn(phone);
+    expect(lines.some((l) => l.includes(s.userId))).toBe(true);
+    expect(lines.join('\n')).not.toContain(phone);
+  });
+});
+
+describe('auth', () => {
   it('needs a token for /v1 routes', async () => {
     await api().get('/v1/me').expect(401);
     await api().get('/v1/me').set({ Authorization: 'Bearer nope' }).expect(401);

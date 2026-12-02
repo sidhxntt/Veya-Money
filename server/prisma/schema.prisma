@@ -65,20 +65,6 @@ model Session {
   @@map("sessions")
 }
 
-/// Phone sign-in codes, stored hashed.
-model OtpCode {
-  id        String    @id @default(uuid()) @db.Uuid
-  phone     String
-  codeHash  String    @map("code_hash")
-  attempts  Int       @default(0)
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz
-  usedAt    DateTime? @map("used_at") @db.Timestamptz
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
-
-  @@index([phone])
-  @@map("otp_codes")
-}
-
 /// APNs tokens for push.
 model Device {
   id          String   @id @default(uuid()) @db.Uuid

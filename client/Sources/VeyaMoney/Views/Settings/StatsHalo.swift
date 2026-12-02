@@ -112,12 +112,19 @@ struct StatsHaloView: View {
         let stats = makeStats()
         GeometryReader { geo in
             let fit = min(geo.size.width / 393, geo.size.height / 852)
-            TimelineView(.animation) { timeline in
-                let now = timeline.date.timeIntervalSinceReferenceDate
-                let _ = wheel.step(now: now, reduced: reduced)
-                screen(stats, now: now)
+            // The soft light and the header never change, so they're laid out once, under everything
+            // the timeline redraws (the same order as before).
+            ZStack(alignment: .topLeading) {
+                backdrop
+                header
+                TimelineView(.animation) { timeline in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    let _ = wheel.step(now: now, reduced: reduced)
+                    screen(stats, now: now)
+                }
             }
-            .frame(width: 393, height: 852)
+            .frame(width: 393, height: 852, alignment: .topLeading)
+            .clipped()
             .scaleEffect(fit)
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -134,13 +141,6 @@ struct StatsHaloView: View {
         let item = stats[sel]
         let open = wheel.mode == .rest
         return ZStack(alignment: .topLeading) {
-            // a soft light behind the wheel
-            RadialGradient(colors: [Color(hex: 0x1D1E25), Color(hex: 0x111216), Till.ground],
-                           center: UnitPoint(x: Self.cx / 393, y: Self.cy / 852), startRadius: 0, endRadius: 300)
-                .frame(width: 393, height: 852)
-
-            header
-
             card(item, open: open, now: now)
                 .frame(width: 345, height: 250, alignment: .bottom)
                 .offset(x: 24, y: Self.cardBottom - 250)
@@ -155,6 +155,13 @@ struct StatsHaloView: View {
         }
         .frame(width: 393, height: 852, alignment: .topLeading)
         .clipped()
+    }
+
+    /// A soft light behind the wheel.
+    private var backdrop: some View {
+        RadialGradient(colors: [Color(hex: 0x1D1E25), Color(hex: 0x111216), Till.ground],
+                       center: UnitPoint(x: Self.cx / 393, y: Self.cy / 852), startRadius: 0, endRadius: 300)
+            .frame(width: 393, height: 852)
     }
 
     private var header: some View {

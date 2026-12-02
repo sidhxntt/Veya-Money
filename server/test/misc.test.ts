@@ -14,7 +14,7 @@ describe('health and plumbing', () => {
   });
 
   it('answers bad JSON with a 400', async () => {
-    const res = await api().post('/v1/auth/otp/request').set('content-type', 'application/json').send('{"phone":');
+    const res = await api().post('/v1/auth/dev').set('content-type', 'application/json').send('{"phone":');
     expect(res.status).toBe(400);
   });
 });

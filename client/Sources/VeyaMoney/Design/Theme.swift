@@ -117,7 +117,8 @@ enum Theme {
         switch source {
         case "HDFC SMS": return Color(hex: 0x2F6BFF)
         case "ICICI SMS": return Color(hex: 0x6FA3FF)
-        case "Apple Pay", "Card": return Color(hex: 0x111317)
+        // "Apple Pay": a card tap an older version logged.
+        case "Card", "Apple Pay": return Color(hex: 0x111317)
         case "Screenshot": return Color(hex: 0x3DDC97)
         case "Bill scan": return Color(hex: 0xFFB547)
         case "Group": return Color(hex: 0xFFC94D)

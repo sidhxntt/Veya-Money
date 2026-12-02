@@ -29,7 +29,7 @@ struct MyCodeScreen: View {
             [$0[0] * Self.grow + Self.cx - PayEngine.bx, $0[1] * Self.grow + Self.cy - PayEngine.by, $0[2] * Self.grow]
         }
     }
-    private var upi: String { store.settings.upi }
+    private var upi: String { store.settings.mainUPI }
     private var name: String { store.settings.name.isEmpty ? "you" : store.settings.name }
     private var link: String {
         var c = URLComponents()
@@ -43,13 +43,20 @@ struct MyCodeScreen: View {
     var body: some View {
         GeometryReader { geo in
             let fit = min(geo.size.width / PayEngine.w, geo.size.height / PayEngine.h)
-            TimelineView(.animation) { timeline in
-                let now = timeline.date.timeIntervalSinceReferenceDate
-                let _ = engine.step(now: now, shape: shape, grow: 1, landed: false, swung: false, textWidth: 500,
-                                    reduced: reduced, idle: !grabbing)
-                screen(now)
+            // Only the blob and the code riding it change from frame to frame, so only they sit in the
+            // timeline; the rest is laid out once, under and over them in the same order as before.
+            ZStack(alignment: .topLeading) {
+                under
+                TimelineView(.animation) { timeline in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    let _ = engine.step(now: now, shape: shape, grow: 1, landed: false, swung: false, textWidth: 500,
+                                        reduced: reduced, idle: !grabbing)
+                    moving(now)
+                }
+                over
             }
-            .frame(width: PayEngine.w, height: PayEngine.h)
+            .frame(width: PayEngine.w, height: PayEngine.h, alignment: .topLeading)
+            .clipped()
             .scaleEffect(fit)
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -60,7 +67,8 @@ struct MyCodeScreen: View {
         .task(id: link) { qr = upi.isEmpty ? nil : QRCode.image(for: link) }
     }
 
-    private func screen(_ now: Double) -> some View {
+    /// Under the blob: the way out, and the two big words.
+    private var under: some View {
         ZStack(alignment: .topLeading) {
             // the way out, and what this is
             HStack(spacing: 10) {
@@ -99,6 +107,13 @@ struct MyCodeScreen: View {
             .offset(x: 17, y: 98)
             .accessibilityElement(children: .combine)
 
+        }
+        .frame(width: PayEngine.w, height: PayEngine.h, alignment: .topLeading)
+    }
+
+    /// What moves: the blob, the spot you grab it by, and the code riding it.
+    private func moving(_ now: Double) -> some View {
+        ZStack(alignment: .topLeading) {
             // the blob
             Canvas { ctx, _ in
                 _ = now
@@ -122,6 +137,13 @@ struct MyCodeScreen: View {
                 .offset(x: Self.cx - Self.qrSide / 2 + (engine.monoOffset.width - (Self.cx - PayEngine.bx)) * 0.3,
                         y: Self.cy - Self.qrSide / 2 + (engine.monoOffset.height - (Self.cy - PayEngine.by)) * 0.3)
 
+        }
+        .frame(width: PayEngine.w, height: PayEngine.h, alignment: .topLeading)
+    }
+
+    /// Over the blob: you, your UPI ID up the edge, and the discs.
+    private var over: some View {
+        ZStack(alignment: .topLeading) {
             // you
             HStack(spacing: 10) {
                 Avatar(text: store.settings.initials, swatch: store.swatch(person: "me"), size: 42,
@@ -178,7 +200,6 @@ struct MyCodeScreen: View {
                 .offset(x: 20, y: 666)
         }
         .frame(width: PayEngine.w, height: PayEngine.h, alignment: .topLeading)
-        .clipped()
     }
 
     /// The QR on white, or a way to add your UPI ID.

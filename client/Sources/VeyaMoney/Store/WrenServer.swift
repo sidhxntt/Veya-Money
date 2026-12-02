@@ -5,20 +5,30 @@ import Foundation
 /// when the server has no key, the phone's own answer stands.
 extension AppStore {
     func askServer(_ question: String) async -> ChatMessage? {
-        guard AppConfig.shared.wren else { return nil }  // switched off on the server: the phone's answer stands
+        guard AppConfig.shared.wren else {  // switched off on the server: the phone's answer stands
+            Log.wren.debug("Wren is off on the server: answering on the phone")
+            return nil
+        }
         // The conversation so far (the last few turns), then this question.
         var messages: [[String: String]] = chat.suffix(8).filter { !$0.text.isEmpty }.map {
             ["role": $0.fromAI ? "assistant" : "user", "content": String($0.text.prefix(2000))]
         }
         while messages.first?["role"] == "assistant" { messages.removeFirst() }
         messages.append(["role": "user", "content": question])
+        // What's asked and answered is never logged: only that it went, how long it took, and how it ended.
+        let started = ContinuousClock.now
         do {
             let reply = try await APIClient.shared.send("POST", "/v1/ai/chat", ["messages": messages, "context": wrenContext])
-            guard let text = reply["reply"] as? String, !text.isEmpty else { return nil }
+            guard let text = reply["reply"] as? String, !text.isEmpty else {
+                Log.wren.notice("Wren's server answer was empty: answering on the phone")
+                return nil
+            }
             let action = (reply["actions"] as? [String] ?? []).lazy.compactMap(AIAction.init(server:)).first
+            Log.wren.info("Wren answered from the server in \(Log.ms(since: started), privacy: .public) ms (\(messages.count, privacy: .public) turns, action: \(action?.serverName ?? "none", privacy: .public))")
             return ChatMessage(fromAI: true, text: text, action: action,
                                steps: ["Read your question", "Looked at \(monthName)\u{2019}s numbers", "Thought it through"])
         } catch {
+            Log.wren.notice("Wren's server didn't answer (\((error as? APIError)?.code ?? "offline", privacy: .public)): answering on the phone")
             return nil
         }
     }

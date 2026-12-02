@@ -219,26 +219,94 @@ struct PlanDoc: Codable {
 
 /// Device-wide state stored next to the settings toggles in the `settings` record.
 struct SettingsExtras: Codable {
+    /// Balances by bank, the shape older versions of the app read: each original bank's latest. `accountBalances`
+    /// has them by account.
     var balances: [AccountKey: AccountBalance] = [:]
     var cashAtMonthStart = 0
+    /// Switches for the original sources, the shape older versions read. `sourcesIncluded` has them all.
     var accountIncluded: [AccountKey: Bool] = [:]
+    /// The first account's digits at each original bank, the shape older versions read. `ownAccounts` has them all.
     var accountDigits: [AccountKey: String] = [:]
+    /// Your accounts and cards, with their kinds and card limits.
+    var ownAccounts: OwnAccounts? = nil
+    /// Balances by account ("hdfc-0937"), or by bank when the alerts named no digits ("hdfc").
+    var accountBalances: [String: AccountBalance]? = nil
+    /// Which sources count in spending, by `AccountKey` raw value.
+    var sourcesIncluded: [String: Bool]? = nil
     var reminded: Set<String> = []
     var dismissedRecurring: Set<String> = []
     /// The order of the group cards.
     var groupOrder: [String] = []
+    /// Alerts whose rows you deleted (hash → when), so no iPhone logs them again. Capped (`AppStore.capped`).
+    var deletedAlerts: [String: Date]? = nil
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        balances = try c.decodeIfPresent([AccountKey: AccountBalance].self, forKey: .balances) ?? [:]
+        // Keys a newer version added are skipped rather than failing the whole record.
+        balances = Self.byKey(try? c.decodeIfPresent([String: AccountBalance].self, forKey: .balances))
         cashAtMonthStart = try c.decodeIfPresent(Int.self, forKey: .cashAtMonthStart) ?? 0
-        accountIncluded = try c.decodeIfPresent([AccountKey: Bool].self, forKey: .accountIncluded) ?? [:]
-        accountDigits = try c.decodeIfPresent([AccountKey: String].self, forKey: .accountDigits) ?? [:]
+        accountIncluded = Self.byKey(try? c.decodeIfPresent([String: Bool].self, forKey: .accountIncluded))
+        accountDigits = Self.byKey(try? c.decodeIfPresent([String: String].self, forKey: .accountDigits))
+        ownAccounts = try? c.decodeIfPresent(OwnAccounts.self, forKey: .ownAccounts)
+        accountBalances = try? c.decodeIfPresent([String: AccountBalance].self, forKey: .accountBalances)
+        sourcesIncluded = try? c.decodeIfPresent([String: Bool].self, forKey: .sourcesIncluded)
         reminded = try c.decodeIfPresent(Set<String>.self, forKey: .reminded) ?? []
         dismissedRecurring = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedRecurring) ?? []
         groupOrder = try c.decodeIfPresent([String].self, forKey: .groupOrder) ?? []
+        deletedAlerts = try? c.decodeIfPresent([String: Date].self, forKey: .deletedAlerts)
+    }
+}
+
+extension SettingsExtras {
+    private static func byKey<Value>(_ map: [String: Value]?) -> [AccountKey: Value] {
+        var out: [AccountKey: Value] = [:]
+        for (key, value) in map ?? [:] { if let key = AccountKey(rawValue: key) { out[key] = value } }
+        return out
+    }
+
+    /// Your accounts, from the current list or, synced by an older version, one per bank.
+    var accounts: OwnAccounts {
+        ownAccounts ?? OwnAccounts(accountDigits.map { OwnAccount(bank: $0.key, digits: $0.value) }.sorted { $0.id < $1.id })
+    }
+
+    /// Balances by account. A bank's balance from an older version moves to its account when it has only one.
+    var allBalances: [String: AccountBalance] {
+        let accounts = accounts
+        var out = accountBalances ?? Dictionary(uniqueKeysWithValues: balances.map { ($0.key.rawValue, $0.value) })
+        for (id, balance) in out {
+            guard let bank = AccountKey(rawValue: id) else { continue }
+            let held = accounts.at(bank).filter { !$0.kind.isCard }
+            if held.count == 1, out[held[0].id] == nil {
+                out[held[0].id] = balance
+                out[id] = nil
+            }
+        }
+        return out
+    }
+
+    var allIncluded: [AccountKey: Bool] {
+        accountIncluded.merging(Self.byKey(sourcesIncluded)) { $1 }
+    }
+
+    /// Writes accounts, balances and switches in the current shape, and in the old one for older versions.
+    mutating func setAccounts(_ accounts: OwnAccounts, balances all: [String: AccountBalance], included: [AccountKey: Bool]) {
+        ownAccounts = accounts
+        accountBalances = all
+        sourcesIncluded = Dictionary(uniqueKeysWithValues: included.map { ($0.key.rawValue, $0.value) })
+        accountIncluded = included.filter { AccountKey.original.contains($0.key) }
+        accountDigits = [:]
+        balances = [:]
+        for bank in AccountKey.original where bank.isBank {
+            let held = accounts.at(bank)
+            if let first = held.first(where: { $0.kind == .savings && !$0.digits.isEmpty }) ?? held.first(where: { !$0.digits.isEmpty }) {
+                accountDigits[bank] = first.digits
+            }
+            let ids = [bank.rawValue] + held.filter { !$0.kind.isCard }.map(\.id)
+            let latest = ids.compactMap { all[$0] }.max { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+            if let latest { balances[bank] = latest }
+        }
     }
 }
 
