@@ -96,7 +96,7 @@ export function productionProblems(c: typeof config): string[] {
   if (/dev-only|change-me|0123456789abcdef/i.test(c.JWT_SECRET)) problems.push('JWT_SECRET is the development example: make a new one (openssl rand -hex 32)');
   if (c.CORS_ORIGIN.split(',').some((o) => o.trim() === '*')) problems.push('CORS_ORIGIN is "*": list the origins, or leave it empty');
   if (c.OTP_DEV_CODE) problems.push('OTP_DEV_CODE is set: remove it');
-  if (c.S3_ACCESS_KEY === 'veyamoney' || c.S3_SECRET_KEY === 'veyamoney-secret') problems.push('S3 keys are the local MinIO ones');
+  if (c.S3_ACCESS_KEY === 'veyamoney' || c.S3_SECRET_KEY === 'veyamoney-secret') problems.push('S3 keys are the local storage ones');
   return problems;
 }
 

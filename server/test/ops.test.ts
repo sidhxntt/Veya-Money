@@ -27,7 +27,7 @@ describe('CORS', () => {
 });
 
 describe('production settings', () => {
-  it('refuses the development secret, a wildcard origin, the dev code and the local MinIO keys', () => {
+  it('refuses the development secret, a wildcard origin, the dev code and the local storage keys', () => {
     const problems = productionProblems({
       ...config, JWT_SECRET: 'dev-only-secret-change-me-0123456789abcdef', CORS_ORIGIN: '*', OTP_DEV_CODE: '123456',
       S3_ACCESS_KEY: 'veyamoney', S3_SECRET_KEY: 'veyamoney-secret',

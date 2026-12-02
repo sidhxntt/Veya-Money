@@ -13,7 +13,7 @@ export default defineConfig({
       JWT_SECRET: process.env.JWT_SECRET ?? 'test-secret-0123456789abcdef0123456789',
       OTP_DEV_CODE: '123456',
       REDIS_URL: '',
-      // The local MinIO from docker-compose (`minio` inside Docker, localhost outside it).
+      // The local S3 stand-in from docker-compose (`storage` inside Docker, localhost outside it).
       S3_ACCESS_KEY: 'veyamoney',
       S3_SECRET_KEY: 'veyamoney-secret',
       S3_BUCKET: 'veyamoney-receipts',

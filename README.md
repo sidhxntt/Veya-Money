@@ -44,7 +44,7 @@
 ┌──────────────────────────────┐        sign-in, sync, groups         ┌───────────────────────────────┐
 │  client/  iOS app            │  ──────────────────────────────────▶ │  server/  Express backend     │
 │  SwiftUI · Observation       │                                      │  Postgres 16 · Redis · BullMQ │
-│  SMS parsing, plans, goals,  │  ◀──────────────────────────────────  │  MinIO (receipts) · APNs      │
+│  SMS parsing, plans, goals,  │  ◀──────────────────────────────────  │  S3 (receipts) · APNs         │
 │  insights: on device         │        records pulled by cursor      │  Claude for Wren              │
 └──────────────────────────────┘                                      └───────────────────────────────┘
 ```
@@ -57,7 +57,7 @@
 |---|---|
 | App | Swift 6, SwiftUI, Observation, Vision and VisionKit (OCR, bill scanning), PhotosUI, App Intents, WidgetKit, [Lottie](https://github.com/airbnb/lottie-ios), [Inject](https://github.com/krzysztofzablocki/Inject) for hot reload. The Xcode project is generated with XcodeGen |
 | Backend | Node 22, Express 5, TypeScript, Prisma 7, Zod, BullMQ, the Anthropic API, Vitest |
-| Infrastructure | Docker Compose (Postgres 16, Redis 7, MinIO, API, worker) |
+| Infrastructure | Docker Compose (Postgres 16, Redis 7, RustFS for S3, API, worker) |
 
 ## Getting started
 
@@ -95,7 +95,7 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 
 | Command | What it does |
 |---|---|
-| `make up` | Start Postgres, Redis, MinIO, the API and the worker, and seed the demo account. API on http://localhost:3000 |
+| `make up` | Start Postgres, Redis, storage (RustFS), the API and the worker, and seed the demo account. API on http://localhost:3000 |
 | `make seed` | Put the demo account back exactly as `server/prisma/seed-data.json` has it |
 | `make wipe` | Empty the demo account but keep the user (`make seed` refills it) |
 | `make test` | Run the backend integration tests |

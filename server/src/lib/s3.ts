@@ -12,7 +12,7 @@ const makeClient = (endpoint: string | undefined) => keys
 
 /** Presigned URLs are made against the endpoint the phone can reach. */
 const publicClient = makeClient(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT);
-/** Calls the server makes itself go to the endpoint it can reach (inside Docker that's `minio`, not localhost). */
+/** Calls the server makes itself go to the endpoint it can reach (inside Docker that's `storage`, not localhost). */
 const serverClient = makeClient(config.S3_ENDPOINT);
 
 function need(client: S3Client | null): S3Client {

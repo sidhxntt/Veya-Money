@@ -9,7 +9,7 @@ env:         ## Create .env from .env.example (once)
 
 up: env      ## Start everything (API on :3000). The API seeds the demo account itself on start.
 	docker compose up -d --build
-	@echo "\nAPI      http://localhost:3000/health\nMinIO    http://localhost:9001  (veyamoney / veyamoney-secret)\nSign in  +91 98765 43210, code 123456"
+	@echo "\nAPI      http://localhost:3000/health\nStorage  http://localhost:9001  (veyamoney / veyamoney-secret)\nSign in  +91 98765 43210, code 123456"
 
 down:        ## Stop and remove containers (keeps data)
 	docker compose down
@@ -41,7 +41,7 @@ seed-export: ## Save the demo account as it is now into prisma/seed-data.json
 wipe:        ## Empty the demo account but keep the user: removes its records and groups (make seed brings them back)
 	docker compose exec -T postgres psql -U veyamoney veyamoney -v ON_ERROR_STOP=1 -c "$(WIPE_SQL)"
 
-reset:       ## Wipe all data (Postgres, Redis, MinIO) and start fresh
+reset:       ## Wipe all data (Postgres, Redis, storage) and start fresh
 	docker compose down -v
 	$(MAKE) up
 

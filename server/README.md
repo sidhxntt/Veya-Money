@@ -4,7 +4,7 @@ The API behind the Veya Money iOS app. It handles accounts (Sign in with Apple a
 
 **What's left** (keys you need to add, the app wiring, going live) is all in [TODO.md](TODO.md).
 
-Stack: Node 22, Express 5, TypeScript, Prisma 7 and Postgres 16. BullMQ on Redis runs the jobs, MinIO stands in for S3 locally, and APNs sends push.
+Stack: Node 22, Express 5, TypeScript, Prisma 7 and Postgres 16. BullMQ on Redis runs the jobs, RustFS stands in for S3 locally, and APNs sends push.
 
 ## Where the logic lives: the app is frontend-heavy
 
@@ -47,7 +47,7 @@ make logs      # API + worker logs (OTP codes are printed here)
 | What | Where |
 |---|---|
 | API | http://localhost:3000 (`/health` to check) |
-| MinIO console | http://localhost:9001 (veyamoney / veyamoney-secret) |
+| Storage console (RustFS) | http://localhost:9001 (veyamoney / veyamoney-secret) |
 | Postgres | localhost:5432 (veyamoney / veyamoney, db `veyamoney`) |
 | Redis | localhost:6379 |
 | Adminer (`make tools`) | http://localhost:8080 |
@@ -68,7 +68,7 @@ Other commands are listed by `make help`: `make test`, `make migration name=…`
   - `push` sends through APNs. Without APNs keys it only logs the push.
   - `reminders` runs daily at 09:00 IST and pushes for unpaid bills and EMIs due today or in 3 days.
   - `cleanup` runs daily at 03:30 IST. It deletes sign-in codes a day after they expire, `Idempotency-Key` replies after 24 hours, expired sessions, and invites a week after they expire.
-- **postgres**, **redis**, **minio** (plus **minio-init**, which makes the `veyamoney-receipts` bucket).
+- **postgres**, **redis**, **storage** (RustFS, a local S3; plus **storage-init**, which makes the `veyamoney-receipts` bucket).
 
 ## Conventions
 
@@ -220,7 +220,7 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
 
 Set:
 - `NODE_ENV=production`. The API refuses to start with the development `JWT_SECRET`, `CORS_ORIGIN=*`, an
-  `OTP_DEV_CODE`, or the local MinIO keys.
+  `OTP_DEV_CODE`, or the local storage keys.
 - a real `JWT_SECRET` (`openssl rand -hex 32`) and an `ADMIN_TOKEN` (the same way) if you want /admin
 - real S3 in ap-south-1 (leave `S3_ENDPOINT` unset)
 - the Apple keys (Sign in with Apple, APNs), `GOOGLE_CLIENT_IDS`, `ANTHROPIC_API_KEY`, `APP_LINK_DOMAIN`, `APP_STORE_URL`
