@@ -94,9 +94,12 @@ PHONE        ?=
 LAN_IP       := $(shell ipconfig getifaddr en0 2>/dev/null)
 PHONE_API_URL ?= http://$(LAN_IP):3000
 PHONE_APP    := $(DERIVED_DATA)/Build/Products/$(CONFIGURATION)-iphoneos/$(SCHEME).app
-# make ipa: where the archive goes, and the build number (a timestamp, so each upload is higher).
+# make ipa: where the archive goes, and the build number: one more than the last, kept in project.yml.
 ARCHIVE      := $(DERIVED_DATA)/VeyaMoney.xcarchive
-BUILD_NUMBER ?= $(shell date +%y%m%d%H%M)
+# Worked out once (:=), so writing it back to project.yml mid-recipe doesn't move it on again. Override with BUILD_NUMBER=….
+ifndef BUILD_NUMBER
+BUILD_NUMBER := $(shell echo $$(( $$(sed -n 's/^ *CURRENT_PROJECT_VERSION: "\([0-9]*\)"/\1/p' project.yml) + 1 )))
+endif
 DEVICES_JSON := $(DERIVED_DATA)/devices.json
 # App Store Connect API key (make ipa, and make phone without an Apple ID in Xcode). Not secret: the .p8 file is.
 #   Override with ASC_KEY_ID=… ASC_ISSUER=…
@@ -114,7 +117,8 @@ ipa: generate
 	  CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) archive | grep -E "error:|warning: .*sign|\*\* ARCHIVE" ; test $${PIPESTATUS[0]} -eq 0
 	xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportOptionsPlist scripts/ExportOptions.plist \
 	  -exportPath $(DERIVED_DATA)/export -allowProvisioningUpdates $(ASC_AUTH) | grep -E "error|EXPORT" ; test $${PIPESTATUS[0]} -eq 0
-	@echo "→ build $(BUILD_NUMBER): $(CURDIR)/$(DERIVED_DATA)/export/VeyaMoney.ipa (make upload sends it to TestFlight)"
+	@sed -i '' 's/^\( *CURRENT_PROJECT_VERSION:\) "[0-9]*"/\1 "$(BUILD_NUMBER)"/' project.yml
+	@echo "→ build $(BUILD_NUMBER): $(CURDIR)/$(DERIVED_DATA)/export/VeyaMoney.ipa (make upload sends it to TestFlight; commit project.yml)"
 
 ## Upload the IPA from make ipa to App Store Connect; it shows in TestFlight after Apple processes it
 upload:
