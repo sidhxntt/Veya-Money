@@ -3,6 +3,7 @@
 //   WORKER_METRICS_TARGET  the worker's metrics, e.g. worker.railway.internal:9464
 //   METRICS_TOKEN          the same value the API and worker have
 //   GRAFANA_CLOUD_PROMETHEUS_URL, GRAFANA_CLOUD_PROMETHEUS_USER, GRAFANA_CLOUD_API_KEY (metrics:write)
+//   HEALTH_URL             the API's public /health, probed every minute like the app reaches it
 
 prometheus.scrape "veyamoney" {
   targets = [
@@ -12,6 +13,24 @@ prometheus.scrape "veyamoney" {
   metrics_path    = "/metrics"
   scrape_interval = "30s"
   bearer_token    = sys.env("METRICS_TOKEN")
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+// The public /health, through Railway's edge and TLS: probe_success is 1 while it answers 200 within 10 s.
+prometheus.exporter.blackbox "health" {
+  config = "{ modules: { http_2xx: { prober: http, timeout: 10s, http: { valid_status_codes: [200], method: GET } } } }"
+
+  target {
+    name    = "api_health"
+    address = sys.env("HEALTH_URL")
+    module  = "http_2xx"
+  }
+}
+
+prometheus.scrape "health" {
+  targets         = prometheus.exporter.blackbox.health.targets
+  job_name        = "health"
+  scrape_interval = "60s"
   forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
 }
 
