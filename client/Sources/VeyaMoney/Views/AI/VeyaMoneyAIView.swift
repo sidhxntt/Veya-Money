@@ -10,6 +10,9 @@ struct VeyaMoneyAIView: View {
     @State private var model = WrenModel()
     @State private var visible = false
     @State private var pressing = false
+    /// True while a finger is on the drop or the pill; SwiftUI resets it when the system takes the touch
+    /// away (a call, Control Centre, a swipe), which `onEnded` never hears about.
+    @GestureState private var touching = false
     @State private var lastPoint: CGPoint?
     @State private var typing = false
     @State private var draft = ""
@@ -65,6 +68,10 @@ struct VeyaMoneyAIView: View {
             model.pause()
         }
         .onChange(of: reduced) { _, on in model.reduced = on }
+        // a cancelled touch ends the hold too, so it never sticks on "Release to send"
+        .onChange(of: touching) { _, now in if !now { letGo() } }
+        // the pill sits by the home indicator: a press there shouldn't turn into the swipe home
+        .defersSystemGestures(on: .bottom)
         .sensoryFeedback(trigger: model.stepDone) { old, new in new > old ? .impact(flexibility: .soft, intensity: 0.7) : nil }
         .sensoryFeedback(trigger: model.phase) { _, new in new == .done ? .success : nil }
         .sensoryFeedback(trigger: model.held) { _, new in new ? .impact(weight: .light) : nil }
@@ -104,7 +111,8 @@ struct VeyaMoneyAIView: View {
 
     /// Hold to talk, on the drop and on the pill.
     private var talk: some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
                 if !pressing {
                     pressing = true
@@ -115,11 +123,14 @@ struct VeyaMoneyAIView: View {
                     lastPoint = value.location
                 }
             }
-            .onEnded { _ in
-                pressing = false
-                lastPoint = nil
-                model.holdEnd()
-            }
+            .onEnded { _ in letGo() }
+    }
+
+    private func letGo() {
+        guard pressing else { return }
+        pressing = false
+        lastPoint = nil
+        model.holdEnd()
     }
 
     // MARK: Top
@@ -495,8 +506,8 @@ struct VeyaMoneyAIView: View {
                     WrenGlyph.micStand.stroke(style: .wren(1.7))
                 }
                 .frame(width: 20, height: 20)
-                Text(model.held ? "Release to send" : listening ? "Listening" : "Hold to talk")
-                    .id(model.held ? 2 : listening ? 1 : 0)
+                Text(model.held ? "Release to send" : model.finishing ? "Sending" : listening ? "Listening" : "Hold to talk")
+                    .id(model.held ? 2 : model.finishing ? 3 : listening ? 1 : 0)
                     .transition(.wrenRise(y: 7, blur: 3))
             }
             .font(Wren.font(16, .semibold))

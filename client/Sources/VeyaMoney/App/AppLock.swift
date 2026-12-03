@@ -2,9 +2,11 @@ import LocalAuthentication
 import SwiftUI
 import UIKit
 
-/// The Face ID lock (Settings › Privacy). With it on, the app opens locked, and locks again after a minute
-/// away, so a quick trip to GPay to pay someone and back doesn't ask again. Whenever the app isn't in front
-/// (the app switcher, a call), a cover hides what's on screen. Face ID falls back to the iPhone passcode.
+/// The Face ID lock (Settings › Privacy). With it on, the app opens locked, and locks again the moment it
+/// goes to the background (home screen, another app, GPay to settle up), so every return asks for Face ID.
+/// Face ID's own prompt, the photo picker and Sign in with Apple only make the app inactive, so they don't
+/// lock it. Whenever the app isn't in front (the app switcher, a call), a cover hides what's on screen.
+/// Face ID falls back to the iPhone passcode.
 ///
 /// The switch syncs with your settings, but those arrive from the server after the app opens, so the lock
 /// keeps its own copy on the phone and can lock before anything has loaded.
@@ -21,9 +23,6 @@ final class AppLock {
     /// Face ID passed: the padlock springs open for a moment before the cover fades.
     private(set) var opening = false
 
-    @ObservationIgnored private var leftAt: Date?
-    /// How long you can be away before it asks again.
-    private static let grace: TimeInterval = 60
     private static let key = "lockWithFaceID"
 
     private init() {
@@ -75,16 +74,15 @@ final class AppLock {
         switch phase {
         case .active:
             covered = false
-            if let leftAt, Date().timeIntervalSince(leftAt) >= Self.grace { locked = true }
-            leftAt = nil
             if locked { Task { await unlock() } }
         case .inactive:
             covered = true
             if !locked { opening = false }
         case .background:
+            // Away from the app: it locks now, and asks for Face ID when you come back.
             covered = true
-            if !locked { opening = false }
-            if leftAt == nil { leftAt = Date() }
+            opening = false
+            locked = true
         @unknown default:
             break
         }

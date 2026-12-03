@@ -100,12 +100,20 @@ enum Capture {
 struct LogBankAlertIntent: AppIntent {
     static var title: LocalizedStringResource { "Log bank alert" }
     static var description: IntentDescription {
-        IntentDescription("Reads a bank SMS or alert email and logs the payment, refund, salary or transfer in Veya Money.")
+        IntentDescription("The one for Message and Email automations: reads each bank SMS or alert email and logs the payment, refund, salary or transfer in Veya Money. Set Message to Shortcut Input.")
     }
     static var openAppWhenRun: Bool { false }
 
     @Parameter(title: "Message") var message: String
     @Parameter(title: "From an email", default: false) var fromEmail: Bool
+
+    /// Reads as a sentence in Shortcuts, with Message as the blue slot to fill (Settings › Auto-logging's
+    /// guide draws it this way).
+    static var parameterSummary: some ParameterSummary {
+        Summary("Log \(\.$message) as a bank alert") {
+            \.$fromEmail
+        }
+    }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
@@ -124,11 +132,15 @@ struct LogBankAlertIntent: AppIntent {
 struct LogScreenshotIntent: AppIntent {
     static var title: LocalizedStringResource { "Log payment screenshot" }
     static var description: IntentDescription {
-        IntentDescription("Reads a UPI app or bank app payment screen and logs the payment in Veya Money.")
+        IntentDescription("The one for a share-sheet shortcut: reads a UPI app or bank app payment screen and logs the payment in Veya Money. Set Screenshot to Shortcut Input.")
     }
     static var openAppWhenRun: Bool { false }
 
     @Parameter(title: "Screenshot", supportedContentTypes: [.image]) var screenshot: IntentFile
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Log \(\.$screenshot) payment")
+    }
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -176,7 +188,7 @@ enum IncomeOption: String, AppEnum {
 /// "Hey Siri, log an expense in Veya Money."
 struct LogExpenseIntent: AppIntent {
     static var title: LocalizedStringResource { "Log an expense" }
-    static var description: IntentDescription { IntentDescription("Adds something you spent to Home.") }
+    static var description: IntentDescription { IntentDescription("For Siri: adds something you spent to Home. For automations, use Log bank alert.") }
     static var openAppWhenRun: Bool { false }
 
     @Parameter(title: "Amount (₹)") var amount: Double

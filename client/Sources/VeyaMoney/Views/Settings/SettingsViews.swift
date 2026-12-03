@@ -227,6 +227,8 @@ struct SettingsView: View {
 /// Shortcuts automations to set up, and ways to try it.
 struct AutoLoggingSettingsView: View {
     @Environment(AppStore.self) private var store
+    /// The step-by-step Shortcuts guide on screen, if any.
+    @State private var guide: SetupGuide?
 
     /// One way payments come in.
     private struct Source {
@@ -263,6 +265,8 @@ struct AutoLoggingSettingsView: View {
         let state = AutoLogState(s, seen: CaptureLog.shared.seen)
         let review = store.reviewTxns.count
         SettingsScroll(title: "Auto-logging") {
+            setupCard(s)
+
             VStack(spacing: 12) {
                 FlowCanvas(
                     name: "From alert to your log",
@@ -297,11 +301,8 @@ struct AutoLoggingSettingsView: View {
 
             if s.emailCapture {
                 FormCard(title: "Alert emails") {
-                    InfoRow(label: "Email automation", value: CaptureLog.shared.has(.email) ? "Working" : "Not seen yet",
-                            valueColor: CaptureLog.shared.has(.email) ? Theme.green : Theme.subtle)
+                    guideRow(.email, label: "Email automation")
                     RowDivider()
-                    NoteRow(text: "Shortcuts → Automation → New → Email. Pick your bank as the sender, choose Run Immediately and turn off Notify When Run. Add \u{201C}Log bank alert\u{201D} with the email, and turn on From an email.")
-                        .padding(.top, 6)
                     NoteRow(text: "It only sees accounts in Apple\u{2019}s Mail app. For Gmail or Outlook, add the account to Mail (Settings → Apps → Mail → Mail Accounts), or forward your bank\u{2019}s alerts to your iCloud Mail.")
                         .padding(.bottom, 6)
                 }
@@ -312,6 +313,93 @@ struct AutoLoggingSettingsView: View {
                 tryTile("doc.on.clipboard", "Paste an alert", "A bank SMS or alert email you copied") { store.logClipboardAlert() }
             }
         }
+        .fullScreenCover(item: $guide) { guide in
+            SetupGuideView(guide, then: SetupGuide.allCases.filter { $0.isOn(store.settings) })
+        }
+    }
+
+    /// The way in at the top: how many automations are set up, and the next one to do, step by step.
+    /// Gone once every switched-on source is set up.
+    @ViewBuilder private func setupCard(_ s: AppSettings) -> some View {
+        let relevant = SetupGuide.allCases.filter { $0.isOn(s) }
+        let done = relevant.filter { $0.status != .notSet }.count
+        if let next = relevant.first(where: { $0.status == .notSet }) {
+            Button { guide = next } label: {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top) {
+                        SettingIcon(symbol: "wand.and.stars", size: 44)
+                        Spacer()
+                        Text("\(done) of \(relevant.count) set up")
+                            .font(.ember(13)).foregroundStyle(Ember.dim).monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(done == 0 ? "Set up auto-logging" : "Finish setting up")
+                            .font(.ember(21, .semibold)).tracking(-0.3).foregroundStyle(.white)
+                        Text("About a minute each, one tap at a time, with pictures of every screen. Next: \(next.title).")
+                            .font(.ember(14)).foregroundStyle(Ember.dim)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 4) {
+                        ForEach(relevant) { item in
+                            Capsule()
+                                .fill(item.status == .working ? Ember.good : item.status == .waiting ? Color.white : Color.white.opacity(0.1))
+                                .frame(height: 5)
+                        }
+                    }
+                    Text(done == 0 ? "Start" : "Continue")
+                        .font(.ember(15.5, .semibold))
+                        .foregroundStyle(Ember.paleInk)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Capsule().fill(.white))
+                }
+                .padding(20)
+                .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Ember.tile))
+                .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            }
+            .buttonStyle(EmberPress(scale: 0.97))
+            .transition(.opacity)
+        }
+    }
+
+    /// One automation as a row: tap it for its guide. Working once something has come through, waiting once
+    /// its guide is done, otherwise "Set up".
+    private func guideRow(_ item: SetupGuide, label: String) -> some View {
+        let status = item.status
+        return Button { guide = item } label: {
+            HStack(spacing: 12) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 13, weight: .light))
+                    .foregroundStyle(.white.opacity(status == .working ? 0.9 : 0.45))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Ember.well))
+                Text(label).font(.ember(15.5)).foregroundStyle(.white.opacity(status == .working ? 0.9 : 0.7))
+                Spacer(minLength: 8)
+                ZStack(alignment: .trailing) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 19))
+                        .foregroundStyle(Ember.good)
+                        .scaleEffect(status == .working ? 1 : 0.3)
+                        .opacity(status == .working ? 1 : 0)
+                    Text(item.waiting).font(.ember(13)).foregroundStyle(Ember.note)
+                        .opacity(status == .waiting ? 1 : 0)
+                    HStack(spacing: 4) {
+                        Text("Set up").font(.ember(14, .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(Ember.accent)
+                    .opacity(status == .notSet ? 1 : 0)
+                }
+                .animation(.timingCurve(0.3, 1.6, 0.5, 1, duration: 0.38), value: status)
+            }
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EmberPress(scale: 0.98))
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(status == .working ? "Working" : status == .waiting ? item.waiting : "Not set up")
     }
 
     // MARK: Pieces
@@ -352,24 +440,21 @@ struct AutoLoggingSettingsView: View {
 
     private func shortcutsCard(_ s: AppSettings) -> some View {
         // Lit once something has actually come through that way on this iPhone (the app can't see Shortcuts).
-        let log = CaptureLog.shared
-        let steps: [(symbol: String, label: String, done: Bool)] = [
+        let rows: [(guide: SetupGuide, label: String)] = [
             // Three broad words, in nearly every bank alert however it's worded; what isn't a payment is ignored.
-            ("message", "SMS with \u{201C}Rs\u{201D}", s.smsCapture && log.has(.smsRs)),
-            ("message", "SMS with \u{201C}INR\u{201D}", s.smsCapture && log.has(.smsINR)),
-            ("message", "SMS with \u{201C}A/c\u{201D}", s.smsCapture && log.has(.smsAccount)),
-            ("square.and.arrow.up", "Share sheet", s.screenshotCapture && log.has(.screenshot)),
+            (.smsRs, "SMS with \u{201C}Rs\u{201D}"),
+            (.smsINR, "SMS with \u{201C}INR\u{201D}"),
+            (.smsAccount, "SMS with \u{201C}A/c\u{201D}"),
+            (.screenshot, "Share sheet"),
         ]
-        let set = steps.filter { $0.done }.count
+        let working = rows.filter { $0.guide.isOn(s) && $0.guide.status == .working }.count
         return FormCard(title: "Shortcuts") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .lastTextBaseline) {
-                    Text("\(set) of \(steps.count) working").font(.ember(20, .semibold)).tracking(-0.3).foregroundStyle(.white)
+                    Text("\(working) of \(rows.count) working").font(.ember(20, .semibold)).tracking(-0.3).foregroundStyle(.white)
                         .contentTransition(.numericText())
                     Spacer()
-                    Button {
-                        if let url = URL(string: "shortcuts://create-automation") { UIApplication.shared.open(url) }
-                    } label: {
+                    Button(action: openShortcutsApp) {
                         Text("Open Shortcuts")
                             .font(.ember(13.5, .semibold))
                             .foregroundStyle(Ember.paleInk)
@@ -379,44 +464,24 @@ struct AutoLoggingSettingsView: View {
                     }
                     .buttonStyle(EmberPress(scale: 0.95))
                 }
-                // one pill per automation, lit when it's set
+                // one pill per automation, lit when it's working
                 HStack(spacing: 4) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                        Capsule().fill(step.done ? Ember.good : .white.opacity(0.1)).frame(height: 5)
-                            .animation(.easeOut(duration: 0.3).delay(Double(index) * 0.04), value: step.done)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        let on = row.guide.isOn(s) && row.guide.status == .working
+                        Capsule().fill(on ? Ember.good : .white.opacity(0.1)).frame(height: 5)
+                            .animation(.easeOut(duration: 0.3).delay(Double(index) * 0.04), value: on)
                     }
                 }
             }
             .padding(.vertical, 14)
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 RowDivider()
-                HStack(spacing: 12) {
-                    Image(systemName: step.symbol)
-                        .font(.system(size: 13, weight: .light))
-                        .foregroundStyle(.white.opacity(step.done ? 0.9 : 0.45))
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Ember.well))
-                    Text(step.label).font(.ember(15.5)).foregroundStyle(.white.opacity(step.done ? 0.9 : 0.55))
-                    Spacer(minLength: 8)
-                    ZStack {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 19))
-                            .foregroundStyle(Ember.good)
-                            .scaleEffect(step.done ? 1 : 0.3)
-                            .opacity(step.done ? 1 : 0)
-                        Text("Not seen yet").font(.ember(13)).foregroundStyle(Ember.note)
-                            .opacity(step.done ? 0 : 1)
-                    }
-                    .animation(.timingCurve(0.3, 1.6, 0.5, 1, duration: 0.38), value: step.done)
-                }
-                .frame(minHeight: 52)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(step.done ? "Working" : "Not seen yet")
+                guideRow(row.guide, label: row.label)
             }
             RowDivider()
-            NoteRow(text: "Shortcuts → Automation → New → Message. Set Message Contains to Rs, choose Run Immediately and turn off Notify When Run. Add \u{201C}Log bank alert\u{201D} with the Message. Then the same for INR, and for A/c. Each lights up here after its first SMS.")
+            NoteRow(text: "Banks word amounts differently, so it takes three SMS automations: one each for \u{201C}Rs\u{201D}, \u{201C}INR\u{201D} and \u{201C}A/c\u{201D}. Between them they catch nearly every bank alert. Tap one to set it up, step by step.")
                 .padding(.top, 6)
-            NoteRow(text: "Between them they catch nearly every bank alert, whether it says sent, paid, debited, charged or withdrawn. OTPs, offers and chats are ignored. If an alert still doesn\u{2019}t show up, add one more with a word from it, like \u{20B9}.")
+            NoteRow(text: "OTPs, offers and chats are ignored. If an alert still doesn\u{2019}t show up, add one more automation with a word from it, like \u{20B9}.")
             NoteRow(text: "Bank only alerts in its app or on WhatsApp? Turn on SMS alerts with your bank: iOS doesn\u{2019}t let apps read other apps\u{2019} notifications.")
                 .padding(.bottom, 6)
         }
@@ -1120,48 +1185,6 @@ private struct LegalScreen: View {
 }
 
 private let legalUpdated = "2 December 2026"
-
-struct TermsView: View {
-    var body: some View {
-        LegalScreen(title: "Terms of Service", updated: legalUpdated, sections: [
-            ("Using Veya Money", "Veya Money helps you track spending, plan your money and split costs with people you choose. You are responsible for the accuracy of what you record, and for keeping your iPhone and your account secure."),
-            ("Not a bank", "Veya Money is not a bank or a payment app. It never holds or moves your money. Settling up hands you over to your own UPI app, and Veya Money only records that the settlement happened."),
-            ("Groups", "You are responsible for settling balances with the people you share groups with. Balances are worked out from what the group's members record."),
-            ("Your content", "What you log belongs to you. You let Veya Money store and process it to provide the app's features, including sync between your devices, groups and Wren."),
-            ("It reads, it can misread", "Alerts are read automatically and can be read wrong; anything Veya Money isn't sure about waits in To review for you. Wren's answers can be wrong too. Check before you rely on them."),
-            ("Fair use", "Don't misuse the app, try to break it, or add anyone else's details without their permission."),
-            ("Availability", "Veya Money is an iPhone app, for iOS 18 and later. Some features depend on iOS, on Shortcuts and on the alerts your bank sends."),
-            ("Ending the agreement", "You can stop using Veya Money and delete your account at any time. We may suspend accounts that break these terms or use the app to harm other people."),
-        ])
-    }
-}
-
-struct PrivacyPolicyView: View {
-    var body: some View {
-        LegalScreen(title: "Privacy Policy", updated: legalUpdated, sections: [
-            ("What we collect", "Your name, whether you sign in with Apple or Google (and the email address they share, if any), your UPI ID if you add it, the payments you log, your plans and goals, and the groups you share."),
-            ("Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS or alert email your Shortcuts automation hands over, a screenshot you share or an alert you paste. They are read on your iPhone, and the message text stays there. Only the payment it describes is kept (the amount, the name, the category and the day), with a fingerprint of the message so the same alert isn't logged twice."),
-            ("No bank login", "Veya Money never asks for your net banking password, card details or UPI PIN, and it never moves money. Settling up opens your own UPI app."),
-            ("Where it's kept", "What you log is saved to your account on Veya Money's servers, so it is there when you sign in on another iPhone. Receipt photos you add are kept with it."),
-            ("Wren", "Questions your iPhone can answer, it answers on its own. For the rest, it sends the question with a short summary it puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements. Those answers are written by Claude, an AI model made by Anthropic, through our server."),
-            ("Who can see it", "People in a group see the expenses in that group and your share of them. Nobody sees your personal payments."),
-            ("Crash reports", "When the app crashes or a sync fails, Veya Money sends a report to Sentry, the service we use to find and fix bugs. It says what went wrong and where, with the app and iOS version, your iPhone model and your account's id number. Never your payments, amounts, names, messages or contacts."),
-            ("Never sold", "We never sell your data, and we never share it with advertisers."),
-            ("Your choices", "Turn any auto-logging source off, lock the app with Face ID, hide amounts, download any month as a CSV statement, or delete your account. Deleting it removes your personal data, sessions, devices and receipt photos. In groups your name, phone and UPI ID are wiped; the amounts stay, so everyone else's balances still add up."),
-        ])
-    }
-}
-
-struct DisclaimerView: View {
-    var body: some View {
-        LegalScreen(title: "Not financial advice", updated: legalUpdated, sections: [
-            ("General information", "Money plans, budgets, insights, the investment split and Wren's answers are general information to help you see your own money. They are not financial, investment, tax or legal advice."),
-            ("The investment split", "The Invest guide is worked out from your plan and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions."),
-            ("Your numbers", "Figures come from the alerts you send and what you enter, and can be incomplete or misread. Check them against your bank before you act on them."),
-            ("Your decisions", "What you do with your money is your decision. Veya Money is not a bank, an adviser or a party to any payment."),
-        ])
-    }
-}
 
 struct HelpView: View {
     var body: some View {

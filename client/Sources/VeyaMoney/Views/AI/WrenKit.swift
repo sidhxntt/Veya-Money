@@ -94,6 +94,10 @@ final class WrenModel {
     @ObservationIgnored private var micLive = false
     /// Which hold the ear's words belong to, so late words from an old one are dropped.
     @ObservationIgnored private var session = 0
+    /// When the finger went down, to tell a tap from a hold.
+    @ObservationIgnored private var pressedAt = Date.distantPast
+    /// Let go, waiting for the recognizer's last words.
+    private(set) var finishing = false
 
     static let deniedHint = "Turn on the microphone and speech recognition for Veya Money in Settings, or type."
 
@@ -132,7 +136,8 @@ final class WrenModel {
 
     // MARK: What you do
 
-    /// Finger down on the drop or the pill: it listens.
+    /// Finger down on the drop or the pill: it listens. The screen answers at once; the microphone
+    /// comes on a moment later off the main thread, and the words follow as they're recognized.
     func holdStart() {
         guard !held else { return }
         switch WrenEar.access {
@@ -141,6 +146,7 @@ final class WrenModel {
             Task { [weak self] in
                 let granted = await WrenEar.ask()
                 self?.hint = granted ? nil : Self.deniedHint
+                if granted { self?.ear.prepare() }
             }
             return
         case .denied:
@@ -151,17 +157,22 @@ final class WrenModel {
             break
         }
         reset()
+        finishing = false
         session += 1
         let current = session
-        micLive = ear.start { [weak self] text in
+        pressedAt = .now
+        micLive = true
+        ear.start(heard: { [weak self] text, final in
             guard let self, self.session == current, self.phase == .listening else { return }
-            self.hear(text)
-        }
-        guard micLive else {
-            hint = "Speech isn't available right now. Type instead."
-            phase = .idle
-            return
-        }
+            self.hear(text, final: final)
+        }, failed: { [weak self] in
+            guard let self, self.session == current else { return }
+            self.micLive = false
+            self.held = false
+            self.finishing = false
+            self.phase = .idle
+            self.hint = "Speech isn't available right now. Type instead."
+        })
         phase = .listening
         held = true
         drop.energy = 0.6
@@ -174,29 +185,46 @@ final class WrenModel {
         drop.energy = min(1, drop.energy + distance / 60)
     }
 
-    /// Finger up: it sends what it heard (nothing heard: back to Ready).
+    /// Finger up: it sends what it heard once the recognizer has the last words (or after a short wait).
+    /// A quick tap says to hold; a hold with nothing heard says so, rather than going quiet.
     func holdEnd() {
         guard held else { return }
         held = false
         if micLive {
-            ear.finish()
-            // let the recognizer catch the last words
-            later(0.45) {
-                self.ear.stop()
-                self.micLive = false
-                if self.words.isEmpty {
-                    self.phase = .idle
-                    self.blip([.init(f: 300, to: 220, d: 0.05, g: 0.03)])
-                } else {
-                    self.send()
-                }
+            if Date.now.timeIntervalSince(pressedAt) < 0.3 && words.isEmpty {
+                ear.stop()
+                micLive = false
+                phase = .idle
+                hint = "Keep holding while you talk, then let go."
+                blip([.init(f: 300, to: 220, d: 0.05, g: 0.03)])
+                return
             }
+            finishing = true
+            ear.finish()
+            // the final words usually come within half a second; never wait longer than this
+            later(1.4) { self.finishListening() }
         } else if heard < 2 {
             phase = .idle
             blip([.init(f: 300, to: 220, d: 0.05, g: 0.03)])
         } else {
             heard = words.count
             schedule()
+        }
+    }
+
+    /// The recognizer is done (or the wait is over): send, or say nothing was heard.
+    private func finishListening() {
+        guard finishing else { return }
+        finishing = false
+        timer?.cancel()
+        ear.stop()
+        micLive = false
+        if words.isEmpty {
+            phase = .idle
+            hint = "Didn't catch that. Hold and try again, or type."
+            blip([.init(f: 300, to: 220, d: 0.05, g: 0.03)])
+        } else {
+            send()
         }
     }
 
@@ -209,6 +237,7 @@ final class WrenModel {
             micLive = false
         }
         held = false
+        finishing = false
         reset()
         words = text.split(separator: " ").map(String.init)
         blip([.init(f: 520, to: 880, d: 0.05, g: 0.04)])
@@ -272,6 +301,7 @@ final class WrenModel {
             micLive = false
         }
         held = false
+        finishing = false
         phase = .idle
         reset()
         blip([.init(f: 1500, d: 0.015, g: 0.025, noise: true)])
@@ -280,27 +310,32 @@ final class WrenModel {
     /// The screen went away (another screen opened on top): nothing listens behind it.
     func pause() {
         timer?.cancel()
-        if micLive {
-            ear.stop()
-            micLive = false
-        }
+        micLive = false
+        ear.release()
         if phase == .listening {
             held = false
+            finishing = false
             phase = .idle
             reset()
         }
     }
 
-    /// Back on screen: whatever was running carries on.
+    /// Back on screen: whatever was running carries on, and the microphone is made ready for a press.
     func resume() {
+        ear.prepare()
         schedule()
     }
 
     // MARK: The request, step by step
 
-    private func hear(_ text: String) {
-        words = text.split(separator: " ").map(String.init)
-        heard = words.count
+    private func hear(_ text: String, final: Bool) {
+        let next = text.split(separator: " ").map(String.init)
+        // an empty final (nothing more was recognized) keeps what was already heard
+        if !next.isEmpty {
+            words = next
+            heard = words.count
+        }
+        if final && finishing { finishListening() }
     }
 
     private func send() {
@@ -648,18 +683,24 @@ final class WrenDrop {
 // MARK: - Hearing
 
 /// The microphone through Apple's speech recognizer, plus the input level that makes the drop bristle.
-/// Not on the main actor on purpose: the tap and the recognizer call back on their own threads, so
-/// what they touch sits behind a lock.
+/// Not on the main actor on purpose: starting the microphone means switching the audio session and
+/// starting an engine, which takes a few hundred milliseconds, so it all runs on its own serial queue and
+/// the press shows at once. The tap and the recognizer call back on their own threads; what they touch
+/// sits behind a lock.
 final class WrenEar: @unchecked Sendable {
     enum Access { case unknown, granted, denied }
 
+    private let queue = DispatchQueue(label: "in.veyastudio.veyamoney.wren-ear", qos: .userInitiated)
     private let engine = AVAudioEngine()
     private let lock = NSLock()
+    private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var tapped = false
-    private var active = false
+    private var prepared = false
     private var rawLevel = 0.0
+    /// Which start the recognizer's answers belong to, so a cancelled one can't speak for the next.
+    private var run = 0
 
     var level: Double { lock.withLock { rawLevel } }
 
@@ -680,28 +721,83 @@ final class WrenEar: @unchecked Sendable {
         return await AVAudioApplication.requestRecordPermission()
     }
 
-    /// Starts listening; `heard` gets the words so far, on the main actor. False if it can't listen.
-    func start(heard: @escaping @MainActor @Sendable (String) -> Void) -> Bool {
-        stop()
-        guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-              recognizer.isAvailable else { return false }
-        let audio = AVAudioSession.sharedInstance()
-        do {
-            try audio.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers])
-            try audio.setActive(true)
-        } catch {
-            restore()
+    /// While Wren is on screen: the recognizer is made and the session can record, so a press only has to
+    /// turn the microphone on. Nothing records until `start`.
+    func prepare() {
+        queue.async { [self] in
+            guard !prepared, Self.access == .granted else { return }
+            if recognizer == nil {
+                recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            }
+            try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers])
+            prepared = true
+        }
+    }
+
+    /// Starts listening. `heard` gets the words so far and whether they're final, on the main actor;
+    /// `failed` if the microphone or the recognizer couldn't start.
+    func start(heard: @escaping @MainActor @Sendable (String, Bool) -> Void,
+               failed: @escaping @MainActor @Sendable () -> Void) {
+        queue.async { [self] in
+            if !begin(heard: heard) {
+                tearDown()
+                Task { @MainActor in failed() }
+            }
+        }
+    }
+
+    /// Stops the microphone but lets the recognizer finish the last words (they arrive as final).
+    func finish() {
+        queue.async { [self] in endAudio() }
+    }
+
+    /// Stops listening at once, dropping anything still on its way.
+    func stop() {
+        queue.async { [self] in tearDown() }
+    }
+
+    /// Wren left the screen: stop, and hand the audio back to the app's sounds.
+    func release() {
+        queue.async { [self] in
+            tearDown()
+            guard prepared else { return }
+            prepared = false
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        }
+    }
+
+    // MARK: On the queue
+
+    private func begin(heard: @escaping @MainActor @Sendable (String, Bool) -> Void) -> Bool {
+        tearDown()
+        if recognizer == nil {
+            recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        }
+        guard let recognizer, recognizer.isAvailable else {
+            Log.wren.notice("Speech recognizer unavailable")
             return false
         }
-        active = true
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            if audio.category != .playAndRecord {
+                try audio.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers])
+            }
+            try audio.setActive(true)
+        } catch {
+            Log.wren.error("Couldn't open the microphone: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
+            return false
+        }
+        prepared = true
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .search
         request.addsPunctuation = true
+        // On the iPhone when it can: words show sooner, and it works without a connection.
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            stop()
+            Log.wren.error("The microphone has no input format")
             return false
         }
         lock.withLock { self.request = request }
@@ -713,18 +809,29 @@ final class WrenEar: @unchecked Sendable {
         do {
             try engine.start()
         } catch {
-            stop()
+            Log.wren.error("The microphone didn't start: \((error as NSError).code, privacy: .public)")
             return false
         }
-        task = recognizer.recognitionTask(with: request) { result, _ in
-            guard let text = result?.bestTranscription.formattedString else { return }
-            Task { @MainActor in heard(text) }
+        let current = lock.withLock { run += 1; return run }
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self, self.lock.withLock({ self.run == current }) else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                let final = result.isFinal
+                Task { @MainActor in heard(text, final) }
+            } else if let error {
+                let error = error as NSError
+                // 1110 is "no speech detected": an empty hold, not a fault.
+                if error.code != 1110 && error.code != 216 {
+                    Log.wren.notice("Speech recognition ended: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
+                }
+                Task { @MainActor in heard("", true) }
+            }
         }
         return true
     }
 
-    /// Stops the microphone but lets the recognizer finish the last words.
-    func finish() {
+    private func endAudio() {
         if engine.isRunning { engine.stop() }
         if tapped {
             engine.inputNode.removeTap(onBus: 0)
@@ -736,18 +843,14 @@ final class WrenEar: @unchecked Sendable {
         }
     }
 
-    /// Stops everything and hands the audio back to the app's sounds.
-    func stop() {
-        finish()
+    private func tearDown() {
+        endAudio()
+        lock.withLock {
+            run += 1
+            request = nil
+        }
         task?.cancel()
         task = nil
-        lock.withLock { request = nil }
-        if active { restore() }
-    }
-
-    private func restore() {
-        active = false
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
     }
 
     /// On the audio thread: feeds the recognizer and measures how loud it is.

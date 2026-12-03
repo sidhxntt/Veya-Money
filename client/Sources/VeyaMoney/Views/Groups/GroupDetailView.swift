@@ -2504,12 +2504,6 @@ struct AcrossGroupsView: View {
                 HStack {
                     Text("What you'll see").font(Almanac.font(13, .semibold)).foregroundStyle(Theme.subtle)
                     Spacer()
-                    Text("Example")
-                        .font(Almanac.font(11, .bold))
-                        .foregroundStyle(Theme.subtle)
-                        .padding(.horizontal, 9)
-                        .frame(height: 22)
-                        .background(Capsule().fill(Till.tile))
                 }
                 .padding(.horizontal, 4)
                 FoldStack(items: [

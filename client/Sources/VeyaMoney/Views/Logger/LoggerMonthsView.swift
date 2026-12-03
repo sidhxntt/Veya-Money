@@ -69,13 +69,6 @@ struct LoggerMonthsView: View {
     /// out by themselves, then what will show up here and the way back.
     private var pastMonthsEmpty: some View {
         VStack(spacing: 20) {
-            // Made-up months, tagged so nobody mistakes them for real data.
-            Text("Example")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Till.ink2)
-                .padding(.horizontal, 9)
-                .frame(height: 22)
-                .background(Capsule().fill(Till.tile))
             CardFan(cards: [
                 .init(id: "oct", name: "October", line: "₹42,300", note: "142 payments · Food the most",
                       tone: 0x2F6BFF, ink: 0xF5F7FF),

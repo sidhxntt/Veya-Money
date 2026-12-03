@@ -619,16 +619,25 @@ struct EmberProfileScreen: View {
         withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.42)) { tilt = .zero }
     }
 
+    /// "Siddhant Gupta" → "Siddhant\nGupta": the first word, then everything after it.
+    private static func twoLines(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard let space = trimmed.firstIndex(of: " ") else { return trimmed }
+        return String(trimmed[..<space]) + "\n" + trimmed[trimmed.index(after: space)...].trimmingCharacters(in: .whitespaces)
+    }
+
     private func panel(width w: CGFloat, height h: CGFloat, radius: CGFloat, glassLeft: CGFloat) -> some View {
         let stage = store.lifeStage
         return ZStack(alignment: .topLeading) {
             EmberGlow(still: still, shift: CGSize(width: -14 * tilt.width, height: -10 * tilt.height))
             // The pale corner: you, in dark ink.
             VStack(alignment: .leading, spacing: 5) {
-                Text(store.settings.name.isEmpty ? "Veya Money" : store.settings.name)
+                // First name on one line, the rest under it, kept clear of the floating card.
+                Text(Self.twoLines(store.settings.name.isEmpty ? "Veya Money" : store.settings.name))
                     .font(.ember(23, .bold)).tracking(-0.28)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.7)
+                    .frame(maxWidth: max(0, glassLeft - 28 - 12), alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(store.age.map { age in "\(age) yrs · \(stage?.name ?? "")" } ?? "Add your age")
                     Text(stage?.tagline ?? "in Edit profile.")
@@ -682,9 +691,9 @@ struct EmberProfileScreen: View {
             }
             group("Help & legal") {
                 EmberRow(title: "Help", note: "Setting up, fixing a payment", symbol: "questionmark.bubble") { store.push(.help) }
-                EmberRow(title: "Terms of Service", symbol: "doc.text") { store.push(.terms) }
-                EmberRow(title: "Privacy Policy", symbol: "hand.raised") { store.push(.privacyPolicy) }
-                EmberRow(title: "Not financial advice", symbol: "info.circle") { store.push(.disclaimer) }
+                EmberRow(title: "Terms of Service", symbol: "doc.text") { LegalPage.terms.open() }
+                EmberRow(title: "Privacy Policy", symbol: "hand.raised") { LegalPage.privacy.open() }
+                EmberRow(title: "Not financial advice", symbol: "info.circle") { LegalPage.disclaimer.open() }
             }
             group("Account") {
                 EmberRow(title: "Log out", symbol: "rectangle.portrait.and.arrow.right") {

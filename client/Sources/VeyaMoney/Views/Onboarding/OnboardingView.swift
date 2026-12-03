@@ -32,14 +32,6 @@ struct OnboardingView: View {
 
     enum UPIState { case idle, verifying, verified, invalid }
 
-    /// The legal page opened from the sign-in screen's small print, if any.
-    @State private var legal: LegalPage?
-
-    enum LegalPage: String, Identifiable {
-        case terms, privacy
-        var id: String { rawValue }
-    }
-
     /// The profile steps, in order.
     private var steps: [Step] { [.name, .gender, .age, .upi, .autoLog] }
 
@@ -168,7 +160,7 @@ struct OnboardingView: View {
                     }
                     #endif
 
-                    // "Terms" and "Privacy Policy" open the same in-app pages as Profile's rows.
+                    // "Terms" and "Privacy Policy" open the website's pages, as Profile's rows do.
                     Text("By continuing you agree to the **[Terms](veyamoney-legal://terms)** and **[Privacy Policy](veyamoney-legal://privacy)**.\nWe never ask for bank logins.")
                         .font(Almanac.font(12, .medium))
                         .foregroundStyle(.white.opacity(0.7))
@@ -178,7 +170,7 @@ struct OnboardingView: View {
                         .padding(.top, 4)
                         .environment(\.openURL, OpenURLAction { url in
                             guard url.scheme == "veyamoney-legal" else { return .systemAction }
-                            legal = LegalPage(rawValue: url.host() ?? "")
+                            LegalPage(rawValue: url.host() ?? "")?.open()
                             return .handled
                         })
                 }
@@ -197,25 +189,6 @@ struct OnboardingView: View {
             }
         }
         #endif
-        .sheet(item: $legal) { page in
-            NavigationStack {
-                Group {
-                    switch page {
-                    case .terms: TermsView()
-                    case .privacy: PrivacyPolicyView()
-                    }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { legal = nil }
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            }
-            .presentationBackground(.black)
-            .presentationDragIndicator(.visible)
-        }
         // the board travels through its amounts, one every 3.4 s
         .task {
             guard !reduceMotion else { return }

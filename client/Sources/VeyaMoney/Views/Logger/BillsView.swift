@@ -309,7 +309,6 @@ private struct BillsEmptyState: View {
                 ],
                 note: .init(name: "Reminders set", amount: "3"),
                 total: .init(name: "Due this month", amount: "₹7,339"),
-                tag: "Example",
                 tone: Color(hex: 0xF4F4F0),
                 toneInk: Till.ground)
             .padding(.top, 8)

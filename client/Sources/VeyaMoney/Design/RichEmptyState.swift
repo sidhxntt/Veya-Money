@@ -72,19 +72,13 @@ struct RichEmptyState<Extra: View>: View {
         .padding(.bottom, 24)
     }
 
-    /// Example rows, tagged so nobody mistakes them for real data.
+    /// Example rows showing what will land here.
     private var previewCard: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(cardTitle).font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text("Example")
-                    .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 8)
-                    .frame(height: 20)
-                    .background(Capsule().fill(tint.opacity(0.5)))
-                    .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1))
             }
             .padding(.bottom, 6)
             ForEach(examples, id: \.self) { row in

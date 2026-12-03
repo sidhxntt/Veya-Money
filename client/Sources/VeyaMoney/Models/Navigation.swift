@@ -86,9 +86,6 @@ enum Route: Hashable, Sendable {
     case editGoal(String)
     // Profile
     case profile
-    case terms
-    case privacyPolicy
-    case disclaimer
     case help
     case settings
     case settingsAutoLogging

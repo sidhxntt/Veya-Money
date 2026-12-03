@@ -32,7 +32,11 @@ final class Blip {
     private func ready() -> Bool {
         guard let format else { return false }
         if !wired {
-            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            // Wren may already have the session recording; switching to ambient then would cut the microphone.
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playAndRecord {
+                try? session.setCategory(.ambient, options: [.mixWithOthers])
+            }
             for _ in 0..<4 {
                 let p = AVAudioPlayerNode()
                 engine.attach(p)
