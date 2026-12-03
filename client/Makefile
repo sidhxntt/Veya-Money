@@ -18,7 +18,7 @@ LAUNCH_ARGS  ?=
 FRESH        ?=
 XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) -derivedDataPath $(DERIVED_DATA)
 
-.PHONY: generate build test-app sign run boot install launch watch clean simulators phone devices
+.PHONY: generate build test-app ipa upload sign run boot install launch watch clean simulators phone devices
 
 # Regenerate VeyaMoney.xcodeproj from project.yml.
 # One at a time: two runs at once (make watch plus a make build elsewhere) both write
@@ -105,7 +105,7 @@ ASC_ISSUER   ?= e345d612-3f08-43c3-9aa8-221e8d979206
 ASC_KEY_PATH ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
 ASC_AUTH     := $(if $(and $(ASC_KEY_ID),$(ASC_ISSUER)),-authenticationKeyPath $(ASC_KEY_PATH) -authenticationKeyID $(ASC_KEY_ID) -authenticationKeyIssuerID $(ASC_ISSUER))
 
-## Archive a release build (live backend) into an App Store IPA in .build/export, to upload with Transporter
+## Archive a release build (live backend) into an App Store IPA in .build/export
 ipa: generate
 	@test -n "$(ASC_AUTH)" || { echo "Set ASC_KEY_ID and ASC_ISSUER (App Store Connect API key) first"; exit 1; }
 	@rm -rf $(ARCHIVE)
@@ -114,7 +114,14 @@ ipa: generate
 	  CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) archive | grep -E "error:|warning: .*sign|\*\* ARCHIVE" ; test $${PIPESTATUS[0]} -eq 0
 	xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportOptionsPlist scripts/ExportOptions.plist \
 	  -exportPath $(DERIVED_DATA)/export -allowProvisioningUpdates $(ASC_AUTH) | grep -E "error|EXPORT" ; test $${PIPESTATUS[0]} -eq 0
-	@echo "→ build $(BUILD_NUMBER): $(CURDIR)/$(DERIVED_DATA)/export/VeyaMoney.ipa (drag it into Transporter)"
+	@echo "→ build $(BUILD_NUMBER): $(CURDIR)/$(DERIVED_DATA)/export/VeyaMoney.ipa (make upload sends it to TestFlight)"
+
+## Upload the IPA from make ipa to App Store Connect; it shows in TestFlight after Apple processes it
+upload:
+	@test -f $(DERIVED_DATA)/export/VeyaMoney.ipa || { echo "No IPA yet: run make ipa first"; exit 1; }
+	@xcrun altool --upload-app -f $(DERIVED_DATA)/export/VeyaMoney.ipa -t ios --apiKey $(ASC_KEY_ID) --apiIssuer $(ASC_ISSUER) 2>&1 \
+	  | grep -E "UPLOAD|ERROR: .*(rejected|already|Invalid|redundant)|Delivery UUID|error:" | grep -v CDUploaderStateInfoResumeFilePath; \
+	  test $${PIPESTATUS[0]} -eq 0 && echo "→ processing takes about 10-20 minutes; TestFlight emails you when it's ready"
 
 ## Build, install, and open on a connected iPhone (USB or Wi-Fi), against the backend on this Mac
 phone: generate
