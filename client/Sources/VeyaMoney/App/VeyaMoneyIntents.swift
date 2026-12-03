@@ -188,7 +188,7 @@ enum IncomeOption: String, AppEnum {
 /// "Hey Siri, log an expense in Veya Money."
 struct LogExpenseIntent: AppIntent {
     static var title: LocalizedStringResource { "Log an expense" }
-    static var description: IntentDescription { IntentDescription("For Siri: adds something you spent to Home. For automations, use Log bank alert.") }
+    static var description: IntentDescription { IntentDescription("Adds something you spent to Home. For automations, use Log bank alert.") }
     static var openAppWhenRun: Bool { false }
 
     @Parameter(title: "Amount (₹)") var amount: Double
