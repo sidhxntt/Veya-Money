@@ -71,13 +71,69 @@ enum SetupGuide: String, CaseIterable, Identifiable {
     }
 
     var doneNote: String {
-        if let word { return "It lights up in Auto-logging after your next bank SMS with \u{201C}\(word)\u{201D}." }
+        if let word { return "It lights up in Auto-logging after your next bank SMS with \u{201C}\(word)\u{201D}. If Shortcuts asks the first time, tap Always Allow." }
         return self == .email
             ? "It lights up in Auto-logging after your bank's next alert email."
-            : "Share any UPI receipt to Log payment screenshot, and it logs itself."
+            : "Share any UPI receipt to \(sharedLink != nil ? shortcutName : "Log payment screenshot"), and it logs itself."
+    }
+
+    /// Ready-made shortcuts, shared from iCloud. On iOS 27 an automation travels inside its shortcut, so
+    /// adding one brings the trigger ("When I receive a message where Message contains Rs") and the action
+    /// (Log bank alert, with the message); the person only turns Automation on, which Apple leaves to them.
+    /// A guide without a link here walks through building it by hand.
+    private static var sharedLinks: [SetupGuide: String] {
+        [
+            .smsRs: "https://www.icloud.com/shortcuts/2c454ab2a1d24adfb812ee612f4914c9",
+            .smsINR: "https://www.icloud.com/shortcuts/ce19d3c35c674a3591bb4d4a8725dc0e",
+            .smsAccount: "https://www.icloud.com/shortcuts/d8d6d561c12a415885ed29addb6e0181",
+            .email: "https://www.icloud.com/shortcuts/8df4c4a88d36403cad524e804c56da38",
+            .screenshot: "https://www.icloud.com/shortcuts/5ea0e91f132e48808af50becc2444fc6",
+        ]
+    }
+
+    /// The shared shortcut's name, as it shows in Shortcuts and the share sheet (the server can rename it along
+    /// with a new link).
+    var shortcutName: String {
+        if let name = remote["name"] as? String, !name.isEmpty { return name }
+        if let word { return "Veya Money \u{00B7} Bank SMS (\(word))" }
+        return self == .email ? "Veya Money \u{00B7} Bank emails" : "Log to Veya Money"
+    }
+
+    /// The ready-made shortcut, on an iPhone that can use it (iOS 27, where automations live in shortcuts).
+    /// The server can swap the link, take it away (the guide falls back to building it by hand) or stop it at
+    /// an iOS version, when an update changes Shortcuts.
+    var sharedLink: URL? {
+        guard #available(iOS 27, *) else { return nil }
+        let remote = self.remote
+        if let newest = remote["maxIOS"] as? Int, ProcessInfo.processInfo.operatingSystemVersion.majorVersion > newest { return nil }
+        // Absent: the one the app ships with. Empty: the server switched it off.
+        guard let link = remote["link"] as? String ?? Self.sharedLinks[self], !link.isEmpty else { return nil }
+        return URL(string: link)
+    }
+
+    /// Which set of steps a saved step number belongs to: the ready-made shortcut's link, or building it by hand.
+    var stepsVersion: String { sharedLink?.absoluteString ?? "by hand" }
+
+    /// A line from the server shown on every step, for what's changed since this version of the app.
+    var note: String? {
+        (remote["note"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Where the server's changes are kept (`AppConfig.load`), so they hold offline.
+    static let remoteKey = "setupGuides.remote"
+
+    private var remote: [String: Any] {
+        UserDefaults.standard.dictionary(forKey: Self.remoteKey)?[rawValue] as? [String: Any] ?? [:]
     }
 
     var steps: [GuideStep] {
+        if let link = sharedLink {
+            switch self {
+            case .smsRs, .smsINR, .smsAccount: return Self.ready(.message(word ?? "Rs"), name: shortcutName, link: link)
+            case .email: return Self.ready(.email, name: shortcutName, link: link)
+            case .screenshot: return Self.readyShare(name: shortcutName, link: link)
+            }
+        }
         switch self {
         case .smsRs, .smsINR, .smsAccount: return Self.automation(.message(word ?? "Rs"))
         case .email: return Self.automation(.email)
@@ -86,6 +142,42 @@ enum SetupGuide: String, CaseIterable, Identifiable {
     }
 
     // MARK: The steps
+
+    /// iOS 27 with a shared shortcut: add it, open it, switch its automation on.
+    private static func ready(_ kind: GuideScreen.Trigger, name: String, link: URL) -> [GuideStep] {
+        let watches: String
+        switch kind {
+        case .message(let word): watches = "bank SMS with \u{201C}\(word)\u{201D}"
+        case .email: watches = "bank alert emails"
+        }
+        return [
+            GuideStep(screen: .addShortcut(name),
+                      line: "Tap **Get the shortcut**, then **Add Shortcut**.",
+                      detail: "It's ready-made: it watches for \(watches) and hands them to Veya Money.",
+                      link: link),
+            GuideStep(screen: .ready(kind, name: name, open: false),
+                      line: "Open it and tap the **\u{203A}** next to **where**.",
+                      detail: "It arrives switched off: Apple leaves turning it on to you."),
+            GuideStep(screen: .ready(kind, name: name, open: true),
+                      line: "Turn **Automation** on. That's it.",
+                      detail: kind == .email
+                          ? "It sees the accounts in Apple's Mail app. The first time it runs, tap **Always Allow** if asked."
+                          : "The first time it runs, Shortcuts may ask: tap **Always Allow**."),
+        ]
+    }
+
+    /// iOS 27, the share-sheet shortcut: add it, then share a receipt to it.
+    private static func readyShare(name: String, link: URL) -> [GuideStep] {
+        [
+            GuideStep(screen: .addShortcut(name),
+                      line: "Tap **Get the shortcut**, then **Add Shortcut**.",
+                      detail: "It puts **\(name)** in your share sheet, for UPI receipts.",
+                      link: link),
+            GuideStep(screen: .share,
+                      line: "Try it: share a UPI receipt and tap **\(name)**.",
+                      detail: "Screenshot the receipt in GPay or PhonePe, tap the preview, then the share button."),
+        ]
+    }
 
     /// A Message or Email automation that hands each alert to Log bank alert.
     private static func automation(_ kind: GuideScreen.Trigger) -> [GuideStep] {
@@ -174,15 +266,29 @@ struct GuideStep {
     var detail: String? = nil
     var copy: String? = nil
     var opensShortcuts = false
+    /// A ready-made shortcut to add: the step's button opens it in Shortcuts.
+    var link: URL? = nil
 }
 
 /// Where a guide stands on this iPhone: it lights up "working" only once something has come through
-/// (the app can't see Shortcuts); "waiting" once you've finished its guide.
-enum GuideStatus { case working, waiting, notSet }
+/// (the app can't see Shortcuts); "waiting" once you've finished its guide; "quiet" when it worked before but
+/// nothing has come its way lately (`CaptureLog.quietSince`).
+enum GuideStatus { case working, quiet, waiting, notSet }
 
 extension SetupGuide {
+    /// The way its automation delivers, for "gone quiet".
+    var way: AutoLogState.Way {
+        switch self {
+        case .smsRs, .smsINR, .smsAccount: return .sms
+        case .email: return .email
+        case .screenshot: return .screenshot
+        }
+    }
+
     @MainActor var status: GuideStatus {
-        if CaptureLog.shared.has(channel) { return .working }
+        if CaptureLog.shared.has(channel) {
+            return CaptureLog.shared.quietSince(way, AppStore.shared.settings) != nil ? .quiet : .working
+        }
         return GuideProgress.shared.isSetUp(self) ? .waiting : .notSet
     }
 }
@@ -208,12 +314,22 @@ final class GuideProgress {
         save(step: 0, for: guide)
     }
 
+    /// Where you were, as long as the steps are still the same ones (the server can swap a guide's ready-made
+    /// shortcut, or take it away): otherwise the start, so "Get the shortcut" isn't skipped.
     func step(_ guide: SetupGuide) -> Int {
-        min(max(0, UserDefaults.standard.integer(forKey: "setupGuides.step.\(guide.rawValue)")), guide.steps.count - 1)
+        // None saved (from before this was kept): take it as the same steps.
+        let of = UserDefaults.standard.string(forKey: "setupGuides.stepsOf.\(guide.rawValue)")
+        guard of == nil || of == guide.stepsVersion else { return 0 }
+        return min(max(0, UserDefaults.standard.integer(forKey: "setupGuides.step.\(guide.rawValue)")), guide.steps.count - 1)
     }
+
+    /// Set by onboarding's "Set it up": Auto-logging opens the first guide as soon as it appears, so there's
+    /// no extra screen to find the way in.
+    var startFirstGuide = false
 
     func save(step: Int, for guide: SetupGuide) {
         UserDefaults.standard.set(step, forKey: "setupGuides.step.\(guide.rawValue)")
+        UserDefaults.standard.set(guide.stepsVersion, forKey: "setupGuides.stepsOf.\(guide.rawValue)")
     }
 }
 
@@ -322,6 +438,17 @@ struct SetupGuideView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
             }
             VStack(alignment: .leading, spacing: 8) {
+                if let note = guide.note {
+                    Label(note, systemImage: "info.circle")
+                        .font(.ember(13.5, .medium))
+                        .foregroundStyle(Ember.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ember.well))
+                        .padding(.bottom, 4)
+                }
                 Text(LocalizedStringKey(step.line))
                     .font(.ember(21, .semibold)).tracking(-0.3)
                     .foregroundStyle(.white)
@@ -332,8 +459,21 @@ struct SetupGuideView: View {
                         .foregroundStyle(Ember.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if step.copy != nil || step.opensShortcuts {
+                if step.copy != nil || step.opensShortcuts || step.link != nil {
                     HStack(spacing: 8) {
+                        if let link = step.link {
+                            Button {
+                                UIApplication.shared.open(link)
+                            } label: {
+                                Label("Get the shortcut", systemImage: "plus")
+                                    .font(.ember(14, .semibold))
+                                    .foregroundStyle(Ember.paleInk)
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 38)
+                                    .background(Capsule().fill(.white))
+                            }
+                            .buttonStyle(EmberPress(scale: 0.95))
+                        }
                         if let word = step.copy { copyChip(word) }
                         if step.opensShortcuts {
                             Button(action: openShortcutsApp) {
@@ -462,7 +602,7 @@ struct SetupGuideView: View {
                     }
                     .buttonStyle(EmberPress(scale: 0.97))
                     if next.word != nil && guide.word != nil {
-                        Text("Same steps, with one new word.")
+                        Text(next.sharedLink != nil ? "Same three steps." : "Same steps, with one new word.")
                             .font(.ember(13)).foregroundStyle(Ember.note)
                     }
                 }
@@ -515,6 +655,10 @@ enum GuideScreen: Equatable {
     case details(DetailsSpot)
     case finished(Trigger)
     case share
+    /// iOS 27, a shared shortcut: the Add Shortcut sheet, and its editor (closed, then with the Automation
+    /// switch showing).
+    case addShortcut(String)
+    case ready(Trigger, name: String, open: Bool)
 }
 
 /// The colours of Shortcuts in dark mode, for the drawings.
@@ -569,6 +713,8 @@ struct GuidePhone: View {
         case .details(let spot): details(spot)
         case .finished(let kind): finished(kind)
         case .share: share
+        case .addShortcut(let name): addShortcut(name)
+        case .ready(let kind, let name, let open): ready(kind, name: name, open: open)
         }
     }
 
@@ -903,7 +1049,7 @@ struct GuidePhone: View {
                 VStack(spacing: 0) {
                     shareRow("doc.on.doc", "Copy", lit: false)
                     Mock.line.frame(height: 0.5).padding(.leading, 40)
-                    shareRow("indianrupeesign", "Log payment screenshot", lit: true)
+                    shareRow("indianrupeesign", SetupGuide.screenshot.sharedLink != nil ? SetupGuide.screenshot.shortcutName : "Log payment screenshot", lit: true)
                     Mock.line.frame(height: 0.5).padding(.leading, 40)
                     shareRow("folder", "Save to Files", lit: false)
                 }
@@ -914,6 +1060,175 @@ struct GuidePhone: View {
             .frame(height: 280)
             .frame(maxWidth: .infinity)
             .background(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous).fill(Mock.row))
+        }
+    }
+
+    // MARK: iOS 27, a shared shortcut
+
+    private func sharedTile(_ name: String, width: CGFloat, height: CGFloat) -> some View {
+        VStack(alignment: .leading) {
+            Image(systemName: "indianrupeesign")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black))
+            Spacer()
+            Text(name).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white)
+                .lineLimit(2).minimumScaleFactor(0.8)
+        }
+        .padding(9)
+        .frame(width: width, height: height, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: 0x7E9A8C)))
+    }
+
+    private func addShortcut(_ name: String) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 26, height: 26).background(Circle().fill(Mock.raised))
+                Spacer()
+                Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(.white)
+                    .frame(width: 26, height: 26).background(Circle().fill(Mock.raised))
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            Text(name).font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 14).padding(.top, 10)
+            sharedTile(name, width: 104, height: 70).padding(.top, 18)
+            Spacer()
+            VStack(alignment: .leading, spacing: 7) {
+                Text("About This Shortcut").font(.system(size: 10.5)).foregroundStyle(Mock.sub)
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.open").font(.system(size: 10)).foregroundStyle(Mock.blue)
+                    Text("Can Run When Locked").font(.system(size: 11)).foregroundStyle(.white)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle.fill").font(.system(size: 12))
+                Text("Add Shortcut").font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(Capsule().fill(Mock.blue))
+            .guideFocus(true, radius: 20)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 22)
+        }
+        .background(Mock.row)
+    }
+
+    /// The shortcut as it arrives: its trigger (switched off) over Log bank alert. Open, the trigger shows
+    /// its two switches with Automation on.
+    private func ready(_ kind: GuideScreen.Trigger, name: String, open: Bool) -> some View {
+        let field: String, value: String
+        switch kind {
+        case .message(let word): field = "Message"; value = word
+        case .email: field = "Subject"; value = "alert"
+        }
+        return readyEditor(kind, name: name, field: field, value: value, open: open)
+    }
+
+    private func readyEditor(_ kind: GuideScreen.Trigger, name: String, field: String, value: String, open: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 26, height: 26).background(Circle().fill(Mock.raised))
+                Spacer()
+                Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                Spacer()
+                Color.clear.frame(width: 26, height: 26)
+            }
+            .padding(.horizontal, 12)
+            VStack(alignment: .leading, spacing: 0) {
+                if !open {
+                    HStack(spacing: 5) {
+                        Image(systemName: "clock.badge.xmark").font(.system(size: 9.5))
+                        Text("Automation is turned off").font(.system(size: 10))
+                    }
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Capsule().fill(Mock.raised))
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+                }
+                HStack(spacing: 5) {
+                    Image(systemName: kind == .email ? "envelope.fill" : "message.fill").font(.system(size: 11))
+                        .foregroundStyle(kind == .email ? Mock.blue : Mock.green)
+                    Text(kind == .email ? "When I receive an email where" : "When I receive a message where")
+                        .font(.system(size: 12)).foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Image(systemName: open ? "chevron.down.circle" : "chevron.right.circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Mock.blue)
+                        .frame(width: 22, height: 22)
+                        .guideFocus(!open, radius: 11)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 40)
+                Mock.line.frame(height: 0.5)
+                HStack(spacing: 5) {
+                    token(field, variable: false, typing: false)
+                    Text("contains").font(.system(size: 12)).foregroundStyle(.white)
+                    token(value, variable: false, typing: false)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 36)
+                if open {
+                    Mock.line.frame(height: 0.5)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Automation").font(.system(size: 12.5)).foregroundStyle(.white)
+                            Spacer()
+                            toggle(on: true)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 38)
+                        .guideFocus(true, radius: 8)
+                        Mock.line.frame(height: 0.5)
+                        HStack {
+                            Text("Confirm Before Run").font(.system(size: 12.5)).foregroundStyle(.white)
+                            Spacer()
+                            toggle(on: false)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 38)
+                        .opacity(0.7)
+                    }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Mock.row))
+            .padding(.horizontal, 12)
+            HStack(spacing: 5) {
+                Image(systemName: "indianrupeesign").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black))
+                Text("Log").font(.system(size: 12)).foregroundStyle(.white)
+                HStack(spacing: 3) {
+                    Image(systemName: "message").font(.system(size: 8.5, weight: .semibold))
+                    Text(kind == .email ? "Email" : "Message").font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(Mock.blue)
+                .padding(.horizontal, 6)
+                .frame(height: 21)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Mock.blue.opacity(0.18)))
+                Text("as a bank alert").font(.system(size: 12)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 42)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Mock.row))
+            .padding(.horizontal, 12)
+            .opacity(open ? 0.5 : 1)
+            Spacer()
         }
     }
 

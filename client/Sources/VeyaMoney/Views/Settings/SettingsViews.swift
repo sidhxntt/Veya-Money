@@ -97,11 +97,13 @@ private struct SettingGroup<Content: View>: View {
 
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(CaptureLog.nudgeKey) private var notifyQuiet = true
 
+    /// The switches Settings › Notifications shows, and how many are on ("6 on").
     private var notificationsOn: Int {
         let s = store.settings
-        return [s.notifyReview, s.notifyBills, s.notifyBudgets, s.notifyGoals, s.notifyIncome, s.notifyPlan,
-                s.notifyGroups, s.notifyWeekly, s.notifyAI].filter { $0 }.count
+        return [s.notifyReview, s.notifyIncome, s.notifyBills, s.notifyBudgets, notifyQuiet, s.notifyGroups, s.notifyWeekly]
+            .filter { $0 }.count
     }
 
     var body: some View {
@@ -152,15 +154,21 @@ struct SettingsView: View {
         let state = AutoLogState(s, seen: seen)
         let working = AutoLogState.working(s, seen: seen).count
         let total = AutoLogState.Way.allCases.count
-        let headline: String = switch state {
-        case .live: "On"
-        case .setUp: "Set up"
-        case .paused: "Off"
+        // Worked once, nothing lately: say so before anything else.
+        let quiet = CaptureLog.shared.quiet(s).first
+        let headline: String = if quiet != nil { "Quiet" } else {
+            switch state {
+            case .live: "On"
+            case .setUp: "Set up"
+            case .paused: "Off"
+            }
         }
-        let detail: String = switch state {
-        case .live: "\(working) of \(total) working"
-        case .setUp: "Nothing yet"
-        case .paused: "Turn one on"
+        let detail: String = if let quiet { quiet == .email ? "No emails lately" : "No SMS lately" } else {
+            switch state {
+            case .live: "\(working) of \(total) working"
+            case .setUp: "Nothing yet"
+            case .paused: "Turn one on"
+            }
         }
         let shape = RoundedRectangle(cornerRadius: 40, style: .continuous)
         return Button {
@@ -199,7 +207,8 @@ struct SettingsView: View {
             .contentShape(shape)
         }
         .buttonStyle(EmberPress(scale: 0.98))
-        .accessibilityLabel(state == .live ? "Auto-logging is on, \(working) of \(total) working. Set up"
+        .accessibilityLabel(quiet != nil ? "Auto-logging has gone quiet: nothing has come through lately. Check it"
+                            : state == .live ? "Auto-logging is on, \(working) of \(total) working. Set up"
                             : state == .setUp ? "Auto-logging: nothing has come through yet. Set up" : "Auto-logging is off. Set up")
     }
 
@@ -265,6 +274,7 @@ struct AutoLoggingSettingsView: View {
         let state = AutoLogState(s, seen: CaptureLog.shared.seen)
         let review = store.reviewTxns.count
         SettingsScroll(title: "Auto-logging") {
+            quietCard(s)
             setupCard(s)
 
             VStack(spacing: 12) {
@@ -316,6 +326,63 @@ struct AutoLoggingSettingsView: View {
         .fullScreenCover(item: $guide) { guide in
             SetupGuideView(guide, then: SetupGuide.allCases.filter { $0.isOn(store.settings) })
         }
+        // Straight from onboarding's "Set it up": the first guide opens by itself.
+        .task {
+            guard GuideProgress.shared.startFirstGuide else { return }
+            GuideProgress.shared.startFirstGuide = false
+            try? await Task.sleep(for: .milliseconds(450))
+            guide = SetupGuide.allCases.first { $0.isOn(store.settings) && $0.status == .notSet }
+        }
+    }
+
+    /// Worked before, nothing lately: an iOS update may have switched the automation off. Gone with the next
+    /// alert that comes through.
+    @ViewBuilder private func quietCard(_ s: AppSettings) -> some View {
+        if let way = CaptureLog.shared.quiet(s).first, let since = CaptureLog.shared.lastArrived(way) {
+            let what = way == .email ? "Alert emails" : "Bank SMS"
+            // The guide for the automation that was working (re-adding it is the last resort).
+            let fix: SetupGuide = SetupGuide.allCases.first { $0.way == way && CaptureLog.shared.has($0.channel) }
+                ?? (way == .email ? .email : .smsRs)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.amber)
+                    Text("\(what) quiet since \(since.formatted(.dateTime.day().month(.abbreviated)))")
+                        .font(.ember(17, .semibold)).foregroundStyle(.white)
+                }
+                Text((way == .email
+                      ? "Nothing has come through for two weeks. If your bank has emailed since, an iOS update or a change in Shortcuts may have switched the automation off."
+                      : "Nothing has come through for a week. If you\u{2019}ve paid since, an iOS update or a change in Shortcuts may have switched the automation off.")
+                     + " Open Shortcuts and check it\u{2019}s still there and on. Only if it\u{2019}s gone, set it up again.")
+                    .font(.ember(14)).foregroundStyle(Ember.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button(action: openShortcutsApp) {
+                        Text("Open Shortcuts")
+                            .font(.ember(15, .semibold))
+                            .foregroundStyle(Ember.paleInk)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Capsule().fill(.white))
+                    }
+                    .buttonStyle(EmberPress(scale: 0.97))
+                    Button { guide = fix } label: {
+                        Text("Set it up again")
+                            .font(.ember(15, .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Capsule().fill(Ember.well))
+                    }
+                    .buttonStyle(EmberPress(scale: 0.97))
+                }
+            }
+            .padding(18)
+            .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Ember.tile))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 1))
+            .accessibilityElement(children: .contain)
+        }
     }
 
     /// The way in at the top: how many automations are set up, and the next one to do, step by step.
@@ -336,7 +403,9 @@ struct AutoLoggingSettingsView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(done == 0 ? "Set up auto-logging" : "Finish setting up")
                             .font(.ember(21, .semibold)).tracking(-0.3).foregroundStyle(.white)
-                        Text("About a minute each, one tap at a time, with pictures of every screen. Next: \(next.title).")
+                        Text(next.sharedLink != nil
+                             ? "Three quick steps each, with a picture of every screen. Next: \(next.title)."
+                             : "About a minute each, one tap at a time, with pictures of every screen. Next: \(next.title).")
                             .font(.ember(14)).foregroundStyle(Ember.dim)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -344,7 +413,8 @@ struct AutoLoggingSettingsView: View {
                     HStack(spacing: 4) {
                         ForEach(relevant) { item in
                             Capsule()
-                                .fill(item.status == .working ? Ember.good : item.status == .waiting ? Color.white : Color.white.opacity(0.1))
+                                .fill(item.status == .working ? Ember.good : item.status == .quiet ? Theme.amber
+                                      : item.status == .waiting ? Color.white : Color.white.opacity(0.1))
                                 .frame(height: 5)
                         }
                     }
@@ -364,8 +434,8 @@ struct AutoLoggingSettingsView: View {
         }
     }
 
-    /// One automation as a row: tap it for its guide. Working once something has come through, waiting once
-    /// its guide is done, otherwise "Set up".
+    /// One automation as a row: tap it for its guide. Working once something has come through (quiet, in amber,
+    /// when nothing has lately), waiting once its guide is done, otherwise "Set up".
     private func guideRow(_ item: SetupGuide, label: String) -> some View {
         let status = item.status
         return Button { guide = item } label: {
@@ -385,8 +455,10 @@ struct AutoLoggingSettingsView: View {
                         .opacity(status == .working ? 1 : 0)
                     Text(item.waiting).font(.ember(13)).foregroundStyle(Ember.note)
                         .opacity(status == .waiting ? 1 : 0)
+                    Text("Quiet lately").font(.ember(13, .semibold)).foregroundStyle(Theme.amber)
+                        .opacity(status == .quiet ? 1 : 0)
                     HStack(spacing: 4) {
-                        Text("Set up").font(.ember(14, .semibold))
+                        Text(item.sharedLink != nil ? "Add" : "Set up").font(.ember(14, .semibold))
                         Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(Ember.accent)
@@ -399,7 +471,8 @@ struct AutoLoggingSettingsView: View {
         }
         .buttonStyle(EmberPress(scale: 0.98))
         .accessibilityElement(children: .combine)
-        .accessibilityValue(status == .working ? "Working" : status == .waiting ? item.waiting : "Not set up")
+        .accessibilityValue(status == .working ? "Working" : status == .quiet ? "Nothing has come through lately"
+                            : status == .waiting ? item.waiting : "Not set up")
     }
 
     // MARK: Pieces
@@ -436,6 +509,11 @@ struct AutoLoggingSettingsView: View {
         }
         .frame(minHeight: 70)
         .animation(.easeOut(duration: 0.2), value: on)
+        // Switched back on by hand: the time it was off isn't "gone quiet".
+        .onChange(of: on) { _, now in
+            guard now, let way = AutoLogState.Way.allCases.first(where: { $0.setting == source.on }) else { return }
+            CaptureLog.shared.switchedOn(way)
+        }
     }
 
     private func shortcutsCard(_ s: AppSettings) -> some View {
@@ -660,6 +738,8 @@ struct RulesSettingsView: View {
 
 struct NotificationSettingsView: View {
     @Environment(AppStore.self) private var store
+    /// "Auto-logging stopped": on this iPhone only, like the automations it watches.
+    @AppStorage(CaptureLog.nudgeKey) private var notifyQuiet = true
 
     var body: some View {
         @Bindable var store = store
@@ -672,6 +752,8 @@ struct NotificationSettingsView: View {
                 ToggleRow(label: "Bills & EMIs", subtitle: "On the day and 3 days before", isOn: $store.settings.notifyBills)
                 RowDivider()
                 ToggleRow(label: "Budgets", subtitle: "At 80% and when over", isOn: $store.settings.notifyBudgets)
+                RowDivider()
+                ToggleRow(label: "Auto-logging stopped", subtitle: "When no bank SMS has logged for a week", isOn: $notifyQuiet)
             }
             FormCard(title: "Groups & recaps") {
                 ToggleRow(label: "Groups", subtitle: "Expenses and settlements", isOn: $store.settings.notifyGroups)
@@ -680,6 +762,7 @@ struct NotificationSettingsView: View {
             }
         }
         .onChange(of: store.settings.notifyWeekly) { Notifications.shared.scheduleWeeklyRecap() }
+        .onChange(of: notifyQuiet) { Task { await CaptureLog.shared.reconcileNudges(store.settings) } }
     }
 }
 

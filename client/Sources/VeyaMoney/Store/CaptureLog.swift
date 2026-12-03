@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UserNotifications
 
 /// Which automations have actually handed this iPhone something: Settings › Auto-logging lights each one up
 /// only once it has worked (the app can't see the automations in Shortcuts itself). Per device, like the
@@ -19,7 +20,29 @@ final class CaptureLog {
     }
 
     private static let key = "captureSeen"
+    private static let lastKey = "captureLast"
+    private static let unsentKey = "captureUnsent"
+    /// The "gone quiet" notification, on this iPhone only (Settings › Notifications), like the automations.
+    static let nudgeKey = "notifyCaptureQuiet"
     private(set) var seen = Set(UserDefaults.standard.stringArray(forKey: CaptureLog.key) ?? [])
+    /// When each way (`Way.key`) last logged something, in seconds since 1970: what "nothing since…" reads.
+    private(set) var last: [String: Double]
+
+    private init() {
+        var last = UserDefaults.standard.dictionary(forKey: Self.lastKey) as? [String: Double] ?? [:]
+        // Working before this was kept: count from the first launch with it, so a stopped automation still
+        // shows up once the wait has passed. Written only when that adds something, so a launch that can't
+        // read the defaults yet (before the first unlock) never writes over them.
+        let now = Date().timeIntervalSince1970
+        let seen = Set(UserDefaults.standard.stringArray(forKey: Self.key) ?? [])
+        var added = false
+        for way in AutoLogState.Way.allCases where last[way.key] == nil && way.delivered(seen) {
+            last[way.key] = now
+            added = true
+        }
+        self.last = last
+        if added { UserDefaults.standard.set(last, forKey: Self.lastKey) }
+    }
 
     func has(_ channel: Channel) -> Bool { seen.contains(channel.rawValue) }
 
@@ -32,6 +55,103 @@ final class CaptureLog {
     /// An SMS a Message automation handed over: lights the trigger words it contains.
     func markSMS(_ text: String) {
         for channel in Self.smsChannels(in: text) { mark(channel) }
+    }
+
+    // MARK: Gone quiet
+
+    /// A Shortcuts automation (or the share sheet) just handed over something it could read: a payment, or a
+    /// card's dues. Not every SMS with "Rs": an OTP or an offer says nothing about whether payments still get
+    /// through, and an iOS update that hands over an empty message shouldn't count as working. Notes when,
+    /// moves the "gone quiet" nudge a full wait on, and counts it for the server (only the way and the iOS
+    /// version), sent without ever renewing the session from the background.
+    func arrived(_ way: AutoLogState.Way, now: Date = .now) async {
+        last[way.key] = now.timeIntervalSince1970
+        UserDefaults.standard.set(last, forKey: Self.lastKey)
+        var unsent = UserDefaults.standard.dictionary(forKey: Self.unsentKey) as? [String: Int] ?? [:]
+        unsent[way.key, default: 0] += 1
+        UserDefaults.standard.set(unsent, forKey: Self.unsentKey)
+        await scheduleNudge(way, settings: AppStore.shared.settings, now: now)
+        // Not awaited: the automation shouldn't wait on the network. What doesn't get through goes next launch.
+        Task { await flush(renewing: false) }
+    }
+
+    /// When it last logged something this way, if it ever has on this iPhone.
+    func lastArrived(_ way: AutoLogState.Way) -> Date? {
+        last[way.key].map { Date(timeIntervalSince1970: $0) }
+    }
+
+    /// Switched on and working once, but nothing that way for longer than its wait: the date it last came.
+    /// An iOS update may have switched the automation off; or there just haven't been any payments.
+    func quietSince(_ way: AutoLogState.Way, _ settings: AppSettings, now: Date = .now) -> Date? {
+        Self.quietSince(way, settings, last: lastArrived(way), now: now)
+    }
+
+    nonisolated static func quietSince(_ way: AutoLogState.Way, _ settings: AppSettings, last: Date?, now: Date) -> Date? {
+        guard way.isOn(settings), let wait = way.quietAfter, let last, now.timeIntervalSince(last) >= wait else { return nil }
+        return last
+    }
+
+    /// The ways that have gone quiet, SMS first.
+    func quiet(_ settings: AppSettings, now: Date = .now) -> [AutoLogState.Way] {
+        AutoLogState.Way.allCases.filter { quietSince($0, settings, now: now) != nil }
+    }
+
+    /// A source was just switched on: its clock starts now, so the time it was off doesn't read as quiet.
+    func switchedOn(_ way: AutoLogState.Way, now: Date = .now) {
+        guard last[way.key] != nil else { return }
+        last[way.key] = now.timeIntervalSince1970
+        UserDefaults.standard.set(last, forKey: Self.lastKey)
+    }
+
+    private var flushing = false
+
+    /// Sends the server the captures counted since it last heard (`POST /v1/captures`). From an automation in
+    /// the background (`renewing: false`) it never renews the session: iOS can suspend the app between the
+    /// server issuing new tokens and the app keeping them, and the old refresh token then reads as stolen.
+    func flush(renewing: Bool = true) async {
+        guard !flushing, APIClient.shared.isSignedIn else { return }
+        flushing = true
+        defer { flushing = false }
+        let unsent = UserDefaults.standard.dictionary(forKey: Self.unsentKey) as? [String: Int] ?? [:]
+        for (key, count) in unsent where count > 0 {
+            let sent = min(count, 500)
+            guard (try? await APIClient.shared.send("POST", "/v1/captures", ["channel": key, "count": sent], renewing: renewing)) != nil
+            else { return }
+            var left = UserDefaults.standard.dictionary(forKey: Self.unsentKey) as? [String: Int] ?? [:]
+            left[key] = max(0, (left[key] ?? 0) - sent)
+            UserDefaults.standard.set(left, forKey: Self.unsentKey)
+        }
+    }
+
+    /// "No bank SMS logged this week": for each way that's switched on and has worked, a notification one full
+    /// wait after the last arrival, so it only ever shows if nothing comes (each arrival moves it on). Already
+    /// past (the card in Auto-logging says so), switched off, or the switch in Settings › Notifications off:
+    /// none. Run at launch, going to the background, when a source is switched, and on each arrival.
+    func reconcileNudges(_ settings: AppSettings, now: Date = .now) async {
+        for way in AutoLogState.Way.allCases { await scheduleNudge(way, settings: settings, now: now) }
+    }
+
+    private func scheduleNudge(_ way: AutoLogState.Way, settings: AppSettings, now: Date) async {
+        let center = UNUserNotificationCenter.current()
+        let id = "capture-quiet-\(way.key)"
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        let allowed = UserDefaults.standard.object(forKey: Self.nudgeKey) as? Bool ?? true
+        guard allowed, APIClient.shared.isSignedIn, way.isOn(settings), let wait = way.quietAfter, let text = way.nudge,
+              let last = lastArrived(way) else { return }
+        let left = last.addingTimeInterval(wait).timeIntervalSince(now)
+        guard left > 60 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = text.title
+        content.body = text.body
+        content.userInfo = ["link": "veyamoney://autologging"]
+        try? await center.add(UNNotificationRequest(identifier: id, content: content,
+                                                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: left, repeats: false)))
+    }
+
+    /// Log out: no "gone quiet" nudges for an account that isn't here.
+    func cancelAllNudges() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: AutoLogState.Way.allCases.map { "capture-quiet-\($0.key)" })
     }
 
     /// Which of the recommended trigger words an SMS contains, as the automation would see it.
@@ -63,11 +183,42 @@ enum AutoLogState: Equatable, Sendable {
     enum Way: CaseIterable, Sendable {
         case sms, screenshot, email
 
-        func isOn(_ settings: AppSettings) -> Bool {
+        func isOn(_ settings: AppSettings) -> Bool { settings[keyPath: setting] }
+
+        /// Its switch in Settings › Auto-logging.
+        var setting: WritableKeyPath<AppSettings, Bool> {
             switch self {
-            case .sms: return settings.smsCapture
-            case .screenshot: return settings.screenshotCapture
-            case .email: return settings.emailCapture
+            case .sms: return \.smsCapture
+            case .screenshot: return \.screenshotCapture
+            case .email: return \.emailCapture
+            }
+        }
+
+        /// How it's named in storage and to the server ("sms", "screenshot", "email").
+        var key: String {
+            switch self {
+            case .sms: return "sms"
+            case .screenshot: return "screenshot"
+            case .email: return "email"
+            }
+        }
+
+        /// How long nothing can come this way before it counts as gone quiet: a week for bank SMS (most people
+        /// pay something most days), two for alert emails. Screenshots are shared by hand, so never.
+        var quietAfter: TimeInterval? {
+            switch self {
+            case .sms: return 7 * 86_400
+            case .email: return 14 * 86_400
+            case .screenshot: return nil
+            }
+        }
+
+        /// The notification when it's gone quiet.
+        var nudge: (title: String, body: String)? {
+            switch self {
+            case .sms: return ("No bank SMS logged this week", "If you've paid since, your Shortcuts automation may have stopped. Tap to check it.")
+            case .email: return ("No alert emails logged in two weeks", "If your bank has emailed since, your Shortcuts automation may have stopped. Tap to check it.")
+            case .screenshot: return nil
             }
         }
 

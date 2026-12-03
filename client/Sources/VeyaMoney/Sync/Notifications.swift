@@ -10,13 +10,14 @@ final class Notifications: NSObject {
     /// This phone's APNs token once registered, so log out can tell the server to stop pushing here.
     private(set) var deviceToken: String?
 
-    /// Asks once (after sign-in, when there's something worth telling), then registers for push and
-    /// schedules the weekly recap.
-    func setUp() async {
+    /// Registers for push and schedules the phone's own reminders once notifications are allowed. Asks only
+    /// when `ask` is set: at the end of onboarding, once the person knows what the app does (asked at sign-in,
+    /// before any of that, more people say no, and a no is for good). Later launches only check.
+    func setUp(ask: Bool = false) async {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         var status = await center.notificationSettings().authorizationStatus
-        if status == .notDetermined {
+        if status == .notDetermined, ask {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
             status = await center.notificationSettings().authorizationStatus
         }
@@ -27,6 +28,7 @@ final class Notifications: NSObject {
         Log.push.debug("Registering for push")
         UIApplication.shared.registerForRemoteNotifications()
         scheduleWeeklyRecap()
+        await scheduleBillReminders()
     }
 
     func registered(_ token: Data) {
@@ -40,7 +42,9 @@ final class Notifications: NSObject {
         // The token itself is never logged.
         Task {
             do {
-                try await APIClient.shared.send("POST", "/v1/devices", ["token": hex, "environment": environment])
+                // This phone reminds about bills itself (`scheduleBillReminders`): the server then only does
+                // for phones that haven't opened the app in a while.
+                try await APIClient.shared.send("POST", "/v1/devices", ["token": hex, "environment": environment, "localReminders": true])
                 Log.push.info("Push token sent to the server (\(environment, privacy: .public))")
             } catch {
                 Log.push.error("Couldn't send the push token: \((error as? APIError)?.status ?? 0, privacy: .public)")
@@ -76,6 +80,76 @@ final class Notifications: NSObject {
         when.weekday = 1
         when.hour = 19
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: true)))
+    }
+}
+
+// MARK: - Bills and EMIs
+
+extension Notifications {
+    /// Bill and EMI reminders, scheduled on this iPhone: 9 am on the due day and 3 days before, for the next
+    /// 40 days, for what isn't paid (this month's paid ones are skipped; next month's count as unpaid until
+    /// then). Redone whenever bills, EMIs or the switch change, and on each launch, so they work offline and
+    /// even if push doesn't. The server sends the same reminders only to phones that haven't opened the app
+    /// for a few weeks (`localReminders` on the device), so nobody gets two.
+    func scheduleBillReminders() async {
+        let center = UNUserNotificationCenter.current()
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("bill-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        let store = AppStore.shared
+        let status = await center.notificationSettings().authorizationStatus
+        guard store.settings.notifyBills, status == .authorized || status == .provisional else { return }
+        for reminder in Self.billReminders(bills: store.bills, emis: store.planner.emis, now: Date(), amount: store.inr) {
+            let content = UNMutableNotificationContent()
+            content.title = reminder.title
+            content.body = reminder.body
+            content.sound = .default
+            content.threadIdentifier = "bills"
+            content.userInfo = ["link": "veyamoney://bills"]
+            let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.fire)
+            try? await center.add(UNNotificationRequest(identifier: reminder.id, content: content,
+                                                        trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
+    }
+
+    struct BillReminder: Equatable {
+        let id: String
+        let title: String
+        let body: String
+        let fire: Date
+    }
+
+    /// The reminders to schedule, soonest first, at most 40 (iOS keeps 64 pending per app). A due day past
+    /// the month's end (31 in a 30-day month) falls on its last day, as on the server.
+    nonisolated static func billReminders(bills: [Bill], emis: [EMI], now: Date, calendar: Calendar = .current,
+                                          amount: (Int) -> String) -> [BillReminder] {
+        struct Item { let key: String; let name: String; let amount: Int; let day: Int; let paidNow: Bool; let thisMonth: Bool; let nextMonth: Bool }
+        let items: [Item] = bills.map { Item(key: "bill-\($0.id)", name: $0.name, amount: $0.amount, day: $0.due, paidNow: $0.paid,
+                                             thisMonth: true, nextMonth: true) }
+            + emis.map { Item(key: "bill-emi-\($0.id)", name: "\($0.name) EMI", amount: $0.amount, day: $0.day, paidNow: $0.paidThisMonth,
+                              // Unpaid this month, this month's instalment is one of those left.
+                              thisMonth: $0.monthsLeft > 0, nextMonth: $0.monthsLeft > ($0.paidThisMonth ? 0 : 1)) }
+        guard let monthStart = calendar.dateInterval(of: .month, for: now)?.start else { return [] }
+        let horizon = now.addingTimeInterval(40 * 86_400)
+        var out: [BillReminder] = []
+        for offset in 0...2 {
+            guard let month = calendar.date(byAdding: .month, value: offset, to: monthStart),
+                  let days = calendar.range(of: .day, in: .month, for: month)?.count else { continue }
+            for item in items where item.day >= 1 {
+                if offset == 0 ? (item.paidNow || !item.thisMonth) : !item.nextMonth { continue }
+                guard let dueDay = calendar.date(byAdding: .day, value: min(item.day, days) - 1, to: month),
+                      let due = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: dueDay) else { continue }
+                let stamp = calendar.dateComponents([.year, .month, .day], from: due)
+                let tag = "\(stamp.year ?? 0)-\(stamp.month ?? 0)-\(stamp.day ?? 0)"
+                for (when, fire) in [("today", due), ("soon", due.addingTimeInterval(-3 * 86_400))] where fire > now && fire <= horizon {
+                    out.append(BillReminder(
+                        id: "\(item.key)-\(tag)-\(when)",
+                        title: when == "today" ? "\(item.name) is due today" : "\(item.name) is due in 3 days",
+                        body: "\(amount(item.amount)) \u{00B7} tap to mark it paid",
+                        fire: fire))
+                }
+            }
+        }
+        return Array(out.sorted { $0.fire < $1.fire }.prefix(40))
     }
 }
 

@@ -124,7 +124,11 @@ struct LogBankAlertIntent: AppIntent {
             Log.capture.debug("\(fromEmail ? "email" : "sms", privacy: .public) handed over isn't a payment: ignored")
             return .result(value: "Not a payment, so nothing was logged.")
         }
-        return .result(value: await Capture.log(.alert(text: message, fromEmail: fromEmail)))
+        let result = await Capture.log(.alert(text: message, fromEmail: fromEmail))
+        // Only what it could read keeps "gone quiet" away (an OTP doesn't; nor does an empty message). After
+        // logging: the settings are loaded by then, and the session is fresh for sending the count.
+        await CaptureLog.shared.arrived(fromEmail ? .email : .sms)
+        return .result(value: result)
     }
 }
 
@@ -151,6 +155,7 @@ struct LogScreenshotIntent: AppIntent {
             return .result(dialog: "Couldn\u{2019}t find a payment in that screenshot.")
         }
         let result = await Capture.log(.screenshot(lines: lines))
+        await CaptureLog.shared.arrived(.screenshot)
         return .result(dialog: "\(result)")
     }
 }

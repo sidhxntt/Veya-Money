@@ -33,7 +33,15 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
-        .task { await AppConfig.shared.load() }
+        .task {
+            // Launched in the background for an automation: not an open, and nothing to renew from here. The
+            // app's own return to the foreground does all this (VeyaMoneyApp's scenePhase).
+            guard UIApplication.shared.applicationState != .background else { return }
+            await AppConfig.shared.load()
+            // Captures an automation counted but couldn't send before it finished, and the "gone quiet" nudges.
+            await CaptureLog.shared.flush()
+            await CaptureLog.shared.reconcileNudges(AppStore.shared.settings)
+        }
     }
 }
 

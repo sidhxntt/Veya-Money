@@ -6,7 +6,8 @@
   Nothing is used for tracking or ads. Bank messages are read on the phone and aren't collected.
   Crash, performance (app hangs) and other diagnostic data: sent to Sentry only in builds with a SENTRY_DSN
   (App/Diagnostics.swift), tagged with the account id, so linked to the user. Sentry's framework carries its
-  own manifest for the APIs it uses.
+  own manifest for the APIs it uses. The iOS version also goes with every request (X-iOS-Version), for the
+  auto-logging totals below; it is covered by Other Diagnostic Data.
 -->
 <plist version="1.0">
 <dict>
@@ -134,6 +135,22 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- Counts of app opens and of alerts Shortcuts hands over (which kind, how many), by iOS version, to
+			     spot an iOS update that stops auto-logging (POST /v1/captures, /v1/app/config). Kept only as totals,
+			     never per person. Analytics as well as app functionality: it measures how a feature is working. -->
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 	</array>

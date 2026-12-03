@@ -4,6 +4,10 @@ import SwiftUI
 struct VeyaMoneyApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = AppStore.shared
+    /// The opening on a cold launch (LaunchOpening): the whole of it once a version, quick after, none with Reduce Motion.
+    @State private var opening = LaunchOpening.modeForLaunch()
+    /// The first screen has settled up to full size as the opening lifts away.
+    @State private var settled = false
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -24,11 +28,41 @@ struct VeyaMoneyApp: App {
                     if old == .background, new != .background { Task {
                         await AppConfig.shared.load()
                         await SyncEngine.shared.refresh(ifStale: true)
+                        await CaptureLog.shared.flush()
+                        // A new day: the next 40 days of bill reminders move on with it.
+                        await Notifications.shared.scheduleBillReminders()
                     } }
+                    // "Gone quiet" nudges follow the switches (on, off, or changed on another iPhone).
+                    if new == .background { Task { await CaptureLog.shared.reconcileNudges(store.settings) } }
                 }
                 // Face ID (Settings › Privacy): locked on open, and covered whenever the app isn't in front.
+                // Bill and EMI reminders follow the bills, the EMIs and their switch (here or from another iPhone).
+                .onChange(of: store.bills) { Task { await Notifications.shared.scheduleBillReminders() } }
+                .onChange(of: store.planner.emis) { Task { await Notifications.shared.scheduleBillReminders() } }
+                .onChange(of: [store.settings.notifyBills, store.settings.hideAmounts]) {
+                    Task { await Notifications.shared.scheduleBillReminders() }
+                }
+                // "Gone quiet" nudges follow the auto-logging switches, here or synced from another iPhone.
+                .onChange(of: AutoLogState.Way.allCases.map { $0.isOn(store.settings) }) {
+                    Task { await CaptureLog.shared.reconcileNudges(store.settings) }
+                }
                 .overlay { AppLockCover().animation(.easeOut(duration: 0.2), value: AppLock.shared.locked) }
-                .task { await AppLock.shared.unlock() }
+                // The opening lifts away and the first screen settles up to full size under it.
+                .scaleEffect(settled || opening == .none ? 1 : 0.965)
+                .overlay {
+                    if opening != .none {
+                        LaunchOpening(
+                            mode: opening,
+                            onReveal: { withAnimation(.spring(response: 0.9, dampingFraction: 0.86)) { settled = true } },
+                            onFinish: { opening = .none })
+                    }
+                }
+                // Face ID asks once the opening has lifted, not over it.
+                .task {
+                    let wait = LaunchOpening.revealAfter(opening)
+                    if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                    await AppLock.shared.unlock()
+                }
         }
     }
 }

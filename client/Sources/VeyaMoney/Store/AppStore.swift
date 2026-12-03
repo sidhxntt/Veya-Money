@@ -289,6 +289,7 @@ final class AppStore {
     /// Signs out and sends the person back through onboarding. Their data stays on the server.
     func logOut() {
         SyncEngine.shared.signOut()
+        CaptureLog.shared.cancelAllNudges()
         clearAll()
         goTab(.logger)
         AppLock.shared.follow(false)

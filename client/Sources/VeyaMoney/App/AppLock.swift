@@ -2,10 +2,10 @@ import LocalAuthentication
 import SwiftUI
 import UIKit
 
-/// The Face ID lock (Settings › Privacy). With it on, the app opens locked, and locks again the moment it
-/// goes to the background (home screen, another app, GPay to settle up), so every return asks for Face ID.
-/// Face ID's own prompt, the photo picker and Sign in with Apple only make the app inactive, so they don't
-/// lock it. Whenever the app isn't in front (the app switcher, a call), a cover hides what's on screen.
+/// The Face ID lock (Settings › Privacy). With it on, the app opens locked, and locks again once it has been
+/// in the background (home screen, another app, GPay to settle up) for 30 seconds or more; a quicker trip back
+/// doesn't ask. Face ID's own prompt, the photo picker and Sign in with Apple only make the app inactive, so
+/// they don't count as leaving. Whenever the app isn't in front (the app switcher, a call), a cover hides what's on screen.
 /// Face ID falls back to the iPhone passcode.
 ///
 /// The switch syncs with your settings, but those arrive from the server after the app opens, so the lock
@@ -22,6 +22,11 @@ final class AppLock {
     private(set) var checking = false
     /// Face ID passed: the padlock springs open for a moment before the cover fades.
     private(set) var opening = false
+
+    /// When the app last went to the background.
+    @ObservationIgnored private var leftAt: Date?
+    /// How long you can be away before it asks again.
+    private static let grace: TimeInterval = 30
 
     private static let key = "lockWithFaceID"
 
@@ -74,15 +79,17 @@ final class AppLock {
         switch phase {
         case .active:
             covered = false
+            if let leftAt, Date().timeIntervalSince(leftAt) >= Self.grace { locked = true }
+            leftAt = nil
             if locked { Task { await unlock() } }
         case .inactive:
             covered = true
             if !locked { opening = false }
         case .background:
-            // Away from the app: it locks now, and asks for Face ID when you come back.
+            // Away from the app: the clock starts. Back within 30 s, it opens as it was; later, it asks.
             covered = true
-            opening = false
-            locked = true
+            if !locked { opening = false }
+            if leftAt == nil { leftAt = Date() }
         @unknown default:
             break
         }

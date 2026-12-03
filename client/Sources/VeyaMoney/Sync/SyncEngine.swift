@@ -114,8 +114,12 @@ final class SyncEngine {
             AppLock.shared.follow(store.settings.faceID)
             watch()
             await logQueued()
-            // Started in the background for a Shortcut: nobody's there to answer a permission prompt.
-            if UIApplication.shared.applicationState != .background { await Notifications.shared.setUp() }
+            // Started in the background for a Shortcut: nobody's there to answer a permission prompt. It asks at
+            // the end of onboarding; here it only registers if allowed (and asks someone who finished onboarding
+            // on an older version, before it asked there).
+            if UIApplication.shared.applicationState != .background {
+                await Notifications.shared.setUp(ask: UserDefaults.standard.bool(forKey: onboardingDoneKey))
+            }
         } catch let error as APIError where error.isUnauthorized {
             Log.sync.notice("The server ended the session: signing out")
             store.logOut()

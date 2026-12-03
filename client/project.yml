@@ -56,7 +56,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Only standard HTTPS encryption: no export compliance questions on each upload.
         ITSAppUsesNonExemptEncryption: false
-        UILaunchScreen: {}
+        # The launch screen: the app's black (Assets › LaunchGround), so the opening starts from black, never a flash of white.
+        UILaunchScreen:
+          UIColorName: LaunchGround
         # ProMotion: let animations run at 120 fps on iPhone (without this, apps are held to 60).
         CADisableMinimumFrameDurationOnPhone: true
         NSCameraUsageDescription: Scan bills and receipts to fill in a payment.

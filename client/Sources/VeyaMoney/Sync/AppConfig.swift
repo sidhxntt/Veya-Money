@@ -38,6 +38,7 @@ final class AppConfig {
         let features = reply["features"] as? JSON ?? [:]
         wren = features["wren"] as? Bool ?? true
         invites = features["invites"] as? Bool ?? true
+        Self.keepGuides(reply["guides"] as? JSON ?? [:])
         return true
     }
 
@@ -52,6 +53,23 @@ final class AppConfig {
         let left = 0.9 - Date().timeIntervalSince(started)
         if left > 0 { try? await Task.sleep(for: .seconds(left)) }
         return reached
+    }
+
+    /// The server's changes to the Shortcuts setup guides (`SetupGuide.sharedLink`, `shortcutName`, `note`), kept
+    /// for offline.
+    /// A link of null becomes "": the ready-made shortcut is switched off.
+    static func keepGuides(_ guides: JSON) {
+        var kept: [String: [String: Any]] = [:]
+        for (guide, value) in guides {
+            guard let fields = value as? JSON else { continue }
+            var entry: [String: Any] = [:]
+            if fields.keys.contains("link") { entry["link"] = fields["link"] as? String ?? "" }
+            if let newest = fields["maxIOS"] as? Int { entry["maxIOS"] = newest }
+            if let note = fields["note"] as? String { entry["note"] = note }
+            if let name = fields["name"] as? String { entry["name"] = name }
+            kept[guide] = entry
+        }
+        UserDefaults.standard.set(kept, forKey: SetupGuide.remoteKey)
     }
 
     /// "1.2" < "1.10" < "2": compared number by number, missing parts count as 0.

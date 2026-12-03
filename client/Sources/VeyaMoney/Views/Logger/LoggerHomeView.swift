@@ -100,6 +100,8 @@ struct LoggerHomeView: View {
         let s = store.settings
         // "Live" only once something has come through on this iPhone: the app can't see Shortcuts.
         let state = AutoLogState(s, seen: CaptureLog.shared.seen)
+        // Worked once, nothing lately: maybe an iOS update switched the automation off.
+        let quiet = !CaptureLog.shared.quiet(s).isEmpty
         return HStack(spacing: 10) {
             // The tab's heading, lined up with the figure under it.
             TabHeading(title: "Home", leading: 8)
@@ -110,12 +112,13 @@ struct LoggerHomeView: View {
             Button {
                 store.push(.settingsAutoLogging)
             } label: {
-                livePill(state)
+                livePill(state, quiet: quiet)
                     .frame(height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(TillPress())
-            .accessibilityLabel(state == .live ? "Payments log themselves. Auto-logging settings"
+            .accessibilityLabel(quiet ? "Auto-logging has gone quiet. Check it"
+                                : state == .live ? "Payments log themselves. Auto-logging settings"
                                 : state == .setUp ? "Set up auto-logging" : "Auto-logging is off. Settings")
 
             // Your memoji (or initials if you haven't picked one) opens Profile, where Wren lives.
@@ -133,10 +136,19 @@ struct LoggerHomeView: View {
         .padding(.top, 6)
     }
 
-    /// Auto-logging at a glance: a white "Set up" pill until something has come through, then a live dot.
+    /// Auto-logging at a glance: a white "Set up" pill until something has come through, then a live dot; an
+    /// amber "Quiet" when it worked before but nothing has come through lately.
     @ViewBuilder
-    private func livePill(_ state: AutoLogState) -> some View {
+    private func livePill(_ state: AutoLogState, quiet: Bool) -> some View {
         switch state {
+        case .live where quiet:
+            HStack(spacing: 7) {
+                Circle().fill(Theme.amber).frame(width: 7, height: 7)
+                Text("Quiet")
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.amber)
+            .padding(.horizontal, 4)
         case .setUp:
             HStack(spacing: 5) {
                 Text("Set up")

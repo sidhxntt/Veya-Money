@@ -21,6 +21,12 @@ struct APIError: LocalizedError {
 final class APIClient {
     static let shared = APIClient()
 
+    /// "27.1" (major.minor; the patch says nothing about Shortcuts).
+    static let iosVersion: String = {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion)"
+    }()
+
     /// From the `VeyaMoneyAPIURL` Info.plist key: localhost for the simulator, the Mac's LAN IP for a phone.
     let baseURL: URL
     private var session: Session?
@@ -47,11 +53,14 @@ final class APIClient {
     /// A write sent again with the same `idempotencyKey` (after a dropped connection) gets the first
     /// answer back instead of happening twice.
     @discardableResult
-    func send(_ method: String, _ path: String, _ body: Any? = nil, idempotencyKey: String? = nil) async throws -> JSON {
+    /// `renewing: false` gives up on a 401 instead of renewing the session: for calls from an automation running
+    /// in the background, which iOS can suspend halfway through a renewal (see `CaptureLog.flush`).
+    func send(_ method: String, _ path: String, _ body: Any? = nil, idempotencyKey: String? = nil,
+              renewing: Bool = true) async throws -> JSON {
         let token = session?.accessToken
         do {
             return try await perform(method, path, body, idempotencyKey: idempotencyKey)
-        } catch let error as APIError where error.isUnauthorized && session != nil && !path.hasPrefix("/v1/auth/") {
+        } catch let error as APIError where renewing && error.isUnauthorized && session != nil && !path.hasPrefix("/v1/auth/") {
             Log.auth.info("401 on \(Log.route(path), privacy: .public): refreshing the session")
             try await refresh(replacing: token)
             return try await perform(method, path, body, idempotencyKey: idempotencyKey)
@@ -74,6 +83,9 @@ final class APIClient {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
+        // Counted by iOS version, so an iOS update that stops Shortcuts automations shows up in Grafana.
+        request.setValue(Self.iosVersion, forHTTPHeaderField: "X-iOS-Version")
+        request.setValue(AppConfig.version, forHTTPHeaderField: "X-App-Version")
         // Our own id for the request: the backend keeps it, so a failure can be matched to its log line and
         // Sentry event even when no reply came back.
         let sentID = UUID().uuidString.lowercased()

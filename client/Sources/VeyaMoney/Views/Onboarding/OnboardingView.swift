@@ -456,7 +456,9 @@ struct OnboardingView: View {
             }
         case .autoLog:
             question("Auto-logging", "Let bank SMS log themselves",
-                     "Set up one Shortcuts automation, once. Then each bank SMS logs its payment here as it arrives, even with the app closed. It takes about a minute.")
+                     SetupGuide.smsRs.sharedLink != nil
+                        ? "Add our ready-made shortcuts, three quick steps each. Then every bank SMS logs its payment here as it arrives, even with the app closed."
+                        : "Set up one Shortcuts automation, once. Then each bank SMS logs its payment here as it arrives, even with the app closed. It takes about a minute.")
         default:
             EmptyView()
         }
@@ -591,10 +593,13 @@ struct OnboardingView: View {
         store.setAge(ageSkipped ? nil : age)
         if !upiSkipped && !upi.isEmpty { store.settings.upi = upi }
         if settingUpAutoLogging {
+            GuideProgress.shared.startFirstGuide = true
             store.goTab(.logger)
             store.push(.settingsAutoLogging)
         }
         onFinish()
+        // Now they know what it's for (payments to review, bills due, groups): ask about notifications.
+        Task { await Notifications.shared.setUp(ask: true) }
     }
 }
 

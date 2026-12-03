@@ -924,7 +924,7 @@ extension AppStore {
     // MARK: - Links from widgets and Siri
 
     /// veyamoney://add, income, review, months, week (widgets and Siri); veyamoney://invite/CODE and
-    /// https://<invite domain>/invite/CODE (group invites); veyamoney://group/ID and bills (notifications).
+    /// https://<invite domain>/invite/CODE (group invites); veyamoney://group/ID, bills and autologging (notifications).
     func handle(_ url: URL) {
         let parts = url.pathComponents.filter { $0 != "/" }
         if url.scheme == "https", parts.first == "invite", parts.count > 1 {
@@ -945,6 +945,10 @@ extension AppStore {
         case "bills":
             goTab(.logger)
             push(.bills)
+            return
+        case "autologging":
+            goTab(.logger)
+            push(.settingsAutoLogging)
             return
         default:
             break
