@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { config, productionProblems } from '../src/config.js';
+import { config, productionProblems, shortcutGuides } from '../src/config.js';
 import { api, signIn, uuid } from './helpers.js';
 
 const saved = { ...config };
@@ -47,6 +47,28 @@ describe('app config', () => {
     expect(res.body).toMatchObject({ minimumVersion: '1.2', features: { wren: true, invites: false } });
   });
 
+  it('passes on changes to the Shortcuts setup guides, and counts signed-in opens by iOS version', async () => {
+    expect((await api().get('/v1/app/config').expect(200)).body.guides).toEqual({});
+    config.SHORTCUT_GUIDES = { smsRs: { link: null, note: 'iOS 28 moved Automation into the shortcut.' }, email: { maxIOS: 27, name: 'Bank emails' } };
+    const s = await signIn();
+    const res = await api().get('/v1/app/config').set(s.auth).set('X-iOS-Version', '28.1.2').expect(200);
+    expect(res.body.guides).toEqual(config.SHORTCUT_GUIDES);
+    // Not signed in, or a made-up token: answered, but not counted.
+    await api().get('/v1/app/config').set('X-iOS-Version', '28.3').expect(200);
+    await api().get('/v1/app/config').set('Authorization', 'Bearer nope').set('X-iOS-Version', '28.3').expect(200);
+    const metrics = await api().get('/metrics').expect(200);
+    expect(metrics.text).toMatch(/veyamoney_app_opens_total\{ios="28.1"\} [1-9]/);
+    expect(metrics.text).not.toContain('veyamoney_app_opens_total{ios="28.3"}');
+  });
+
+  it('refuses SHORTCUT_GUIDES that aren\'t JSON, name an unknown guide, or link somewhere other than iCloud', async () => {
+    const check = (value: string) => shortcutGuides.safeParse(value).success;
+    expect(check('{"smsINR":{"link":"https://www.icloud.com/shortcuts/ce19d3c35c674a3591bb4d4a8725dc0e"}}')).toBe(true);
+    expect(check('not json')).toBe(false);
+    expect(check('{"sms":{"note":"x"}}')).toBe(false);
+    expect(check('{"smsRs":{"link":"https://evil.example/shortcuts/ce19d3c35c674a3591bb4d4a8725dc0e"}}')).toBe(false);
+  });
+
   it('switching a feature off turns it off on the server too', async () => {
     const s = await signIn();
     const g = uuid();
@@ -87,6 +109,20 @@ describe('admin', () => {
   it('says background jobs need Redis when there is none', async () => {
     config.ADMIN_TOKEN = 'a'.repeat(40);
     await api().get('/admin/jobs').set('Authorization', `Bearer ${'a'.repeat(40)}`).expect(503);
+  });
+});
+
+describe('captures', () => {
+  it('counts what Shortcuts hands the app by channel and iOS version, and keeps nothing else', async () => {
+    const s = await signIn();
+    await api().post('/v1/captures').set(s.auth).set('X-iOS-Version', '27.2').send({ channel: 'sms' }).expect(204);
+    await api().post('/v1/captures').set(s.auth).set('X-iOS-Version', 'banana').send({ channel: 'email', count: 3 }).expect(204);
+    await api().post('/v1/captures').set(s.auth).send({ channel: 'sms', count: 0 }).expect(400);
+    await api().post('/v1/captures').set(s.auth).send({ channel: 'fax' }).expect(400);
+    await api().post('/v1/captures').send({ channel: 'sms' }).expect(401);
+    const metrics = await api().get('/metrics').expect(200);
+    expect(metrics.text).toMatch(/veyamoney_captures_total\{channel="sms",ios="27.2"\} [1-9]/);
+    expect(metrics.text).toMatch(/veyamoney_captures_total\{channel="email",ios="other"\} [1-9]/);
   });
 });
 

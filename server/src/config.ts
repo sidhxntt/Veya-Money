@@ -3,6 +3,21 @@ import { z } from 'zod';
 
 const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
 
+/** SHORTCUT_GUIDES (below): JSON, checked so a typo fails at start-up rather than in the app. */
+export const shortcutGuides = z.string()
+  .transform((text, ctx) => {
+    try { return JSON.parse(text) as unknown; } catch {
+      ctx.addIssue({ code: 'custom', message: 'SHORTCUT_GUIDES must be JSON' });
+      return z.NEVER;
+    }
+  })
+  .pipe(z.partialRecord(z.enum(['smsRs', 'smsINR', 'smsAccount', 'email', 'screenshot']), z.strictObject({
+    link: z.string().regex(/^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}$/, 'An iCloud shortcut link').nullable().optional(),
+    maxIOS: z.number().int().min(18).max(99).optional(),
+    note: z.string().max(240).optional(),
+    name: z.string().min(1).max(80).optional(),
+  })));
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
@@ -82,6 +97,15 @@ const schema = z.object({
   /** Switches to turn a feature off without an App Store release. */
   FEATURE_WREN: bool.default(true),
   FEATURE_INVITES: bool.default(true),
+  /**
+   * Same-day fixes for the app's Shortcuts setup guides (Settings › Auto-logging) when an iOS update changes
+   * Shortcuts. JSON keyed by guide (smsRs, smsINR, smsAccount, email, screenshot), each with any of: `link`, a
+   * new iCloud shortcut link, or null to stop offering the ready-made shortcut (the app falls back to building
+   * it by hand); `name`, the new shortcut's name if it changed; `maxIOS`, the newest iOS major to offer the
+   * link on; `note`, a line shown on every step.
+   * Unset: the app uses the links it ships with.
+   */
+  SHORTCUT_GUIDES: shortcutGuides.optional(),
 
   /** Bearer token Prometheus sends to scrape /metrics. Unset: open in development, off in production. */
   METRICS_TOKEN: z.string().min(16, 'METRICS_TOKEN must be at least 16 characters').optional(),

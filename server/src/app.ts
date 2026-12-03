@@ -15,6 +15,7 @@ import { appConfigRouter } from './routes/appConfig.js';
 import { metricsRouter } from './routes/metrics.js';
 import { httpMetrics } from './lib/metrics.js';
 import { authRouter } from './routes/auth.js';
+import { capturesRouter } from './routes/captures.js';
 import { devicesRouter } from './routes/devices.js';
 import { groupsRouter, invitesRouter } from './routes/groups.js';
 import { healthRouter } from './routes/health.js';
@@ -76,6 +77,7 @@ export function createApp() {
   app.use('/v1/uploads', authed, uploadsRouter);
   app.use('/v1/ai', authed, aiRouter);
   app.use('/v1/upi', authed, upiRouter);
+  app.use('/v1/captures', authed, capturesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

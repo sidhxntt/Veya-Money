@@ -288,3 +288,66 @@ groups:
           summary: "Prometheus has not been able to scrape the worker for 2 minutes."
           description: "The worker is down, so pushes, bill reminders (09:00 IST) and cleanup (03:30 IST) are not running; jobs pile up in Redis until it is back. Check the worker process and its last log lines (it exits at once if REDIS_URL is missing). No data at all means the scraper itself has stopped."
         isPaused: false
+  - orgId: 1
+    name: Veya Money auto-logging
+    folder: Veya Money
+    interval: 5m
+    rules:
+      - uid: vm-captures-ios-quiet
+        title: "Auto-logging quiet on one iOS version"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 86400, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "(((sum by (ios) (increase(veyamoney_captures_total{job=\"api\",channel=\"sms\",ios!~\"unknown|other\"}[1d])) or (sum by (ios) (increase(veyamoney_app_opens_total{job=\"api\",ios!~\"unknown|other\"}[1d])) * 0)) < 0.3 * (sum by (ios) (increase(veyamoney_app_opens_total{job=\"api\",ios!~\"unknown|other\"}[1d])) * scalar(sum(increase(veyamoney_captures_total{job=\"api\",channel=\"sms\",ios!~\"unknown|other\"}[1d])) / sum(increase(veyamoney_app_opens_total{job=\"api\",ios!~\"unknown|other\"}[1d]))))) and on (ios) ((sum by (ios) (increase(veyamoney_app_opens_total{job=\"api\",ios!~\"unknown|other\"}[1d])) * scalar(sum(increase(veyamoney_captures_total{job=\"api\",channel=\"sms\",ios!~\"unknown|other\"}[1d])) / sum(increase(veyamoney_app_opens_total{job=\"api\",ios!~\"unknown|other\"}[1d])))) >= 6)) * 0 + 1"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 3h
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "One iOS version logged under 30% of the bank SMS its app opens should have brought in the last day."
+          description: "At the rate the other versions log bank SMS per app open, iOS {{ $labels.ios }} should have logged at least 6 in the last day, and logged under 30% of that. Usually an iOS update changed Shortcuts: on that version, add the ready-made shortcuts, go through the Rs guide and send yourself a bank SMS. Fix without a release with SHORTCUT_GUIDES on the API (a new iCloud link, link null for the build-it-yourself guide, or a note), see server/.env.example. The app also warns each person after a quiet week. Dashboard: Auto-logging row."
+        isPaused: false
+      - uid: vm-captures-stopped
+        title: "Bank SMS stopped logging"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 626400, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "(((sum(increase(veyamoney_captures_total{job=\"api\",channel=\"sms\"}[6h])) or vector(0)) < 0.2 * sum(increase(veyamoney_captures_total{job=\"api\",channel=\"sms\"}[6h] offset 7d))) * 0 + 1) and on () (sum(increase(veyamoney_captures_total{job=\"api\",channel=\"sms\"}[6h] offset 7d)) >= 5)"
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 1h
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bank SMS logged across all iPhones in the last 6 hours fell below a fifth of the same 6 hours last week."
+          description: "Shortcuts automations have mostly stopped handing bank SMS to the app, on every iOS version (the same 6 hours last week had at least 5). Check the API first: /v1/captures requests, 4xx/5xx and logs (a broken app release or the API refusing them looks the same). Then an iOS update or a Shortcuts change: add a ready-made shortcut on a test iPhone and send yourself a bank SMS. SHORTCUT_GUIDES on the API changes the guides without a release. Dashboard: Auto-logging row."
+        isPaused: false

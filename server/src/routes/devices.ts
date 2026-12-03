@@ -9,17 +9,20 @@ import { me } from '../middleware/auth.js';
 
 export const devicesRouter = Router();
 
-/** Register this phone for push. A token moves to whoever signed in on it last. */
+/** Register this phone for push. A token moves to whoever signed in on it last. The app registers on every
+ *  launch, so `updatedAt` says when the phone was last in use; `localReminders`: it reminds about bills itself. */
 devicesRouter.post('/', async (req, res) => {
   const userId = me(req);
   const input = body(req, z.object({
     token: z.string().regex(/^[0-9a-fA-F]{32,200}$/, 'Not an APNs device token'),
     environment: z.enum(['sandbox', 'production']).default('sandbox'),
+    localReminders: z.boolean().default(false),
   }));
+  const fields = { userId, environment: input.environment, localReminders: input.localReminders };
   const device = await prisma.device.upsert({
     where: { token: input.token },
-    create: { userId, token: input.token, environment: input.environment },
-    update: { userId, environment: input.environment },
+    create: { ...fields, token: input.token },
+    update: fields,
   });
   res.status(201).json({ device: { id: device.id, environment: device.environment } });
 });

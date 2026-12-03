@@ -29,6 +29,31 @@ export const aiLimiter = rateLimit({
   message: { error: { code: 'rate_limited', message: 'Wren needs a break, try again in a bit' } },
 });
 
+/** What Shortcuts handed the app (`/v1/captures`): per user, so one account can't skew the auto-logging alerts. */
+export const captureLimiter = rateLimit({
+  ...common,
+  windowMs: 60 * 60_000,
+  limit: 60,
+  store: store('captures'),
+  keyGenerator: (req) => req.userId ?? req.ip ?? 'anon',
+  message: { error: { code: 'rate_limited', message: 'Too many, try again later' } },
+});
+
+/** App opens (`/v1/app/config`), per signed-in user: past the limit the config is still answered, the open
+ *  just isn't counted. */
+export const opensLimiter = rateLimit({
+  ...common,
+  windowMs: 60 * 60_000,
+  limit: 30,
+  store: store('opens'),
+  skip: (_req, res) => isTest || !res.locals.opener,
+  keyGenerator: (_req, res) => String(res.locals.opener),
+  handler: (_req, res, next) => {
+    res.locals.overOpens = true;
+    next();
+  },
+});
+
 /** Opening and accepting invites: per user, so nobody can work through codes until one fits. */
 export const inviteLimiter = rateLimit({
   ...common,

@@ -72,6 +72,25 @@ export const wrenTokens = counter('wren_tokens_total', 'Tokens Wren used', ['dir
 for (const result of ['answered', 'declined', 'error']) wrenRequests.inc({ result }, 0);
 for (const direction of ['input', 'output']) wrenTokens.inc({ direction }, 0);
 
+/**
+ * Auto-logging, by iOS version (major.minor, so a break in a point release shows): each payment a Shortcuts
+ * automation hands the app, and each time a signed-in app opens. When an iOS update breaks automations, its
+ * captures per open fall behind the other versions' (alert "Auto-logging quiet on one iOS version").
+ */
+export const captures = counter('captures_total', 'Payments handed to the app by Shortcuts, by channel and iOS version', ['channel', 'ios']);
+export const appOpens = counter('app_opens_total', 'Signed-in app launches and returns to the app, by iOS version', ['ios']);
+
+/** The iOS version the app sends, as major.minor (`X-iOS-Version: 27.1` gives "27.1", "27" gives "27.0").
+ *  Only plausible ones (iOS 18 to 40, minor up to 9) become labels, so a made-up header can't run up
+ *  thousands of series; anything else is "other", and apps from before it was sent are "unknown". */
+export function iosVersion(req: Request): string {
+  const header = req.header('x-ios-version');
+  if (!header) return 'unknown';
+  const match = /^(\d{2})(?:\.(\d{1,2}))?(?:\.\d+)*$/.exec(header);
+  const major = Number(match?.[1]), minor = Number(match?.[2] ?? 0);
+  return match && major >= 18 && major <= 40 && minor <= 9 ? `${major}.${minor}` : 'other';
+}
+
 // ---------------------------------------------------------------- worker
 
 export const pushesSent = counter('push_notifications_total', 'Push notifications sent to devices, by APNs environment and result', ['environment', 'result']);

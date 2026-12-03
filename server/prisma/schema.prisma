@@ -72,6 +72,9 @@ model Device {
   token       String   @unique
   platform    String   @default("ios")
   environment String   @default("sandbox")
+  /// The app schedules its own bill and EMI reminders on this phone: the daily push skips it while it's
+  /// been registering recently (see worker/push.ts).
+  localReminders Boolean @default(false) @map("local_reminders")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 

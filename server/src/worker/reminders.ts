@@ -19,8 +19,9 @@ type Due = { userId: string; id: string; name: string; amount: number; when: 'to
 
 /**
  * Finds unpaid bills and EMIs that fall due today or in 3 days, and queues one push per item.
- * The phone schedules its own local reminders too; this covers a second device and a phone that
- * hasn't opened the app in a while.
+ * The app schedules the same reminders on the phone (Notifications.scheduleBillReminders), so the push skips
+ * phones that do and have opened lately (worker/push.ts `remindsItself`): it reaches older app versions and
+ * phones that haven't opened the app in weeks.
  *
  * Bills and EMIs are read a page at a time (in primary-key order), so memory stays flat however
  * many users there are. `pageSize` is only changed by tests.

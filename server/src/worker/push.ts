@@ -38,9 +38,20 @@ async function mutedUsers(userIds: string[], topic: PushJob['topic']): Promise<S
   return new Set(rows.filter((r) => (r.data as Record<string, unknown>)[flag] === false).map((r) => r.userId));
 }
 
+/**
+ * A phone whose app schedules its own bill and EMI reminders (40 days ahead) and has opened in the last three
+ * weeks gets them from itself, not from here: otherwise every reminder would come twice. One that hasn't
+ * opened for longer may have run out of them, so the push goes to it again.
+ */
+const REMINDS_ITSELF_FOR = 21 * 24 * 3600_000;
+export function remindsItself(device: { localReminders: boolean; updatedAt: Date }, topic: PushJob['topic']): boolean {
+  return topic === 'Bills' && device.localReminders && Date.now() - device.updatedAt.getTime() < REMINDS_ITSELF_FOR;
+}
+
 export async function sendPush(job: PushJob): Promise<{ sent: number; failed: number }> {
   const muted = await mutedUsers(job.userIds, job.topic);
-  const devices = await prisma.device.findMany({ where: { userId: { in: job.userIds.filter((u) => !muted.has(u)) } } });
+  const devices = (await prisma.device.findMany({ where: { userId: { in: job.userIds.filter((u) => !muted.has(u)) } } }))
+    .filter((d) => !remindsItself(d, job.topic));
   if (devices.length === 0) return { sent: 0, failed: 0 };
 
   let sent = 0;

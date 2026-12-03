@@ -19,5 +19,16 @@ export async function verifyAccessToken(token: string): Promise<{ userId: string
   return { userId: String(payload.sub), sessionId: String(payload.sid) };
 }
 
+/** Whose access token this is, even if it expired in the last 60 days: for counting signed-in apps
+ *  (`/v1/app/config`), never for access. Null when it isn't one of ours. */
+export async function tokenUser(token: string): Promise<string | null> {
+  try {
+    const { payload } = await jwtVerify(token, secret, { issuer: 'veyamoney-api', clockTolerance: '60d' });
+    return payload.sub ? String(payload.sub) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const newRefreshToken = () => randomBytes(48).toString('base64url');
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
