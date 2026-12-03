@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import VeyaHero from "./components/VeyaHero";
+import Intro from "./components/Intro";
 import { BRAND, DOWNLOAD_HREF, SECTIONS } from "./site";
 import { MenuButton, MenuSheet } from "./components/Menu";
 import { MoreSections, OneScreen } from "./catena";
@@ -44,6 +45,7 @@ export default function App() {
 
   return (
     <>
+      <Intro />
       <StickyBar shown={past} onMenu={openMenu} />
       <div id="top" ref={hero}>
         <VeyaHero href={DOWNLOAD_HREF} onMenu={openMenu} />

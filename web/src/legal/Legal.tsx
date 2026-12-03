@@ -10,7 +10,7 @@ export type LegalKey = "privacy" | "terms" | "disclaimer" | "help";
 
 type Doc = { tab: string; title: string; lead: string; sections: [string, ReactNode][] };
 
-const UPDATED = "2 December 2026";
+const UPDATED = "3 December 2026";
 
 const DOCS: Record<LegalKey, Doc> = {
   privacy: {
@@ -25,6 +25,7 @@ const DOCS: Record<LegalKey, Doc> = {
       ["Wren", "Questions your iPhone can answer, it answers on its own. For the rest, it sends the question with a short summary it puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements. Those answers are written by Claude, an AI model made by Anthropic, through our server."],
       ["Who can see it", "People in a group see the expenses in that group and your share of them. Nobody sees your personal payments."],
       ["Crash reports", "When the app crashes or a sync fails, Veya Money sends a report to Sentry, the service we use to find and fix bugs. It says what went wrong and where, with the app and iOS version, your iPhone model and your account's id number. Never your payments, amounts, names, messages or contacts."],
+      ["Is auto-logging working", "So we notice when an iOS update stops auto-logging, the app sends our server your iPhone's iOS version with its requests, and counts how often it's opened. Each time Shortcuts hands it an alert (a bank SMS, an alert email or a shared screenshot), it also says which of those it was and how many have come since it last said. Never the alert itself. We keep only running totals for each iOS version, not linked to your account."],
       ["Never sold", "We never sell your data, and we never share it with advertisers."],
       ["Your choices", "Turn any auto-logging source off, lock the app with Face ID, hide amounts, download any month as a CSV statement, or delete your account. Deleting it removes your personal data, sessions, devices and receipt photos. In groups your name, phone and UPI ID are wiped; the amounts stay, so everyone else's balances still add up."],
     ],
