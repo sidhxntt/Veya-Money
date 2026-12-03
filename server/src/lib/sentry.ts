@@ -17,7 +17,7 @@ export function initSentry(service: 'api' | 'worker', overrides: Partial<NodeOpt
   Sentry.init({
     dsn,
     environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
-    release: config.SENTRY_RELEASE ?? (process.env.GIT_SHA || process.env.RELEASE || undefined),
+    release: config.SENTRY_RELEASE ?? (process.env.GIT_SHA || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.RELEASE || undefined),
     // 0 leaves tracing off entirely (errors only).
     ...(rate > 0 ? { tracesSampleRate: rate } : {}),
     // v11's replacement for `sendDefaultPii: false`: collect nothing personal or request-shaped. (Wren's

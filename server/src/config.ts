@@ -87,7 +87,7 @@ const schema = z.object({
   SENTRY_DSN: z.string().url().optional(),
   /** Defaults to NODE_ENV. */
   SENTRY_ENVIRONMENT: z.string().optional(),
-  /** Defaults to GIT_SHA or RELEASE when either is set. */
+  /** Defaults to GIT_SHA, Railway's RAILWAY_GIT_COMMIT_SHA, or RELEASE, whichever is set. */
   SENTRY_RELEASE: z.string().optional(),
   /** Share of requests traced (0 to 1). 0: errors only, which keeps it cheap. */
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
