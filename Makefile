@@ -2,9 +2,6 @@
 # in server/Makefile; each name is sent to whichever file has it. `make help` lists them all.
 .DEFAULT_GOAL := dev
 
-# The live backend on Railway (Singapore). `make prod` points the app at it.
-PROD_API := https://api-production-7c7d2de7.up.railway.app
-
 CLIENT_TARGETS := $(shell sed -nE 's/^([a-z-]+):.*/\1/p' client/Makefile)
 SERVER_TARGETS := $(filter-out help,$(shell sed -nE 's/^([a-z-]+):.*/\1/p' server/Makefile))
 
@@ -21,7 +18,7 @@ dev:
 
 ## The release app on the simulator against the live backend, freshly installed (sign in with Google)
 prod:
-	@$(MAKE) --no-print-directory -C client run CONFIGURATION=Release API_URL=$(PROD_API) FRESH=1
+	@$(MAKE) --no-print-directory -C client run CONFIGURATION=Release FRESH=1
 
 ## List every command
 help:

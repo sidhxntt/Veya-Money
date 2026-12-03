@@ -12,14 +12,11 @@ SIMCTL       := xcrun simctl
 # Target the simulator by UDID, not name: two simulators can share a name, and
 # simctl then boots one and launches on the other.
 SIM_ID       := $(shell ./scripts/sim-id.sh "$(DEVICE)")
-# API_URL points the build at another backend (`make prod`); empty keeps project.yml's localhost.
-API_URL      ?=
 # Extra arguments for the app at launch, e.g. -signInToDemo -skipLock (`make dev`).
 LAUNCH_ARGS  ?=
 # FRESH=1 removes the app (and its settings) before installing, like a first download (`make prod`).
 FRESH        ?=
-XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) -derivedDataPath $(DERIVED_DATA) \
-                $(if $(API_URL),VEYAMONEY_API_URL=$(API_URL))
+XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) -derivedDataPath $(DERIVED_DATA)
 
 .PHONY: generate build test-app sign run boot install launch watch clean simulators phone devices
 

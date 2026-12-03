@@ -113,6 +113,8 @@ targets:
         # dSYMs, so crash reports can be symbolicated.
         release:
           DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+          # TestFlight and App Store builds (and `make prod`) talk to the live backend on Railway.
+          VEYAMONEY_API_URL: https://api-production-7c7d2de7.up.railway.app
     # Release builds: send the dSYMs to Sentry when SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT are set
     # and sentry-cli is installed (brew install getsentry/tools/sentry-cli). Otherwise a note, and the build goes on.
     postBuildScripts:
