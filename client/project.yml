@@ -6,6 +6,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # The version people see (1.0) and the build number. `make ipa` sets a fresh build number each upload.
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
     # Veya Studio's Apple Developer team. Automatic signing lets `make phone` create the
     # provisioning profiles for the app and widgets on first run.
     DEVELOPMENT_TEAM: NQ55M2U74M
@@ -48,6 +51,10 @@ targets:
       properties:
         # The name under the icon.
         CFBundleDisplayName: Veya Money
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Only standard HTTPS encryption: no export compliance questions on each upload.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         # ProMotion: let animations run at 120 fps on iPhone (without this, apps are held to 60).
         CADisableMinimumFrameDurationOnPhone: true
@@ -59,6 +66,8 @@ targets:
         VeyaMoneyAPIURL: $(VEYAMONEY_API_URL)
         # Continue with Google: the iOS OAuth client id (see GOOGLE_CLIENT_ID below).
         GoogleClientID: $(GOOGLE_CLIENT_ID)
+        # The website (APP_LINK_DOMAIN below): the Terms and Privacy Policy open from /legal/terms and /legal/privacy.
+        AppLinkDomain: $(APP_LINK_DOMAIN)
         # Crash reports: the Sentry DSN (empty: Sentry never starts) and whether it may run in a debug or
         # simulator build (see SENTRY_DSN below).
         SentryDSN: $(SENTRY_DSN)
@@ -167,6 +176,8 @@ targets:
       path: Sources/VeyaMoneyWidgets/Info.plist
       properties:
         CFBundleDisplayName: Veya Money
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

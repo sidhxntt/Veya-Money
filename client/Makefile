@@ -94,13 +94,27 @@ PHONE        ?=
 LAN_IP       := $(shell ipconfig getifaddr en0 2>/dev/null)
 PHONE_API_URL ?= http://$(LAN_IP):3000
 PHONE_APP    := $(DERIVED_DATA)/Build/Products/$(CONFIGURATION)-iphoneos/$(SCHEME).app
+# make ipa: where the archive goes, and the build number (a timestamp, so each upload is higher).
+ARCHIVE      := $(DERIVED_DATA)/VeyaMoney.xcarchive
+BUILD_NUMBER ?= $(shell date +%y%m%d%H%M)
 DEVICES_JSON := $(DERIVED_DATA)/devices.json
-# Optional App Store Connect API key, for signing without an Apple ID in Xcode:
-#   make phone ASC_KEY_ID=CCJBP9J8FR ASC_ISSUER=<issuer uuid>
-ASC_KEY_ID   ?=
-ASC_ISSUER   ?=
+# App Store Connect API key (make ipa, and make phone without an Apple ID in Xcode). Not secret: the .p8 file is.
+#   Override with ASC_KEY_ID=… ASC_ISSUER=…
+ASC_KEY_ID   ?= 4YV8AVCZ22
+ASC_ISSUER   ?= e345d612-3f08-43c3-9aa8-221e8d979206
 ASC_KEY_PATH ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
 ASC_AUTH     := $(if $(and $(ASC_KEY_ID),$(ASC_ISSUER)),-authenticationKeyPath $(ASC_KEY_PATH) -authenticationKeyID $(ASC_KEY_ID) -authenticationKeyIssuerID $(ASC_ISSUER))
+
+## Archive a release build (live backend) into an App Store IPA in .build/export, to upload with Transporter
+ipa: generate
+	@test -n "$(ASC_AUTH)" || { echo "Set ASC_KEY_ID and ASC_ISSUER (App Store Connect API key) first"; exit 1; }
+	@rm -rf $(ARCHIVE)
+	@$(LOCKED) xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release -derivedDataPath $(DERIVED_DATA) \
+	  -destination "generic/platform=iOS" -archivePath $(ARCHIVE) -allowProvisioningUpdates $(ASC_AUTH) \
+	  CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) archive | grep -E "error:|warning: .*sign|\*\* ARCHIVE" ; test $${PIPESTATUS[0]} -eq 0
+	xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportOptionsPlist scripts/ExportOptions.plist \
+	  -exportPath $(DERIVED_DATA)/export -allowProvisioningUpdates $(ASC_AUTH) | grep -E "error|EXPORT" ; test $${PIPESTATUS[0]} -eq 0
+	@echo "→ build $(BUILD_NUMBER): $(CURDIR)/$(DERIVED_DATA)/export/VeyaMoney.ipa (drag it into Transporter)"
 
 ## Build, install, and open on a connected iPhone (USB or Wi-Fi), against the backend on this Mac
 phone: generate

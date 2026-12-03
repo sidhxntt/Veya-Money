@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyLists-1.0.dtd">
+<!-- make ipa: an App Store IPA in .build/export, signed with this Mac's Apple Distribution certificate,
+     to upload with Transporter. -->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>export</string>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
+	<key>teamID</key>
+	<string>NQ55M2U74M</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<!-- App Store profiles made for this certificate (App Store Connect › Profiles). They last a year:
+	     when one expires, make it again with the same name. -->
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>in.veyastudio.veyamoney</key>
+		<string>Veya Money App Store</string>
+		<key>in.veyastudio.veyamoney.widgets</key>
+		<string>Veya Money Widgets App Store</string>
+	</dict>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>
