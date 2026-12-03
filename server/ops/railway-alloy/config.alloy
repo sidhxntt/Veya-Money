@@ -1,0 +1,27 @@
+// Railway: metrics only (see the Dockerfile). Environment:
+//   API_METRICS_TARGET     the API on the private network, e.g. api.railway.internal:8080
+//   WORKER_METRICS_TARGET  the worker's metrics, e.g. worker.railway.internal:9464
+//   METRICS_TOKEN          the same value the API and worker have
+//   GRAFANA_CLOUD_PROMETHEUS_URL, GRAFANA_CLOUD_PROMETHEUS_USER, GRAFANA_CLOUD_API_KEY (metrics:write)
+
+prometheus.scrape "veyamoney" {
+  targets = [
+    { "__address__" = sys.env("API_METRICS_TARGET"), "job" = "api" },
+    { "__address__" = sys.env("WORKER_METRICS_TARGET"), "job" = "worker" },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  bearer_token    = sys.env("METRICS_TOKEN")
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+prometheus.remote_write "grafana_cloud" {
+  external_labels = { "env" = "production" }
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_PROMETHEUS_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_PROMETHEUS_USER")
+      password = sys.env("GRAFANA_CLOUD_API_KEY")
+    }
+  }
+}

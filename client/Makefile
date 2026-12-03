@@ -12,14 +12,21 @@ SIMCTL       := xcrun simctl
 # Target the simulator by UDID, not name: two simulators can share a name, and
 # simctl then boots one and launches on the other.
 SIM_ID       := $(shell ./scripts/sim-id.sh "$(DEVICE)")
-XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) -derivedDataPath $(DERIVED_DATA)
+# API_URL points the build at another backend (`make prod`); empty keeps project.yml's localhost.
+API_URL      ?=
+# Extra arguments for the app at launch, e.g. -signInToDemo -skipLock (`make dev`).
+LAUNCH_ARGS  ?=
+# FRESH=1 removes the app (and its settings) before installing, like a first download (`make prod`).
+FRESH        ?=
+XCODEBUILD   := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) -derivedDataPath $(DERIVED_DATA) \
+                $(if $(API_URL),VEYAMONEY_API_URL=$(API_URL))
 
 .PHONY: generate build test-app sign run boot install launch watch clean simulators phone devices
 
-## Regenerate VeyaMoney.xcodeproj from project.yml.
-## One at a time: two runs at once (make watch plus a make build elsewhere) both write
-## VeyaMoney.xcodeproj and the second fails with "File exists". A lock older than a minute is left
-## over from a killed run and is taken over.
+# Regenerate VeyaMoney.xcodeproj from project.yml.
+# One at a time: two runs at once (make watch plus a make build elsewhere) both write
+# VeyaMoney.xcodeproj and the second fails with "File exists". A lock older than a minute is left
+# over from a killed run and is taken over.
 generate:
 	@mkdir -p $(DERIVED_DATA); lock=$(DERIVED_DATA)/xcodegen.lock; \
 	until mkdir $$lock 2>/dev/null; do \
@@ -47,9 +54,9 @@ test-app: generate
 	  $(if $(ONLY),-only-testing:VeyaMoneyTests/$(ONLY)) test 2>&1 | \
 	  grep -E "error:|✘|✔ Test run|Test run with|passed after|failed after|\*\* TEST" ; exit $${PIPESTATUS[0]}
 
-## Re-sign the bundle. Incremental builds can leave the app unsigned once a
-## framework is embedded, and the simulator then refuses to launch it with
-## "did not return a process handle nor launch error".
+# Re-sign the bundle. Incremental builds can leave the app unsigned once a
+# framework is embedded, and the simulator then refuses to launch it with
+# "did not return a process handle nor launch error".
 sign:
 	@codesign --verify "$(APP)" 2>/dev/null || { \
 		echo "[sign] bundle was unsigned — re-signing"; \
@@ -60,19 +67,21 @@ sign:
 		codesign --force --sign - --timestamp=none --generate-entitlement-der "$(APP)" >/dev/null 2>&1; \
 	}
 
-## Boot the target simulator (no-op if already booted) and bring up DeviceHub (Xcode 27's simulator window).
-## Without the window the app still launches, just headless where you can't see it.
+# Boot the target simulator (no-op if already booted) and bring up DeviceHub (Xcode 27's simulator window).
+# Without the window the app still launches, just headless where you can't see it.
 boot:
 	@$(SIMCTL) boot "$(SIM_ID)" 2>/dev/null || true
 	@open -g "$$(xcode-select -p)/../Applications/DeviceHub.app"
 
-## Install the built .app onto the booted simulator
+# Install the built .app onto the booted simulator
 install: boot
+	@$(if $(FRESH),$(SIMCTL) uninstall "$(SIM_ID)" $(BUNDLE_ID) 2>/dev/null || true)
 	$(SIMCTL) install "$(SIM_ID)" "$(APP)"
 
-## Launch the app on the simulator, bringing it to the foreground
+# Launch the app on the simulator, bringing it to the foreground
 launch:
-	$(SIMCTL) launch "$(SIM_ID)" $(BUNDLE_ID)
+	@$(SIMCTL) terminate "$(SIM_ID)" $(BUNDLE_ID) 2>/dev/null || true
+	$(SIMCTL) launch "$(SIM_ID)" $(BUNDLE_ID) $(LAUNCH_ARGS)
 
 ## Build, install, and boot the UI on the simulator
 run: build install launch
@@ -81,8 +90,7 @@ run: build install launch
 watch:
 	@./scripts/watch.sh
 
-## Build, install, and open on a connected iPhone (USB or Wi-Fi).
-## Picks the first paired iPhone; pin one with: make phone PHONE=<udid>
+# make phone: pin a phone with PHONE=<udid>; otherwise the first paired iPhone is used.
 PHONE        ?=
 # The phone can't reach the Mac's localhost: point it at the Mac on the LAN. Start the backend with
 # S3_PUBLIC_ENDPOINT=http://<this IP>:9000 so receipt links work from the phone too.
@@ -97,6 +105,7 @@ ASC_ISSUER   ?=
 ASC_KEY_PATH ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
 ASC_AUTH     := $(if $(and $(ASC_KEY_ID),$(ASC_ISSUER)),-authenticationKeyPath $(ASC_KEY_PATH) -authenticationKeyID $(ASC_KEY_ID) -authenticationKeyIssuerID $(ASC_ISSUER))
 
+## Build, install, and open on a connected iPhone (USB or Wi-Fi), against the backend on this Mac
 phone: generate
 	@mkdir -p $(DERIVED_DATA)
 	@xcrun devicectl list devices --json-output $(DEVICES_JSON) >/dev/null 2>&1 || true

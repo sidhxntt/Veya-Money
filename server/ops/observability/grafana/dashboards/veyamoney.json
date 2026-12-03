@@ -492,7 +492,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service=~\"api|worker\", level=~\"40|50|60\"}",
+          "expr": "{service=~\"api|worker\", level=~\"40|50|60|warn|error|fatal\"}",
           "legendFormat": ""
         }
       ],

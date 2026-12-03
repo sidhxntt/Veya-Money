@@ -27,10 +27,19 @@ final class AppLock {
     private static let key = "lockWithFaceID"
 
     private init() {
-        locked = UserDefaults.standard.bool(forKey: Self.key)
+        locked = !Self.skipped && UserDefaults.standard.bool(forKey: Self.key)
     }
 
-    var enabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
+    var enabled: Bool { !Self.skipped && UserDefaults.standard.bool(forKey: Self.key) }
+
+    /// Development only: `-skipLock` at launch (`make dev`) never locks, so the simulator opens straight in.
+    private static var skipped: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-skipLock")
+        #else
+        false
+        #endif
+    }
 
     /// What to call the way you unlock: "Face ID", "Touch ID" or "Passcode".
     var method: (name: String, symbol: String) {

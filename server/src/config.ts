@@ -9,6 +9,14 @@ const schema = z.object({
   LOG_LEVEL: z.string().default('info'),
   /** Readable log lines in development. Off (one JSON object per line) in production, and for Loki (`make observe`). */
   LOG_PRETTY: bool.default(true),
+  /**
+   * Also send logs straight to Grafana Cloud Loki (where no log collector can read the container's output,
+   * e.g. Railway): its base URL (https://logs-prod-xxx.grafana.net), instance id and an access policy token
+   * with logs:write. Off unless all three are set.
+   */
+  LOKI_URL: z.string().url().optional(),
+  LOKI_USER: z.string().optional(),
+  LOKI_TOKEN: z.string().optional(),
   /** Browser origins allowed to call the API, comma-separated. Empty: none (the app is native and needs no CORS). */
   CORS_ORIGIN: z.string().default(''),
 

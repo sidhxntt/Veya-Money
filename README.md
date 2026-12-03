@@ -99,6 +99,8 @@ Pick another simulator with `make run DEVICE="iPhone 17"`, or a specific phone w
 | `make seed` | Put the demo account back exactly as `server/prisma/seed-data.json` has it |
 | `make wipe` | Empty the demo account but keep the user (`make seed` refills it) |
 | `make test` | Run the backend integration tests |
+| `make dev` | Local backend in Docker, then the app on the simulator, signed in to the demo account (no Face ID) |
+| `make prod` | The release app on the simulator against the live backend on Railway, freshly installed |
 | `make observe` | Everything plus Grafana, Prometheus and Loki, with the Veya Money dashboard and alert rules on http://localhost:3001 |
 | `make logs` / `make down` | Follow logs / stop (data is kept) |
 | `make help` | List every command (deps, migrate, migration, typecheck, psql, redis, sh, tools, reset, seed-export, image, ...) |
