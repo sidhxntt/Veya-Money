@@ -151,9 +151,10 @@ extension AppStore {
         case "salary": return planner.incomes.first.map { "your \($0.name)" }
         case "emergency-fund": return emergencyFund.map { "your \($0.name) goal" }
         case "saving": return goals.first { $0.progress < 1 }.map { "your \($0.name) goal" }
-        case "mutual-funds", "shares": return investLine(.equity)
-        case "gold": return investLine(.gold)
-        case "deposits": return investLine(.debt)
+        case "mutual-funds": return heldLine([.equityFunds, .debtFunds], "you hold mutual funds")
+        case "shares": return heldLine([.shares], "you hold shares")
+        case "gold": return heldLine([.gold], "you hold gold")
+        case "deposits": return heldLine([.deposits], "you hold FDs or RDs")
         default: return nil
         }
     }
@@ -164,9 +165,9 @@ extension AppStore {
         return sum > 0 ? "\(inr(sum)) on \(what) this month" : nil
     }
 
-    private func investLine(_ asset: AssetClass) -> String? {
-        guard let invest = investPlan, invest.percent(asset) > 0 else { return nil }
-        return "\(asset.name.lowercased()) in your invest plan"
+    /// A story about a type of money you said you hold. Only that you hold it: no amounts, no shares of a whole.
+    private func heldLine(_ types: [HoldingType], _ line: String) -> String? {
+        types.contains { (planner.picture.holdings[$0]?.amount ?? 0) > 0 } ? line : nil
     }
 
     /// The order to read in: the cover story, then the ones for this person, then the rest. Places in the issue.

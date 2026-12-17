@@ -1,27 +1,8 @@
 import Foundation
 
-/// Goals over time: dated amounts, a date that passes, money that grows while invested, the emergency fund
+/// Goals over time: dated amounts, a date that passes, a target that's years away, the emergency fund
 /// switch, the two ways a goal ends, and the order goals are funded in.
 enum GoalMath {
-    /// Prices are assumed to rise this much a year for goals more than three years away.
-    static let inflation: Double = 0.06
-    /// A long-term mix is assumed to grow this much a year. An assumption, not a promise.
-    static let growth: Double = 0.09
-
-    /// For a goal `months` away with `left` still to save: what it takes a month kept as cash at today's prices,
-    /// and what it takes invested at `growth` a year for a goal whose price rises with `inflation`.
-    static func monthly(left: Int, months: Int, growth: Double = growth, inflation: Double = inflation)
-        -> (plain: Int, invested: Int, futureCost: Int) {
-        let n = max(1, months)
-        let plain = Int((Double(left) / Double(n)).rounded(.up))
-        let years: Double = Double(n) / 12
-        let future: Double = Double(left) * pow(1 + inflation, years)
-        let rate: Double = pow(1 + growth, 1.0 / 12) - 1
-        let factor: Double = rate > 0 ? (pow(1 + rate, Double(n)) - 1) / rate : Double(n)
-        let invested = Int((future / factor).rounded(.up))
-        return (plain, invested, Int(future.rounded()))
-    }
-
     /// Goals in the order money goes to them: dated ones by date and then the rest, until you rank them yourself.
     static func ranked(_ goals: [Goal], dates: [String: Date], byHand: Bool) -> [Goal] {
         guard !byHand else { return goals }
@@ -97,18 +78,16 @@ extension AppStore {
         showToast("New date: \(Planner.monthYear(date))")
     }
 
-    /// For a goal more than three years away: cash at today's prices against invested with prices rising
-    /// (`GoalMath.monthly`). Nil for nearer goals, undated ones and reached ones.
-    func longGoalOutlook(_ goal: Goal) -> (plain: Int, invested: Int, futureCost: Int)? {
-        guard let schedule = goalSchedule(goal), schedule.months > 36 else { return nil }
-        let left = max(0, goal.target - goal.saved)
-        guard left > 0 else { return nil }
-        return GoalMath.monthly(left: left, months: schedule.months)
+    /// A dated goal three years or more away with money still to save: its target is worth a yearly look, since
+    /// prices rise. Nothing is projected: no growth rate, no future cost. The same line as Grow's bands.
+    func isLongGoal(_ goal: Goal) -> Bool {
+        guard let schedule = goalSchedule(goal), goal.saved < goal.target else { return false }
+        return schedule.months - 1 >= GrowBand.mixedFromMonths
     }
 
     // MARK: Endings
 
-    /// "I spent it": the goal is archived, out of the list, the plan and the Invest tab. What was saved stays on it.
+    /// "I spent it": the goal is archived, out of the list, the plan and Grow. What was saved stays on it.
     func spentGoal(_ goalID: String) {
         guard let index = goals.firstIndex(where: { $0.id == goalID }) else { return }
         goals[index].archived = true

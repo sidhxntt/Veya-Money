@@ -1,51 +1,33 @@
 import SwiftUI
 
-/// The Invest tab's questions, one at a time. Picking an answer moves on by itself; your age is
-/// asked too if your profile doesn't have it. Answers are kept, so redoing starts from them.
-///
-/// Built on the financial picture (`docs/edge-cases.md`, section V): what the data can answer is filled in for you
-/// to check (how steady income is, costly debt, investing before), how long savings would last is worked out from
-/// your balances and not asked at all when they're known, and three more are asked: what you already hold, how
-/// much you invest each month, and when you'd like to stop working.
+/// Grow's questions about the basics, one at a time. Picking an answer moves on by itself. Only what your data can't
+/// tell is asked: how long savings would last (skipped when balances or an emergency fund goal say), costly debt
+/// (skipped when card dues and loan rates say), health cover and term cover. Answers are kept, so redoing starts
+/// from them. Nothing here asks your age, how you feel about risk, or what you hold (`HANDOFF-GROW.md`).
 struct InvestQuizView: View {
     @Environment(AppStore.self) private var store
     @State private var answers = InvestAnswers()
     @State private var index = 0
     @State private var forward = true
-    @State private var askAge = false
-    @State private var age = 25
     @State private var started = false
     @State private var advancing = false
-    /// Questions filled in from your data, for you to check.
-    @State private var filled: Set<InvestQuestion> = []
-    /// Asked only when balances can't tell.
+    /// Asked only when balances and the emergency fund goal can't tell.
     @State private var askCushion = true
-    @State private var holdingTexts: [HoldingType: String] = [:]
-    @State private var holdingsTouched = false
-    @State private var investingText = ""
-    @State private var seenInvesting: Int?
-    @State private var retire: Int?
-    @State private var retireAnswered = false
+    /// Asked only when card dues and loan rates can't tell.
+    @State private var askDebt = true
+    @State private var term: Int?
 
     private enum Step: Hashable {
-        case age
         case question(InvestQuestion)
-        case holdings
-        case investing
-        case retire
+        case term
     }
 
     private var steps: [Step] {
-        var out: [Step] = askAge ? [.age] : []
-        for question in InvestQuestion.allCases {
-            if question == .cushion && !askCushion { continue }
-            if question == .horizon { out.append(.retire) }
-            out.append(.question(question))
-            if question == .experience {
-                out.append(.holdings)
-                if seenInvesting != nil { out.append(.investing) }
-            }
-        }
+        var out: [Step] = []
+        if askCushion { out.append(.question(.cushion)) }
+        if askDebt { out.append(.question(.costlyDebt)) }
+        out.append(.question(.health))
+        out.append(.term)
         return out
     }
 
@@ -76,23 +58,14 @@ struct InvestQuizView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
         }
-        .kneadScreen("Your investing", chrome: true)
+        .kneadScreen("Your basics", chrome: true)
         .onAppear {
             guard !started else { return }
             started = true
             answers = store.investAnswers ?? InvestAnswers()
-            askAge = store.age == nil
-            // What the picture can answer, filled in where you haven't answered yet.
-            for (question, pick) in store.pictureInvestPicks where answers.picks[question] == nil {
-                answers.picks[question] = pick
-                filled.insert(question)
-            }
-            askCushion = store.cushionPick == nil
-            for (type, holding) in store.pictureAnswers.holdings { holdingTexts[type] = String(holding.amount) }
-            seenInvesting = store.picture.investing?.amount
-            investingText = seenInvesting.map(String.init) ?? ""
-            retire = store.pictureAnswers.retireAge
-            retireAnswered = retire != nil
+            askCushion = store.cushionPick == nil && store.emergencyFund == nil
+            askDebt = store.costlyDebtPick == nil
+            term = store.pictureAnswers.termCover
         }
     }
 
@@ -125,11 +98,6 @@ struct InvestQuizView: View {
     @ViewBuilder
     private var content: some View {
         switch step {
-        case .age:
-            header(symbol: "birthday.cake.fill", title: "How old are you?",
-                   hint: "Younger money has more time to recover from bad years, so it can take more equity.")
-            AgeReadout(age: age)
-            AgeRuler(age: $age)
         case .question(let question):
             header(symbol: question.symbol, title: question.title, hint: question.hint)
             if let note = note(for: question) { FilledNote(text: note) }
@@ -140,58 +108,19 @@ struct InvestQuizView: View {
                     }
                 }
             }
-        case .holdings:
-            header(symbol: "chart.pie.fill", title: "What do you already hold?",
-                   hint: "Rough amounts by type, including PF and NPS through work. Your mix is then worked out for everything you hold, and new money goes to whatever is short.")
-            VStack(spacing: 12) {
-                ForEach(HoldingType.allCases) { type in
-                    SheetTextField(label: "\(type.name) (₹)",
-                                   text: Binding(get: { holdingTexts[type] ?? "" }, set: { holdingTexts[type] = $0; holdingsTouched = true }),
-                                   placeholder: "0", numeric: true)
-                }
-            }
-            Button("I don't hold any") {
-                holdingTexts = [:]
-                holdingsTouched = true
-                next()
-            }
-            .font(Knead.font(14, .semibold))
-            .foregroundStyle(Theme.ink)
-            Text("Kept with your account and never shared. By type only: no fund or share names.")
-                .font(Knead.font(12)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
-        case .investing:
-            header(symbol: "arrow.up.right", title: "How much do you invest each month already?",
-                   hint: "Filled in from the SIPs and investment payments in your SMS. Change it if it's wrong.")
-            SheetTextField(label: "Each month (₹)", text: $investingText, placeholder: "0", numeric: true)
-        case .retire:
-            header(symbol: "sun.horizon.fill", title: "When would you like to stop working?",
-                   hint: "It sets how long your long-term money has to grow.")
+        case .term:
+            header(symbol: TermCover.symbol, title: TermCover.title, hint: TermCover.hint)
             VStack(spacing: 10) {
-                ForEach([45, 50, 55, 58, 60, 65], id: \.self) { when in
-                    optionRow(on: retireAnswered && retire == when, label: "At \(when)",
-                              detail: store.age.map { $0 < when ? "In about \(when - $0) years" : "Soon" }) {
-                        pickRetire(when)
-                    }
-                }
-                optionRow(on: retireAnswered && retire == nil, label: "Not sure yet", detail: "We'll go by your answer to the next question") {
-                    pickRetire(nil)
+                ForEach(Array(TermCover.options.enumerated()), id: \.offset) { offset, option in
+                    optionRow(on: term == offset, label: option.label, detail: option.detail) { pickTerm(offset) }
                 }
             }
         }
     }
 
-    /// Why an answer is already picked, or a hint from your data.
+    /// A hint from your data.
     private func note(for question: InvestQuestion) -> String? {
-        if question == .health && store.picture.premiumsSeen {
-            return "Insurance premiums show up in your SMS. Pick what they cover."
-        }
-        guard filled.contains(question) else { return nil }
-        switch question {
-        case .income: return "Filled in from \(store.picture.incomeMonths) months of credits. Change it if it's wrong."
-        case .costlyDebt: return "Filled in from your card dues and loan rates. Change it if it's wrong."
-        case .experience: return "Filled in from the investment payments in your SMS. Change it if it's wrong."
-        default: return "Filled in from your data. Change it if it's wrong."
-        }
+        question == .health && store.picture.premiumsSeen ? "Insurance premiums show up in your SMS. Pick what they cover." : nil
     }
 
     private func header(symbol: String, title: String, hint: String) -> some View {
@@ -266,7 +195,7 @@ struct InvestQuizView: View {
             if isAnswered {
                 Button { next() } label: {
                     HStack(spacing: 8) {
-                        Text(index == steps.count - 1 ? "See my mix" : "Next")
+                        Text(index == steps.count - 1 ? "Done" : "Next")
                         Image(systemName: "arrow.right").font(.system(size: 15, weight: .bold))
                     }
                     .font(.system(size: 16, weight: .semibold))
@@ -286,8 +215,7 @@ struct InvestQuizView: View {
     private var isAnswered: Bool {
         switch step {
         case .question(let question): return answers.picks[question] != nil
-        case .retire: return retireAnswered
-        case .age, .holdings, .investing: return true
+        case .term: return term != nil
         }
     }
 
@@ -295,15 +223,11 @@ struct InvestQuizView: View {
 
     private func pick(_ question: InvestQuestion, _ offset: Int) {
         withAnimation(.snappy) { answers.picks[question] = offset }
-        filled.remove(question)
         advance()
     }
 
-    private func pickRetire(_ when: Int?) {
-        withAnimation(.snappy) {
-            retire = when
-            retireAnswered = true
-        }
+    private func pickTerm(_ offset: Int) {
+        withAnimation(.snappy) { term = offset }
         advance()
     }
 
@@ -325,32 +249,17 @@ struct InvestQuizView: View {
         withAnimation(.snappy(duration: 0.3)) { index = min(max(0, index + delta), steps.count - 1) }
     }
 
+    /// Saves what was answered. Grow works with any of it missing, so nothing here insists.
     private func finish() {
-        // Worked out from your balances when they're known.
-        if !askCushion, let cushion = store.cushionPick { answers.picks[.cushion] = cushion }
-        guard answers.isComplete else {
-            if let first = steps.firstIndex(where: { if case .question(let q) = $0 { return answers.picks[q] == nil } else { return false } }) {
-                forward = first > index
-                withAnimation(.snappy) { index = first }
-            }
-            store.showToast("One more to answer")
-            return
-        }
-        if askAge { store.setAge(age) }
-        if holdingsTouched { store.saveHoldings(holdingTexts.mapValues { rupees($0) }) }
-        if let seen = seenInvesting {
-            let said = rupees(investingText)
-            if said != seen || store.pictureAnswers.corrections[.investing] == nil { store.correctFigure(.investing, to: said) }
-        }
-        if retireAnswered { store.setRetireAge(retire) }
         store.saveInvestAnswers(answers)
+        if let term { store.setTermCover(term) }
         store.moneyPlanTab = .invest
         store.pop()
-        store.showToast("Your investing mix is ready")
+        store.showToast("Grow is up to date")
     }
 }
 
-/// "Filled in from your data": an answer picked for you to check.
+/// A hint from your data, above the choices.
 private struct FilledNote: View {
     let text: String
 

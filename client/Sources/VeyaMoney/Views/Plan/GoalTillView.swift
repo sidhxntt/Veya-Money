@@ -461,7 +461,7 @@ struct GoalTillView: View {
         let reached = goal.target > 0 && goal.saved >= goal.target
         if goal.isArchived {
             noteCard(symbol: "checkmark.seal.fill", title: "Finished: you spent it",
-                     detail: "Kept here for the record. It's out of your goals, the plan and the Invest tab.") {
+                     detail: "Kept here for the record. It's out of your goals, the plan and Grow.") {
                 SmallButton(title: "Back to goals", style: .outline, height: 32) { store.reopenGoal(goal.id) }
             }
         } else if reached {
@@ -484,13 +484,9 @@ struct GoalTillView: View {
                 }
             }
         }
-        if let outlook = store.longGoalOutlook(goal) {
-            let inflation = Int(GoalMath.inflation * 100), growth = Int(GoalMath.growth * 100)
-            noteCard(symbol: "chart.line.uptrend.xyaxis", title: "Years away, two ways to look at it",
-                     detail: "Kept as cash at today's prices: \(store.inr(outlook.plain)) a month. If prices rise \(inflation)% a year, "
-                        + "it will cost about \(store.inr(outlook.futureCost)); invested in a mix that grows \(growth)% a year, about "
-                        + "\(store.inr(outlook.invested)) a month gets there. Both rates are assumptions, not promises, and this "
-                        + "isn't investment advice.") { EmptyView() }
+        if store.isLongGoal(goal) {
+            noteCard(symbol: "calendar.badge.clock", title: "Years away",
+                     detail: "Prices rise over the years. Check this target once a year.") { EmptyView() }
         }
     }
 

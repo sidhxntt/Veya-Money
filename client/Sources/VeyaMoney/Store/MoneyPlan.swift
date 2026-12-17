@@ -142,7 +142,7 @@ struct PlannerState: Sendable {
     /// Which kind of money plan you picked from the catalogue, and its answers.
     var style: PlanStyle = .percent
     var styleSettings = PlanStyleSettings()
-    /// Answers to the Invest tab's questions. Nil until they've been answered.
+    /// Answers to Grow's questions about the basics (and older Invest answers). Nil until something's answered.
     var invest: InvestAnswers? = nil
     /// What you told the financial picture (Picture.swift): holdings, loan details, corrections.
     var picture = PictureAnswers()

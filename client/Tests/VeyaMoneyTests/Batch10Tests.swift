@@ -26,20 +26,13 @@ struct Batch10Tests {
     private func store(salary: [Int] = [50_000, 50_000, 50_000], spend: Int = 30_000) -> AppStore {
         let store = AppStore()
         store.deletedAlerts = [:]
-        // The Invest plan waits for an age (U8): these tests are about the money, at 30.
+        // Grow needs no age (U8); it's set for the money-plan tests that read it.
         store.setAge(30)
         for (index, amount) in salary.enumerated() {
             store.txns.append(row("Salary", amount, .other, ago: index + 1, kind: .income, day: 1))
             store.txns.append(row("Groceries", spend, .groceries, ago: index + 1))
         }
         return store
-    }
-
-    private var allAnswers: InvestAnswers {
-        var answers = InvestAnswers()
-        for question in InvestQuestion.allCases { answers.picks[question] = 1 }
-        answers.picks[.costlyDebt] = 0
-        return answers
     }
 
     // MARK: What the picture holds
@@ -155,7 +148,10 @@ struct Batch10Tests {
         answers.holdingsAsked = date
         answers.loans["emi1"] = LoanDetail(amount: 300_000, rate: 9.5, date: date)
         answers.corrections[.income] = Correction(amount: 80_000, date: date)
+        // Fields the Invest tab used to fill in still travel, so records saved then load (Grow doesn't read them).
         answers.retireAge = 55
+        answers.investTyped = Correction(amount: 6_000, date: date)
+        answers.termCover = 1
         let wire = Paise.toServer(Wire.object(answers)) as? [String: Any]
         let holdings = wire?["holdings"] as? [String: Any]
         #expect((holdings?["equityFunds"] as? [String: Any])?["amount"] as? Int == 25_000_000)
@@ -233,92 +229,105 @@ struct Batch10Tests {
         #expect(store.payoffOrder(.snowball, rates: [:]).first?.balance == 11_000)
     }
 
-    // MARK: The Invest plan, built on the picture
+    // MARK: Grow, built on the picture
 
-    /// U3: the amount to invest is what's really kept after spending, not the plan's target.
-    @Test func u3InvestsWhatIsReallyKept() {
+    /// U3: what Grow shows as kept is what's really kept after spending, with the plan's aim beside it.
+    @Test func u3GrowShowsWhatIsReallyKept() {
         let store = store(salary: [50_000, 50_000, 50_000], spend: 46_000)
         store.saveIncome(id: nil, name: "Salary", amount: 50_000, day: 1, frequency: .monthly)
         let preset = Planner.presets.first { $0.name == "50/30/20" }!
         let buckets = Planner.buckets(for: preset)
         store.savePlan(MoneyPlan(name: preset.name, buckets: buckets, mapping: Planner.defaultMapping(buckets)))
-        store.saveInvestAnswers(allAnswers)
-        let invest = store.investPlan
-        #expect(invest?.monthly == 4_000)
-        #expect(invest?.source.contains("really kept") == true)
-        #expect(invest?.byClass.reduce(0) { $0 + $1.amount } == 4_000)
+        let grow = store.growPlan
+        #expect(grow.kept == 4_000)
+        #expect(grow.keptMonths == 3)
+        #expect(grow.keptByMonth.map(\.kept) == [4_000, 4_000, 4_000])
+        #expect(grow.steadiness == .steady)
+        #expect((grow.planAims ?? 0) > 0)
     }
 
-    /// U2: no money plan is needed: a typed monthly amount, or the real saving rate.
-    @Test func u2WorksWithoutAMoneyPlan() {
-        let empty = AppStore()
-        empty.setAge(30)
-        empty.saveInvestAnswers(allAnswers)
-        #expect(empty.investPlan == nil)
-        empty.setInvestTyped(6_000)
-        #expect(empty.investPlan?.monthly == 6_000)
-
+    /// U2: no money plan is needed and nothing is typed in: what's kept comes from what's logged.
+    @Test func u2GrowWorksWithoutAMoneyPlan() {
         let logged = store(salary: [50_000, 50_000, 50_000], spend: 40_000)
-        logged.saveInvestAnswers(allAnswers)
         #expect(logged.plan == nil)
-        #expect(logged.investPlan?.monthly == 10_000)
+        let grow = logged.growPlan
+        #expect(grow.kept == 10_000)
+        #expect(grow.planAims == nil)
+        #expect(grow.basics.map(\.kind) == [.cushion, .costlyDebt, .cover])
     }
 
-    /// U9: the emergency fund is a known figure (your balances), not the quiz's band.
-    @Test func u9EmergencyFundFromBalances() {
+    /// U9: the cushion is a known figure (your balances) against six months of costs, whatever was answered.
+    @Test func u9CushionFromBalances() {
         let store = store(salary: [50_000, 50_000, 50_000], spend: 40_000)
-        var answers = allAnswers
-        answers.picks[.cushion] = 0
+        store.goals = []
+        var answers = InvestAnswers()
+        answers.picks[.cushion] = 0  // said "less than a month"
         store.saveInvestAnswers(answers)
         store.balances["sbi"] = AccountBalance(amount: 300_000, day: 1, date: Date())
-        #expect(store.investPlan?.emergencyHave == 300_000)
+        let needs = store.picture.monthlyNeeds
+        #expect(needs > 0)
+        var grow = store.growPlan
+        #expect(grow.emergencyHave == 300_000)
+        #expect(grow.emergencyTarget == needs * 6)
+        #expect(grow.basics[0].kind == .cushion)
+        #expect(grow.basics[0].inPlace == true)
         #expect(store.cushionPick == 3)
         #expect(store.pictureInvestPicks[.cushion] == 3)
+        // Under six months: the next thing to sort out, with a way to start.
+        store.balances["sbi"] = AccountBalance(amount: 100_000, day: 1, date: Date())
+        grow = store.growPlan
+        #expect(grow.basics[0].inPlace == false)
+        #expect(grow.basics[0].action == .startEmergencyFund)
+        #expect(grow.openBasic?.kind == .cushion)
     }
 
-    /// U10: costly debt comes from loan rates and carried card dues, whatever the quiz said.
-    @Test func u10CostlyDebtFromTheData() {
+    /// U10: costly interest comes from loan rates and carried card dues, whatever was answered.
+    @Test func u10CostlyInterestFromTheData() {
         let store = store(salary: [50_000, 50_000, 50_000], spend: 30_000)
-        store.saveInvestAnswers(allAnswers)  // said "No" costly debt
         #expect(store.costlyDebtPick == nil)
-        #expect(store.investPlan?.slices.contains { $0.id == "costly-debt" } == false)
+        #expect(store.growPlan.basics[1].inPlace == nil)  // the data can't tell: it's asked
+        var answers = InvestAnswers()
+        answers.picks[.costlyDebt] = 0  // said "No"
+        store.saveInvestAnswers(answers)
+        #expect(store.growPlan.basics[1].inPlace == true)
         store.saveEMI(id: nil, name: "Personal loan", amount: 5_000, day: 5, monthsLeft: 24)
         store.saveLoanDetail(store.planner.emis[0].id, outstanding: 100_000, rate: 18)
         #expect(store.costlyDebtPick == 1)
-        #expect(store.investPlan?.slices.contains { $0.id == "costly-debt" } == true)
+        let basic = store.growPlan.basics[1]
+        #expect(basic.kind == .costlyDebt)
+        #expect(basic.inPlace == false)
+        #expect(basic.detail.contains("Personal loan"))
         #expect(store.pictureInvestPicks[.costlyDebt] == 1)
     }
 
-    /// U5 (by the picture): new long-term money goes to what your holdings are short of.
-    @Test func u5NewMoneyGoesWhereHoldingsAreShort() {
+    /// U5, turned round: holdings are shown as they were given and change nothing else. No mix, no steering.
+    @Test func u5HoldingsAreShownAsGiven() {
         let store = store(salary: [100_000, 100_000, 100_000], spend: 40_000)
-        store.setAge(30)
         store.balances["sbi"] = AccountBalance(amount: 2_000_000, day: 1, date: Date())
-        store.saveInvestAnswers(allAnswers)
-        let before = store.investPlan?.slices.first { $0.id == "long-term" }
-        #expect(before?.mix[.equity] ?? 0 > 0)
-        store.saveHoldings([.equityFunds: 5_000_000])
-        let invest = store.investPlan
-        let after = invest?.slices.first { $0.id == "long-term" }
-        #expect(invest?.steered == true)
-        #expect(after?.mix[.equity] == nil)
-        #expect(after?.mix.values.reduce(0, +) == 100)
-        #expect(invest?.held[.equity] == 5_000_000)
+        let before = store.growPlan
+        #expect(before.holdings.isEmpty)
+        store.saveHoldings([.equityFunds: 5_000_000, .gold: 200_000])
+        let after = store.growPlan
+        #expect(after.holdings[.equityFunds]?.amount == 5_000_000)
+        #expect(after.holdings[.gold]?.amount == 200_000)
+        #expect(after.basics == before.basics)
+        #expect(after.goals == before.goals)
+        #expect(after.kept == before.kept)
     }
 
-    /// V, the Invest questions: steadiness and investing before are filled in from the data; the horizon follows
-    /// when you'd like to stop working.
-    @Test func investQuestionsFilledFromThePicture() {
+    /// V, Grow's questions: only what the data can't tell is asked, and the retired Invest questions are never
+    /// filled in.
+    @Test func growQuestionsFilledFromThePicture() {
         let store = store()
         for ago in 1...3 { store.txns.append(invested(5_000, ago: ago)) }
-        let picks = store.pictureInvestPicks
-        #expect(picks[.income] == 1)
-        #expect(picks[.experience] == 2)
+        var picks = store.pictureInvestPicks
         #expect(picks[.cushion] == nil)
-        store.setAge(30)
-        store.setRetireAge(60)
-        #expect(store.investHorizon(allAnswers) == 3)
-        store.setRetireAge(35)
-        #expect(store.investHorizon(allAnswers) == 1)
+        #expect(picks[.income] == nil)
+        #expect(picks[.experience] == nil)
+        store.balances["sbi"] = AccountBalance(amount: 600_000, day: 1, date: Date())
+        picks = store.pictureInvestPicks
+        #expect(picks[.cushion] == 3)
+        #expect(InvestQuestion.asked == [.cushion, .costlyDebt, .health])
+        #expect(InvestQuestion.asked.allSatisfy { !$0.title.isEmpty && !$0.options.isEmpty })
     }
 }

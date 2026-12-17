@@ -212,8 +212,7 @@ struct PictureView: View {
                       empty: "Not added yet") { store.sheet = .holdings }
             ForEach(HoldingType.allCases.filter { p.holdings[$0] != nil }) { type in
                 InvestDividerLine()
-                PlainLine(title: type.name, value: store.inr(p.holdings[type]?.amount ?? 0),
-                          note: type == .nps ? "Counted as half equity, half debt" : nil)
+                PlainLine(title: type.name, value: store.inr(p.holdings[type]?.amount ?? 0))
             }
             InvestDividerLine()
             FigureRow(title: "Owed to you", figure: p.owedToYou, note: "Groups and money you lent") {
@@ -247,7 +246,7 @@ struct PictureView: View {
             }
             if p.premiumsSeen {
                 if p.goalsTarget > 0 { InvestDividerLine() }
-                PlainLine(title: "Insurance", value: "Premiums seen", note: "The Invest questions ask what cover you have")
+                PlainLine(title: "Insurance", value: "Premiums seen", note: "Grow asks what cover you have")
             }
         }
     }

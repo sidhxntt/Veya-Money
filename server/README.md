@@ -13,7 +13,7 @@ Most of the product runs on the phone. The iOS app is about 30,000 lines of Swif
 **On the phone:**
 - Reading money: SMS parsing, categories, rules, the review queue.
 - All money-plan maths: safe to spend, buckets, the 10 plan styles, goal schedules, debt payoff, sinking funds.
-- The Invest tab's risk profile and asset split.
+- Grow: the basics, what you keep, and each goal by when its money is needed.
 - Insights, statements, and how splits and balances are shown.
 - The everyday Wren answers, plus all the UI and animation.
 

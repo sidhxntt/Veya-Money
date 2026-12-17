@@ -1,49 +1,40 @@
 import SwiftUI
 
-/// The Invest side of the Money plan screen: what your plan saves each month, split across equity,
-/// debt, gold and cash to fit your age, goals, income, spending and how you feel about risk.
+/// Grow, the second side of the Money plan screen: the next step after saving. Basics first, then what you really
+/// keep, then each goal by when its money is needed, then what you said you hold. General guidance by type of money
+/// only: no split, no percentages, no products, no tax (`HANDOFF-GROW.md`). It always has something to show.
 struct InvestView: View {
     @Environment(AppStore.self) private var store
-    @State private var age = 30
 
     var body: some View {
+        let grow = store.growPlan
         VStack(alignment: .leading, spacing: 18) {
-            // What there is to invest: what you really keep, else your plan's savings, else an amount you set.
-            if let amount = store.investAmount {
-                if amount.monthly == 0 {
-                    nothingSaved
-                } else if store.planner.invest?.isComplete == true && store.age == nil {
-                    askAge
-                } else if let invest = store.investPlan {
-                    InvestResult(invest: invest)
-                } else {
-                    intro(amount.monthly)
-                }
-            } else {
-                needsAmount
-            }
+            hero(grow)
+            if let reason = store.investRecheck { recheck(reason) }
+            basicsCard(grow)
+            keepCard(grow)
+            goalsCard(grow)
+            holdingsCard(grow)
+            AskWrenCard(topic: wrenTopic(grow))
             PictureEntry()
+            footer
         }
     }
 
-    /// What the plan's savings buckets come to each month.
-    private var planSaves: Int {
-        store.plan?.buckets.filter(\.isSavings).reduce(0) { $0 + store.target($1) } ?? 0
-    }
+    // MARK: Hero
 
-    /// Age moves the mix, so it's asked for when it's been cleared, not guessed.
-    private var askAge: some View {
+    private func hero(_ grow: GrowPlan) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("How old are you?")
-                .font(Knead.font(22, .bold)).tracking(-0.5)
+        let open = grow.openBasic
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("THE NEXT STEP AFTER SAVING").font(Knead.font(11, .bold)).tracking(0.6).foregroundStyle(Theme.subtle)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Your age was cleared. It decides how much of the mix can sit in equity, so the split waits for it.")
+            Text(open == nil ? "Your basics are in place" : "Basics first")
+                .font(Knead.font(26, .bold)).tracking(-0.6)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(open.map { "Start here: " + sentence($0.title) } ?? "Next, keep each goal's money in a way that fits when you'll need it.")
                 .font(Knead.font(14)).foregroundStyle(Theme.body)
                 .fixedSize(horizontal: false, vertical: true)
-            AgeReadout(age: age)
-            AgeRuler(age: $age)
-            PrimaryButton(title: "Save my age", enabled: true) { store.setAge(age) }
         }
         .foregroundStyle(Theme.ink)
         .padding(20)
@@ -52,194 +43,15 @@ struct InvestView: View {
         .sticker(shape)
     }
 
-    // MARK: Before there's anything to invest
-
-    @State private var typedText = ""
-
-    /// No plan and not enough logged yet: an amount you type is enough to start (U2).
-    private var needsAmount: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Investing starts with what you keep each month. Once a month or two is logged we work it out; until then, say roughly how much you could put away, or pick a money plan.")
-                .font(Knead.font(14))
-                .foregroundStyle(Theme.subtle)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
-            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-            VStack(alignment: .leading, spacing: 10) {
-                SheetTextField(label: "Each month (₹)", text: $typedText, placeholder: "5000", numeric: true)
-                SmallButton(title: "Use this amount", style: .dark, height: 40) {
-                    let amount = rupees(typedText)
-                    guard amount > 0 else { return store.showToast("Type an amount first") }
-                    store.setInvestTyped(amount)
-                }
-            }
-            .padding(16)
-            .background(shape.fill(Theme.card))
-            .sticker(shape)
-            MoneyPlansEntry()
-        }
-    }
-
-    private var nothingSaved: some View {
-        let real = store.picture.saving != nil
-        return RichEmptyState(
-            animation: "EmptyInvestSave", tint: AssetClass.cash.color, title: real ? "Nothing kept lately" : "Your plan saves ₹0",
-            message: real ? "Over the last few months spending has used everything that came in, so there's nothing to invest yet. Trim a bucket and it shows up here."
-                : "There's nothing set aside to invest yet. Give your plan a savings bucket, even a small one, and it shows up here.",
-            primary: ("Edit plan", { if let style = store.planStyle { store.push(.planStyle(style)) } }),
-            secondary: ("See all plans", { withAnimation(.snappy) { store.moneyPlanTab = .plan } }),
-            cardTitle: "How to start",
-            steps: [
-                EmptyStep(symbol: "chart.pie.fill", title: "Open your money plan", detail: "Or switch to Save first, which saves on payday"),
-                EmptyStep(symbol: "arrow.down.to.line", title: "Set aside a little each month", detail: "10% of income is a good start"),
-                EmptyStep(symbol: "sparkles", title: "Come back for your split", detail: "Equity, debt, gold and cash, worked out for you"),
-            ])
-    }
-
-    // MARK: Intro
-
-    private func intro(_ monthly: Int) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            let hero = RoundedRectangle(cornerRadius: 24, style: .continuous)
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    ForEach([AssetClass.equity, .debt, .gold, .cash], id: \.self) { asset in
-                        Image(systemName: asset.symbol)
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(asset.color)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.white.opacity(0.08)))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                    }
-                }
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Put \(store.inr(monthly)) a month to work")
-                        .font(Knead.font(24, .bold)).tracking(-0.6)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Answer a few quick questions and we'll split what you keep across equity, debt, gold and cash, fitted to your age, goals, income and how you feel about risk. Some answers are filled in from your data for you to check.")
-                        .font(Knead.font(14)).foregroundStyle(Theme.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button { store.push(.investQuiz) } label: {
-                    HStack(spacing: 8) {
-                        Text("Start")
-                        Text("· about a minute").foregroundStyle(Theme.onInk.opacity(0.7))
-                        Image(systemName: "arrow.right").font(.system(size: 14, weight: .bold))
-                    }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.onInk)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Capsule().fill(Theme.ink))
-                }
-                .buttonStyle(.plain)
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hero.fill(Color.white.opacity(0.08)))
-            .sticker(hero)
-
-            VStack(alignment: .leading, spacing: 8) {
-                SectionLabel("What we already know")
-                VStack(spacing: 0) {
-                    KnownRow(symbol: "birthday.cake.fill", tint: Theme.amber, title: "Age",
-                             value: store.age.map { "\($0) · \(LifeStage(age: $0).name)" } ?? "We'll ask")
-                    InvestDivider()
-                    KnownRow(symbol: "indianrupeesign", tint: Color(hex: 0x3DDC97), title: "Income",
-                             value: "\(store.inr(store.pictureIncome)) a month")
-                    InvestDivider()
-                    KnownRow(symbol: "chart.pie.fill", tint: Color.white, title: "Kept each month",
-                             value: store.inr(monthly))
-                    InvestDivider()
-                    KnownRow(symbol: "target", tint: Color(hex: 0xB9A1FF), title: "Goals",
-                             value: goalsLine)
-                    InvestDivider()
-                    KnownRow(symbol: "calendar.badge.clock", tint: Color(hex: 0xFF8A8A), title: "EMIs", value: emiLine)
-                }
-                .padding(.horizontal, 14)
-                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card))
-                .sticker(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                SectionLabel("The four places money can go")
-                VStack(spacing: 10) {
-                    ForEach([AssetClass.equity, .debt, .gold, .cash], id: \.self) { asset in
-                        HStack(alignment: .top, spacing: 12) {
-                            AssetIcon(asset: asset, size: 32)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(asset.name).font(Knead.font(15, .semibold))
-                                Text(asset.note).font(Knead.font(12)).foregroundStyle(Theme.body)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-                .foregroundStyle(Theme.ink)
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card))
-                .sticker(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
-        }
-    }
-
-    private var goalsLine: String {
-        let open = store.goals.filter { $0.progress < 1 }
-        guard !open.isEmpty else { return "None yet" }
-        let dated = open.filter { store.planner.goalDates[$0.id] != nil }.count
-        return "\(open.count) open · \(dated) with a date"
-    }
-
-    private var emiLine: String {
-        let total = store.planner.emis.filter { $0.monthsLeft > 0 }.reduce(0) { $0 + $1.amount }
-        guard total > 0 else { return "None" }
-        let share = store.pictureIncome > 0 ? total * 100 / store.pictureIncome : 0
-        return "\(store.inr(total)) · \(share)% of income"
-    }
-}
-
-// MARK: - Result
-
-private struct InvestResult: View {
-    @Environment(AppStore.self) private var store
-    let invest: InvestPlan
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            hero
-            if let reason = store.investRecheck { recheck(reason) }
-            if let idle = store.idleCash { idleCard(idle) }
-            if invest.shortfall > 0 || !invest.undated.isEmpty { heads }
-            if let wrenTopic { AskWrenCard(topic: wrenTopic) }
-            slicesCard
-            if invest.invested != nil || !invest.held.isEmpty { alreadyCard }
-            profileCard
-            checksCard
-            footer
-        }
-    }
-
     // MARK: Keeping up
 
-    /// After a year or a new EMI: look at the answers again.
+    /// After a year or a new EMI: look at the basics again.
     private func recheck(_ reason: String) -> some View {
-        note(symbol: "arrow.triangle.2.circlepath", title: "Are your answers still right?", detail: reason) {
-            HStack(spacing: 8) {
+        note(symbol: "arrow.triangle.2.circlepath", title: "Time for a fresh look", detail: reason) {
+            FlowLayout(spacing: 8) {
                 SmallButton(title: "Review answers", style: .dark, height: 34) { store.push(.investQuiz) }
                 SmallButton(title: "Still right", style: .outline, height: 34) { store.keepInvestAnswers() }
             }
-        }
-    }
-
-    /// Cash far above the emergency fund: said once a month, as an observation, with no product named.
-    private func idleCard(_ idle: (spare: Int, cash: Int)) -> some View {
-        note(symbol: "banknote.fill", title: "Cash sitting still",
-             detail: "Your savings accounts held about \(store.inr(idle.cash)) at the last balance in SMS. That's "
-                + "\(store.inr(idle.spare)) more than your emergency fund needs. Money you won't need soon could sit in debt "
-                + "or equity instead, as your mix above suggests. Just an observation.") {
-            SmallButton(title: "Got it", style: .outline, height: 34) { store.dismissIdleCash() }
         }
     }
 
@@ -262,289 +74,335 @@ private struct InvestResult: View {
         .sticker(shape)
     }
 
+    // MARK: A. Basics
+
+    private func basicsCard(_ grow: GrowPlan) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("Basics first")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(grow.basics.enumerated()), id: \.element.id) { index, basic in
+                    if index > 0 { GrowDivider() }
+                    basicRow(basic)
+                }
+            }
+            .padding(.horizontal, 14)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card))
+            .sticker(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            Text("These come before growing money. Nothing below waits for them.")
+                .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func basicRow(_ basic: GrowBasic) -> some View {
+        let symbol: String = basic.inPlace == true ? "checkmark.circle.fill" : basic.inPlace == false ? "exclamationmark.circle.fill" : "questionmark.circle.fill"
+        let tint: Color = basic.inPlace == true ? Theme.green : basic.inPlace == false ? Theme.amber : Theme.subtle
+        let state: String = basic.inPlace == true ? "In place" : basic.inPlace == false ? "To sort out" : "Not answered yet"
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 26)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(basic.title).font(Knead.font(15, .semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(basic.detail).font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(state)
+            if let button = basicButton(basic) {
+                SmallButton(title: button.title, style: basic.inPlace == nil ? .dark : .outline, height: 34, action: button.action)
+                    .padding(.leading, 38)
+            }
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func basicButton(_ basic: GrowBasic) -> (title: String, action: () -> Void)? {
+        switch basic.action {
+        case .none: return nil
+        case .answer: return (basic.inPlace == nil ? "Answer" : "Change my answers", { store.push(.investQuiz) })
+        case .startEmergencyFund: return ("Start an emergency fund", { store.startEmergencyFund() })
+        case .openGoals: return ("Open goals", { store.push(.goals) })
+        case .openPicture: return ("Open financial picture", { store.push(.picture) })
+        }
+    }
+
+    // MARK: B. What you keep
+
+    private func keepCard(_ grow: GrowPlan) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let top: Int = max(1, grow.keptByMonth.map { max(0, $0.kept) }.max() ?? 1)
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("What you keep")
+            VStack(alignment: .leading, spacing: 14) {
+                if let kept = grow.kept {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text((kept < 0 ? "−" : "") + store.inr(kept)).font(Knead.font(30, .bold)).tracking(-0.8).monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(keptLine(kept, months: grow.keptMonths))
+                            .font(Knead.font(13)).foregroundStyle(Theme.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("Once a full month is logged, this shows what you really keep each month: money in minus spending.")
+                        .font(Knead.font(14)).foregroundStyle(Theme.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let steadiness = grow.steadiness {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(steadiness.label).font(Knead.font(15, .semibold)).fixedSize(horizontal: false, vertical: true)
+                        Text(steadyLine(steadiness)).font(Knead.font(13)).foregroundStyle(Theme.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if !grow.keptByMonth.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(grow.keptByMonth) { month in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(month.label).font(Knead.font(13, .medium)).foregroundStyle(Theme.body)
+                                    Spacer(minLength: 8)
+                                    Text((month.kept < 0 ? "−" : "") + store.inr(month.kept)).font(Knead.font(13, .semibold)).monospacedDigit()
+                                }
+                                GrowBar(fraction: Double(max(0, month.kept)) / Double(top))
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                if let aims = grow.planAims, aims > 0 {
+                    GrowDivider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Your plan aims for \(store.inr(aims)) a month.")
+                            .font(Knead.font(13)).foregroundStyle(Theme.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SmallButton(title: "Open money plan", style: .outline, height: 34) {
+                            withAnimation(.snappy) { store.moneyPlanTab = .plan }
+                        }
+                    }
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Theme.card))
+            .sticker(shape)
+        }
+    }
+
+    private func keptLine(_ kept: Int, months: Int) -> String {
+        let span: String = months <= 1 ? "last month" : "a month, on average over the last \(months) months"
+        if kept <= 0 { return "Kept \(span). Spending has used everything that came in." }
+        return "Kept \(span): money in minus spending."
+    }
+
+    private func steadyLine(_ steadiness: GrowSteadiness) -> String {
+        switch steadiness {
+        case .steady: return "You keep about the same each month."
+        case .varies: return "What you keep moves a little from month to month."
+        case .uneven: return "What you keep changes a lot from month to month. Count on the lower months."
+        }
+    }
+
+    // MARK: C. Goals, by when the money is needed
+
+    private func goalsCard(_ grow: GrowPlan) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("Goals, by when you need the money")
+            VStack(alignment: .leading, spacing: 16) {
+                if grow.goals.isEmpty && grow.undated.isEmpty {
+                    Text("No goals yet. Add one with a date, and it shows here by when you'll need the money.")
+                        .font(Knead.font(14)).foregroundStyle(Theme.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(GrowBand.allCases, id: \.self) { band in
+                    let goals = grow.goals.filter { $0.band == band }
+                    if !goals.isEmpty { bandBlock(band, goals) }
+                }
+                if grow.goalsNeed > 0, let kept = grow.kept {
+                    GrowDivider()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Your goals need \(store.inr(grow.goalsNeed)) a month. You keep about \(store.inr(max(0, kept))).")
+                            .font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
+                        if grow.shortfall > 0 {
+                            Text("That's \(store.inr(grow.shortfall)) more than you keep. Save more in your plan, or move a date back.")
+                                .font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if !grow.undated.isEmpty {
+                    GrowDivider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Add a date to \(ListFormatter.localizedString(byJoining: grow.undated))")
+                                .font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
+                            Text("A date says whether that money should stay safe or has room to grow.")
+                                .font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                        }
+                        SmallButton(title: "Open goals", style: .outline, height: 34) { store.push(.goals) }
+                    }
+                }
+                if !grow.hasLongGoal {
+                    GrowDivider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Add a long-term goal, such as retirement.")
+                            .font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
+                        SmallButton(title: "Add a goal", style: .outline, height: 34) { store.push(.planAdd(.goal)) }
+                    }
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Theme.card))
+            .sticker(shape)
+        }
+    }
+
+    private func bandBlock(_ band: GrowBand, _ goals: [GrowGoal]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: band.symbol)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(bandTint(band))
+                    .frame(width: 30, height: 30)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(band.label).font(Knead.font(15, .semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(band.note).font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ForEach(goals) { goal in
+                Button { store.push(.goal(goal.id)) } label: { goalRow(goal) }
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func goalRow(_ goal: GrowGoal) -> some View {
+        let onTrack = goal.behindBy == 0
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(goal.name).font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
+                Text("\(Planner.monthYear(goal.date)), \(GrowMath.awayText(goal.monthsAway))")
+                    .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                Text("Needs \(store.inr(goal.perMonth)) a month" + (goal.shared ? " from the group" : ""))
+                    .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                Text(onTrack ? "On track" : "Behind: \(store.inr(goal.behindBy)) to add this month")
+                    .font(Knead.font(12, .semibold)).foregroundStyle(onTrack ? Theme.green : Theme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.subtle).padding(.top, 3)
+                .accessibilityHidden(true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Color.white.opacity(0.06)))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func bandTint(_ band: GrowBand) -> Color {
+        switch band {
+        case .safe: return ChartTone.teal
+        case .mixed: return ChartTone.orange
+        case .growth: return ChartTone.blue
+        }
+    }
+
+    // MARK: D. What you already hold
+
+    /// Holdings by type, exactly as given. Nothing is worked out from them: no mix, no comparison, no steering.
+    private func holdingsCard(_ grow: GrowPlan) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let held = HoldingType.allCases.compactMap { type in grow.holdings[type].map { (type: type, holding: $0) } }
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("What you already hold")
+            VStack(alignment: .leading, spacing: 12) {
+                if held.isEmpty {
+                    Text("If you'd like, say roughly what you hold, by type. It's shown here next to your goals, as you gave it.")
+                        .font(Knead.font(14)).foregroundStyle(Theme.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(held.enumerated()), id: \.element.type) { index, item in
+                            if index > 0 { GrowDivider() }
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(item.type.name).font(Knead.font(14, .medium)).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Text(store.inr(item.holding.amount)).font(Knead.font(14, .semibold)).monospacedDigit()
+                            }
+                            .padding(.vertical, 10)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    Text("Shown as you gave it.")
+                        .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                SmallButton(title: held.isEmpty ? "Add what you hold" : "Update", style: .outline, height: 34) { store.sheet = .holdings }
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Theme.card))
+            .sticker(shape)
+        }
+    }
+
     // MARK: Wren
 
-    /// Why the split leans the way it does. General ideas only: Wren never names a fund or a share.
-    private var wrenTopic: WrenTopic? {
-        guard let top = invest.byClass.first, invest.monthly > 0 else { return nil }
-        let gap = invest.emergencyTarget - invest.emergencyHave
-        let name = top.asset.name
-        let take = gap > 0 ? "Your emergency fund is \(store.inr(gap)) short, so part of this goes to safe money first."
-            : "Your emergency fund is full, so more of this can grow. \(name) is the biggest part, at \(invest.percent(top.asset))%."
-        let split = invest.byClass.map { "\($0.asset.name) \(store.inrShown($0.amount)) (\(invest.percent($0.asset))%)" }.joined(separator: ", ")
-        var facts: String = "\(store.inrShown(invest.monthly)) a month, investor profile \(invest.profile.name): \(invest.profile.blurb)"
-        facts += "\nSplit: \(split).\nEmergency fund: \(store.inrShown(invest.emergencyHave)) of \(store.inrShown(invest.emergencyTarget))."
-        if invest.shortfall > 0 { facts += " Goals need \(store.inrShown(invest.shortfall)) a month more than the plan leaves." }
-        return WrenTopic(title: "your invest split", take: take, question: "Why is my money split this way?",
-                         facts: facts)
-    }
-
-    // MARK: Hero: the split
-
-    private var hero: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("EVERY MONTH").font(Knead.font(11, .bold)).tracking(0.6).foregroundStyle(Theme.subtle)
-                    Text(store.inr(invest.monthly)).font(Knead.font(32, .bold)).tracking(-1).monospacedDigit()
-                    Text(invest.source).font(Knead.font(12)).foregroundStyle(Theme.subtle)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Label(invest.profile.name, systemImage: "gauge.with.dots.needle.50percent")
-                    .font(Knead.font(12, .bold))
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(Color.white))
-                    .environment(\.colorScheme, .light)
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-            }
-
-            // The month's split: spin the ring, and the class under the notch fills the middle.
-            DialDonut(title: "Every month",
-                      slices: invest.byClass.map { part in
-                          DialDonut.Slice(label: part.asset == .loans ? "Loans" : part.asset.name, value: part.amount, color: part.asset.color)
-                      },
-                      money: { store.inr($0) })
-
-            VStack(spacing: 0) {
-                ForEach(Array(invest.byClass.enumerated()), id: \.element.asset) { index, part in
-                    if index > 0 { InvestDivider() }
-                    HStack(alignment: .top, spacing: 12) {
-                        AssetIcon(asset: part.asset, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(part.asset.name).font(Knead.font(15, .semibold))
-                                Spacer()
-                                Text(store.inr(part.amount)).font(Knead.font(15, .bold)).monospacedDigit()
-                            }
-                            Text(part.asset.note).font(Knead.font(12)).foregroundStyle(Theme.body)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                    .accessibilityElement(children: .combine)
-                }
-            }
+    /// What to look at first. General ideas only: Wren never names a fund or a share.
+    private func wrenTopic(_ grow: GrowPlan) -> WrenTopic {
+        let rest: String = grow.shortfall > 0 ? "Your goals ask for more each month than you keep." : "Your basics are in place."
+        let take: String = grow.openBasic.map { "First: " + sentence($0.title) } ?? rest
+        var facts: [String] = grow.basics.map { basic in
+            let state: String = basic.inPlace == true ? "in place" : basic.inPlace == false ? "to sort out" : "not answered"
+            return "\(basic.title) (\(state))"
         }
-        .foregroundStyle(Theme.ink)
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(Theme.card))
-        .sticker(shape)
-    }
-
-    // MARK: Heads-ups
-
-    private var heads: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return VStack(alignment: .leading, spacing: 10) {
-            if invest.shortfall > 0 {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14, weight: .bold)).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Your goals need \(store.inr(invest.shortfall)) more a month")
-                            .font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
-                        Text("Than your plan leaves for them. Save more in your plan, or push a goal's date back.")
-                            .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            if !invest.undated.isEmpty {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "calendar.badge.plus").font(.system(size: 14, weight: .bold)).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Add a date to \(ListFormatter.localizedString(byJoining: invest.undated))")
-                            .font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
-                        Text("A date tells us whether that money should be safe or growing.")
-                            .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                    SmallButton(title: "Goals", style: .outline, height: 32) { store.push(.goals) }
-                }
-            }
+        if let kept = grow.kept { facts.append("Keeps about \(store.inrShown(max(0, kept))) a month") }
+        if let steadiness = grow.steadiness { facts.append("What's kept: \(steadiness.label.lowercased())") }
+        for goal in grow.goals {
+            let track: String = goal.behindBy == 0 ? "on track" : "behind"
+            facts.append("\(goal.name), \(GrowMath.awayText(goal.monthsAway)): \(bandWords(goal.band)), \(track)")
         }
-        .foregroundStyle(Theme.ink)
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(Color.white.opacity(0.08)))
-        .sticker(shape)
+        if grow.goalsNeed > 0 { facts.append("Goals need \(store.inrShown(grow.goalsNeed)) a month") }
+        return WrenTopic(title: "your next step", take: take, question: "What should I sort out first?",
+                         facts: facts.joined(separator: ". "))
     }
 
-    // MARK: Where it goes
+    private func bandWords(_ band: GrowBand) -> String { lowerFirst(band.label) }
 
-    private var slicesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Where this month's \(store.inr(invest.monthly)) goes")
-            VStack(spacing: 0) {
-                ForEach(Array(invest.slices.enumerated()), id: \.element.id) { index, slice in
-                    if index > 0 { InvestDivider() }
-                    SliceRow(slice: slice)
-                }
-            }
-            .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card))
-            .sticker(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-    }
+    private func lowerFirst(_ text: String) -> String { text.prefix(1).lowercased() + String(text.dropFirst()) }
 
-    // MARK: What you already do
+    /// A title as the end of a sentence: lower-case first letter, and a full stop unless it's a question.
+    private func sentence(_ title: String) -> String { lowerFirst(title) + (title.hasSuffix("?") ? "" : ".") }
 
-    /// Plan against what you already invest and hold (from the financial picture), by type of asset only.
-    private var alreadyCard: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        let held = AssetClass.allCases.compactMap { asset in invest.held[asset].map { (asset: asset, amount: $0) } }.filter { $0.amount > 0 }
-        let heldTotal = held.reduce(0) { $0 + $1.amount }
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("What you already do")
-            VStack(alignment: .leading, spacing: 12) {
-                if let invested = invest.invested {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("You invest about \(store.inr(invested)) a month").font(Knead.font(15, .semibold))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(invested >= invest.monthly ? "That's all of what this plan puts to work, or more."
-                             : "This plan puts \(store.inr(invest.monthly - invested)) more to work each month.")
-                            .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if heldTotal > 0 {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("You hold \(store.inr(heldTotal))").font(Knead.font(15, .semibold))
-                        MixBar(mix: Dictionary(uniqueKeysWithValues: held.map { ($0.asset, $0.amount * 100 / heldTotal) }), height: 10)
-                        Text(held.map { "\($0.asset.name) \($0.amount * 100 / heldTotal)%" }.joined(separator: " · "))
-                            .font(Knead.font(12, .medium)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                        if invest.steered {
-                            Text("New long-term money goes to what your holdings are short of, so the whole lot moves towards your mix.")
-                                .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(Theme.card))
-            .sticker(shape)
-        }
-    }
-
-    // MARK: Profile
-
-    private var profileCard: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        let mix = AssetClass.allCases.compactMap { asset in invest.longTermMix[asset].map { (asset: asset, percent: $0) } }.filter { $0.percent > 0 }
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Your investor profile")
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(invest.profile.name).font(Knead.font(22, .bold)).tracking(-0.5)
-                    Text(invest.profile.blurb).font(Knead.font(13)).foregroundStyle(Theme.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                // Where you sit on the scale.
-                VStack(spacing: 6) {
-                    HStack(spacing: 4) {
-                        ForEach(RiskProfile.allCases, id: \.self) { level in
-                            Capsule()
-                                .fill(level == invest.profile ? Theme.ink : level < invest.profile ? Theme.ink.opacity(0.45) : Theme.card)
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                                .frame(height: 12)
-                        }
-                    }
-                    HStack {
-                        Text("Safer").font(Knead.font(11, .semibold))
-                        Spacer()
-                        Text("More growth").font(Knead.font(11, .semibold))
-                    }
-                    .foregroundStyle(Theme.subtle)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(invest.profile.name), level \(invest.profile.rawValue + 1) of \(RiskProfile.allCases.count)")
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Long-term money").font(Knead.font(12, .semibold)).foregroundStyle(Theme.subtle)
-                    DialDonut(title: "Long-term money",
-                              slices: mix.map { DialDonut.Slice(label: $0.asset.name, value: $0.percent, color: $0.asset.color) },
-                              money: { "\($0)%" })
-                        .padding(.vertical, 6)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("What shaped it").font(Knead.font(12, .semibold)).foregroundStyle(Theme.subtle)
-                    FlowLayout(spacing: 6) {
-                        ForEach(invest.factors) { factor in
-                            HStack(spacing: 4) {
-                                Image(systemName: factor.push == .growth ? "arrow.up.right" : factor.push == .safety ? "shield.lefthalf.filled" : "minus")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text(factor.label).font(Knead.font(12, .semibold))
-                            }
-                            // On the white chips the words are dark, so they read.
-                            .foregroundStyle(factor.push == .growth ? Till.ground : Theme.ink)
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(Capsule().fill(factor.push == .growth ? Color.white : factor.push == .safety ? Color.white.opacity(0.08) : Theme.chip))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                        }
-                    }
-                    HStack(spacing: 12) {
-                        Label("Towards growth", systemImage: "arrow.up.right")
-                        Label("Towards safety", systemImage: "shield.lefthalf.filled")
-                    }
-                    .font(Knead.font(11, .medium))
-                    .foregroundStyle(Theme.subtle)
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(Theme.card))
-            .sticker(shape)
-        }
-    }
-
-    // MARK: Foundations
-
-    private var checksCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Before you invest")
-            VStack(spacing: 0) {
-                ForEach(Array(invest.checks.enumerated()), id: \.element.id) { index, check in
-                    if index > 0 { InvestDivider() }
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: check.done ? "checkmark" : "exclamationmark")
-                            .font(.system(size: 12, weight: .heavy))
-                            .foregroundStyle(check.done ? Color.white : Theme.amber)
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(0.08)))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(check.title).font(Knead.font(15, .semibold))
-                            Text(check.detail).font(Knead.font(12)).foregroundStyle(Theme.body)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 12)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card))
-            .sticker(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-    }
+    // MARK: Footer
 
     private var footer: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 10) {
+            FlowLayout(spacing: 10) {
                 SmallButton(title: "Change my answers", style: .outline, height: 42) { store.push(.investQuiz) }
-                SmallButton(title: "Edit plan", style: .outline, height: 42) {
+                SmallButton(title: "Open money plan", style: .outline, height: 42) {
                     withAnimation(.snappy) { store.moneyPlanTab = .plan }
                 }
             }
-            Text(InvestMath.notice)
+            Text(GrowMath.notice)
                 .font(Knead.font(11))
                 .foregroundStyle(Theme.subtle)
                 .multilineTextAlignment(.center)
@@ -556,113 +414,24 @@ private struct InvestResult: View {
 
 // MARK: - Pieces
 
-/// One use of the month's money, with its own mini split.
-private struct SliceRow: View {
-    @Environment(AppStore.self) private var store
-    let slice: InvestSlice
-
-    var body: some View {
-        let parts = AssetClass.allCases.compactMap { asset in slice.mix[asset].map { (asset: asset, percent: $0) } }.filter { $0.percent > 0 }
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: slice.symbol)
-                    .font(.system(size: 14, weight: .bold))
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.chip))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(slice.title).font(Knead.font(15, .semibold)).lineLimit(1)
-                        Spacer(minLength: 6)
-                        Text(store.inr(slice.amount)).font(Knead.font(15, .bold)).monospacedDigit()
-                    }
-                    Text(slice.detail).font(Knead.font(12)).foregroundStyle(Theme.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack(spacing: 8) {
-                MixBar(mix: slice.mix, height: 10)
-                Text(parts.count == 1 ? parts[0].asset.name : parts.map { "\($0.asset.name.prefix(1))\($0.percent)" }.joined(separator: " "))
-                    .font(Knead.font(11, .bold))
-                    .monospacedDigit()
-                    .fixedSize()
-            }
-            .padding(.leading, 46)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(parts.map { "\($0.asset.name) \($0.percent) percent" }.joined(separator: ", "))
-        }
-        .foregroundStyle(Theme.ink)
-        .padding(.vertical, 12)
-    }
-}
-
-/// A thin stacked bar of a mix.
-private struct MixBar: View {
-    let mix: [AssetClass: Int]
-    var height: CGFloat = 12
-
-    var body: some View {
-        let parts = AssetClass.allCases.compactMap { asset in mix[asset].map { (asset: asset, percent: $0) } }.filter { $0.percent > 0 }
-        GeometryReader { geo in
-            HStack(spacing: 0) {
-                ForEach(Array(parts.enumerated()), id: \.element.asset) { index, part in
-                    Rectangle()
-                        .fill(part.asset.color)
-                        .frame(width: geo.size.width * CGFloat(part.percent) / 100)
-                        .overlay(alignment: .trailing) {
-                            if index < parts.count - 1 { Rectangle().fill(Theme.ink).frame(width: 1.25) }
-                        }
-                }
-                Spacer(minLength: 0)
-            }
-            .clipShape(Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-        }
-        .frame(height: height)
-    }
-}
-
-/// An asset class's coloured, outlined icon.
-struct AssetIcon: View {
-    let asset: AssetClass
-    var size: CGFloat = 34
-
-    var body: some View {
-        Image(systemName: asset.symbol)
-            .font(.system(size: size * 0.4, weight: .bold))
-            .foregroundStyle(asset.color)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(Color.white.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-    }
-}
-
-private struct KnownRow: View {
-    let symbol: String
-    let tint: Color
-    let title: String
-    let value: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 30, height: 30)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-            Text(title).font(Knead.font(14, .medium)).lineLimit(1)
-            Spacer(minLength: 8)
-            Text(value).font(Knead.font(14, .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .foregroundStyle(Theme.ink)
-        .padding(.vertical, 11)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct InvestDivider: View {
+private struct GrowDivider: View {
     var body: some View {
         Rectangle().fill(Theme.ink.opacity(0.12)).frame(height: 1)
+    }
+}
+
+/// A thin bar filled to a fraction of its width.
+private struct GrowBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.ink.opacity(0.12))
+                Capsule().fill(Theme.ink).frame(width: geo.size.width * min(1, max(0, fraction)))
+            }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
     }
 }
