@@ -162,7 +162,8 @@ struct LogBankAlertIntent: AppIntent {
         if unlocked { CaptureLog.shared.markSMS(message) }
         // Read without your accounts (they may not be loaded yet): only to tell a payment from anything else.
         // A card statement or due reminder goes through too: it teaches the card's dues and limit.
-        guard AlertParser.parse(message) != nil || AlertParser.cardDues(in: message) != nil else {
+        guard AlertParser.parse(message) != nil || AlertParser.cardDues(in: message) != nil
+                || AlertParser.balanceOnly(in: message) != nil else {
             Log.capture.debug("An SMS handed over isn't a payment: ignored")
             return .result(value: "Not a payment, so nothing was logged.")
         }

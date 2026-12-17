@@ -131,6 +131,17 @@ extension AppStore {
         if from == .promotional { return "A promotional message, so nothing was logged." }
         guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from) else {
             if from?.isPerson != true, learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
+            // Only a balance (or a Re 1 check): it refreshes that account's balance, and is checked like any other.
+            if from?.isPerson != true, var only = AlertParser.balanceOnly(in: text, ownDigits: accountDigits, sender: from) {
+                if let received, let read = only.date, abs(read.timeIntervalSinceNow) < 120, received < read,
+                   Calendar.current.isDate(received, inSameDayAs: read) { only.date = received }
+                only.date = only.date ?? received ?? Date()
+                guard doubt(about: only) == nil else { return "Couldn't find a payment in that message." }
+                let before = balances
+                learnAccount(from: only)
+                checkBalances(changedFrom: before)
+                return "Balance noted. There's no payment to log in that message."
+            }
             return "Couldn't find a payment in that message."
         }
         let bank = alert.account.flatMap { $0.isBank ? $0.shortName : nil }
@@ -170,6 +181,24 @@ extension AppStore {
     /// `received` is when an alert that waited to be logged arrived; the alert's own date wins over it.
     @discardableResult
     func ingest(_ alert: ParsedAlert, source: String, channel: AlertChannel? = nil, received: Date? = nil) -> String {
+        // The balance it gives is checked against what was logged since the last one (BalanceCheck.swift), once
+        // its own row is in.
+        let before = balances
+        let known = Set(txns.map(\.id))
+        // An SMS with a date and no time reads as "now", when it's read: if it arrived earlier today (the app
+        // was offline, or the automation queued it), it's placed when it arrived.
+        var alert = alert
+        if let received, let read = alert.date, abs(read.timeIntervalSinceNow) < 120, received < read,
+           Calendar.current.isDate(received, inSameDayAs: read) {
+            alert.date = received
+        }
+        let result = ingestAlert(alert, source: source, channel: channel, received: received)
+        for t in txns where !known.contains(t.id) { absorbIntoGap(t) }
+        checkBalances(changedFrom: before)
+        return result
+    }
+
+    private func ingestAlert(_ alert: ParsedAlert, source: String, channel: AlertChannel?, received: Date?) -> String {
         var alert = alert
         if alert.date == nil, let received { alert.date = received }
         // Anyone can text a made-up alert. From a person, or naming an account that isn't yours at no bank, it
@@ -512,8 +541,9 @@ extension AppStore {
     /// from another channel close in time, a monthly entry you typed in, or a payment you added yourself.
     /// Two real payments of the same amount on one day are both kept.
     func duplicate(of alert: ParsedAlert, source: String, channel: AlertChannel? = nil) -> Txn? {
-        // A row from a message that may be made up is never what a real payment repeats.
-        let txns = self.txns.filter { !$0.inDoubt }
+        // A row from a message that may be made up is never what a real payment repeats; nor is a "not logged"
+        // row the balance check offered (a late payment SMS comes off it instead: `absorbIntoGap`).
+        let txns = self.txns.filter { !$0.inDoubt && !($0.gapFrom != nil && $0.status == .review) }
         let hash = Txn.alertHash(alert.raw)
         if let same = txns.first(where: { $0.rawText == alert.raw || $0.rawHash == hash || $0.pairedHash == hash }) { return same }
         guard alert.amount > 0 else { return nil }
@@ -582,8 +612,11 @@ extension AppStore {
         guard !existing.fromAlert else { return say("Already logged: \(existing.title) \(inr(existing.total))") }
         let amount = alert.amount
         let changed = existing.total != amount
+        let account = ownAccountID(for: alert)
         updateTxn(existing.id) { t in
             t.rawText = alert.raw
+            // Confirmed by the bank: now it's on that account, for its balance.
+            if t.accountID == nil { t.accountID = account }
             if t.recurringID != nil { t.source = source }
             // The bank's figure is what left your account (with the tip, or rounded). A group's split stays.
             guard changed, t.groupExpenseID == nil, t.settlementID == nil, t.parts.isEmpty else { return }

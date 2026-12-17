@@ -558,9 +558,53 @@ enum AlertParser {
         return nil
     }
 
+    /// The account's balance in the alert. Overdrawn reads as negative ("Bal: -Rs 500", "Bal Rs 500 Dr"). With
+    /// two (a ledger balance and an available one, or with and without a linked deposit), the available one.
     static func balance(in text: String) -> Int? {
-        firstMatch(#"(?:avl\.?\s*bal(?:ance)?|avbl\.?\s*bal(?:ance)?|available\s+bal(?:ance)?|a/c\s+bal(?:ance)?|\bbal(?:ance)?|(?:उपलब्ध\s*)?शेष(?:\s*राशि)?)\s*(?:is|:|-)?\s*(?:₹|rs\.?|inr|रु\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"#, in: text)
-            .flatMap(money)
+        let lower = text.lowercased()
+        let ns = lower as NSString
+        // label · separator · sign · currency · sign · figure · Dr/Cr. A "-" straight after the label ("Avl
+        // Bal-INR 12,000") or with spaces both sides ("Bal - Rs 500") is the separator; one stuck to the figure or
+        // the currency ("Bal -Rs 1,250", "Bal: -500", "Rs -500") is a minus.
+        let pattern = #"(avl\.?\s*bal(?:ance)?|avbl\.?\s*bal(?:ance)?|available\s+bal(?:ance)?|a/c\s+bal(?:ance)?|ledger\s+bal(?:ance)?|\bbal(?:ance)?|(?:उपलब्ध\s*)?शेष(?:\s*राशि)?)(?:\s*:|\s+is\b|-|\s+-(?=\s))?\s*(\(-\)|-)?\s*(?:₹|rs\.?|inr|रु\.?)?\s*(-)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?:\s*\(?\s*(dr|cr)\b)?"#
+        var found: [(available: Bool, amount: Int)] = []
+        for match in matchResults(pattern, in: lower) {
+            func group(_ i: Int) -> String? {
+                match.range(at: i).location == NSNotFound ? nil : ns.substring(with: match.range(at: i))
+            }
+            guard let figure = group(4).flatMap(money) else { continue }
+            let label = group(1) ?? ""
+            let negative = group(2) != nil || group(3) != nil || group(5) == "dr"
+            found.append((label.contains("av") || label.contains("उपलब्ध"), negative ? -figure : figure))
+        }
+        return (found.first { $0.available } ?? found.first)?.amount
+    }
+
+    /// Words for a balance that isn't the savings account's, though the bank signs the SMS: a FASTag, a wallet,
+    /// a prepaid, forex, gift, meal or transit card.
+    static func isSideBalance(_ lower: String) -> Bool {
+        matches(#"fastag|\btag\b|wallet|prepaid|pre-paid|forex|gift\s*card|meal\s*card|food\s*card|pluxee|sodexo|\bncmc\b|transit\s*card|metro\s*card"#, lower)
+    }
+
+    /// A message that only gives an account's balance ("Your A/c XX0937 balance is Rs 12,000 as on 02-12-26"),
+    /// or a balance after a Re 1 check that isn't a payment: enough to refresh that account's balance. Needs the
+    /// account's digits or the bank's own sign-off, and no payment in it.
+    static func balanceOnly(in text: String, ownDigits: OwnAccounts = [:], sender: SMSSender? = nil) -> ParsedAlert? {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, parse(raw, ownDigits: ownDigits, sender: sender) == nil, let amount = balance(in: raw) else { return nil }
+        let lower = raw.lowercased()
+        guard !matches(#"\botp\b|one[- ]time\s+password|\bpin\b|\bcvv\b|loan|offer|pre-?approved|\bemi\b|due|statement|min(?:imum)?\s+amount"#, lower) else { return nil }
+        let read = accounts(in: raw, ownDigits: ownDigits)
+        var alert = ParsedAlert(direction: .credit, amount: 0, name: "Balance", raw: raw)
+        alert.sender = sender
+        alert.account = read.account
+        if alert.account == nil || alert.account == .otherBank, let bank = sender?.bankKey { alert.account = bank }
+        alert.lastFour = read.lastFour
+        alert.instrument = read.instrument
+        guard alert.lastFour != nil || alert.account.map({ $0 != .otherBank }) == true else { return nil }
+        alert.balance = amount
+        alert.date = alertDate(in: raw)
+        return alert
     }
 
     static func money(_ text: String) -> Int? {

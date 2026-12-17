@@ -726,6 +726,9 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// From a message that may be made up (a person sent it, or it names an account that isn't yours at no
     /// bank): waits in review with the reason in `note`, and nothing else is matched to it. Cleared once kept.
     var doubtful: Bool? = nil
+    /// A "not logged" row the balance check offered: the moment its window started (`AppStore.moment`). A
+    /// payment SMS that arrives late, dated in that window, takes its amount off this row.
+    var gapFrom: Int? = nil
     /// Still waiting for you to say whether it's real.
     var inDoubt: Bool { doubtful == true && status == .review }
 

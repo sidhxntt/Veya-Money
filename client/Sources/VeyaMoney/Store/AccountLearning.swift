@@ -9,6 +9,8 @@ extension AppStore {
         guard let bank, bank.isBank else { return }
         let when = alert.date ?? Date()
         let kind = OwnAccount.Kind(rawValue: alert.instrument?.rawValue ?? "")
+        // A FASTag, wallet or prepaid card's message: its digits and balance aren't a savings account's.
+        let side = AlertParser.isSideBalance(alert.raw.lowercased())
 
         var account: OwnAccount?
         if let digits = alert.lastFour {
@@ -17,6 +19,8 @@ extension AppStore {
             } else if accountDigits.account(nil, digits: digits) != nil {
                 // Digits already yours at another bank: likely someone else's alert on this phone, or a mix-up.
                 // Neither is worth remembering, and its balance can't be trusted to either account.
+                return
+            } else if side, kind == nil || kind == .savings {
                 return
             } else {
                 let new = OwnAccount(bank: bank, digits: digits, kind: kind ?? .savings)
@@ -36,6 +40,9 @@ extension AppStore {
             return
         }
         guard let amount = alert.balance else { return }
+        // "Avl bal Rs 415" after a toll is the FASTag's, not the savings account's: only a savings account it
+        // already knows by its digits takes the balance (a wallet load from savings).
+        if side, alert.lastFour == nil || account?.kind != .savings { return }
         // A debit card spends from the account it's linked to: with one account at the bank, that's the one.
         if account?.kind == .debitCard {
             let saved = accountDigits.at(bank).filter { $0.kind == .savings }
