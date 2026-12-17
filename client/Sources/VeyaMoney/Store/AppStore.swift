@@ -708,15 +708,16 @@ final class AppStore {
     }
 
     func keepPersonal(_ id: String, quiet: Bool = false) {
-        updateTxn(id) { $0.status = .logged; $0.share = $0.total }
+        updateTxn(id) { $0.status = .logged; $0.share = $0.total; $0.doubtful = nil }
         if !quiet { showToast("Logged as personal") }
     }
 
     func keepAllPersonal() {
         // Spending only; money in waiting for review needs its own answer.
-        let count = reviewTxns.filter { $0.kind == .expense }.count
+        // Not one that may be made up: each of those needs its own look.
+        let count = reviewTxns.filter { $0.kind == .expense && !$0.inDoubt }.count
         guard count > 0 else { showToast("Nothing to review"); return }
-        for i in txns.indices where txns[i].status == .review && txns[i].kind == .expense {
+        for i in txns.indices where txns[i].status == .review && txns[i].kind == .expense && !txns[i].inDoubt {
             txns[i].status = .logged
             txns[i].share = txns[i].total
         }

@@ -6,8 +6,11 @@ struct AlertPrint: Codable, Equatable, Sendable {
     var reference: String?
     var wording: String
     var fromBiller: Bool
+    /// The sender's header ("HDFCBK"), when the automation passed one. Never a phone number or name.
+    var sender: String? = nil
 
-    init(_ text: String) {
+    init(_ text: String, sender: String? = nil) {
+        self.sender = sender
         let lower = text.lowercased()
         reference = Self.reference(in: text)
         // The words alone: no figures, dates, references or anything else with a digit in it.
@@ -28,6 +31,8 @@ struct AlertPrint: Codable, Equatable, Sendable {
         if let reference, let theirs = other.reference { return reference == theirs }
         guard wording != other.wording else { return false }
         if fromBiller != other.fromBiller { return minutesApart <= 2 * 1440 }
+        // Two senders (the bank and the UPI app or shop) telling one payment can be hours apart.
+        if let sender, let theirs = other.sender, sender != theirs { return namesFit && minutesApart <= 180 }
         return namesFit && minutesApart <= 5
     }
 }
@@ -42,6 +47,8 @@ enum AlertPrints {
     private struct Entry: Codable {
         let id: String
         let print: AlertPrint
+        /// The message's fingerprint (`Txn.alertHash`): an id alone could be another account's row.
+        var hash: String? = nil
     }
 
     private static var entries: [Entry] = {
@@ -49,15 +56,23 @@ enum AlertPrints {
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }()
 
-    static func remember(_ id: String, _ text: String) {
-        entries.removeAll { $0.id == id }
-        entries.append(Entry(id: id, print: AlertPrint(text)))
+    static func remember(_ id: String, _ text: String, sender: String? = nil) {
+        let hash = Txn.alertHash(text)
+        entries.removeAll { $0.id == id && $0.hash == hash }
+        entries.append(Entry(id: id, print: AlertPrint(text, sender: sender), hash: hash))
         entries = Array(entries.suffix(most))
         UserDefaults.standard.set(try? JSONEncoder().encode(entries), forKey: key)
     }
 
+    /// From the message while the row still has it (with the sender kept here, when it's the same message),
+    /// else what was kept here.
     static func of(_ t: Txn) -> AlertPrint? {
-        t.rawText.map { AlertPrint($0) } ?? entries.first { $0.id == t.id }?.print
+        let hash = t.rawHash ?? t.rawText.map(Txn.alertHash)
+        let stored = entries.last { $0.id == t.id && ($0.hash == nil || $0.hash == hash) }?.print
+        guard let raw = t.rawText else { return stored }
+        var print = AlertPrint(raw)
+        if let stored, stored.wording == print.wording { print.sender = stored.sender }
+        return print
     }
 
     /// Signing out.

@@ -146,6 +146,11 @@ enum SetupGuide: String, CaseIterable, Identifiable {
             GuideStep(screen: .action(.bankAlert, .variable),
                       line: "Pick **Shortcut Input** from the bar that opens.",
                       detail: "This hands each new SMS to Veya Money. Without it there's nothing to read."),
+            GuideStep(screen: .action(.bankAlert, .senderSlot),
+                      line: "Tap the blue **Sender**, then pick **Shortcut Input** again.",
+                      detail: "Veya Money then knows a bank sent it, so a text from a person waits in review until you check it."),
+            GuideStep(screen: .action(.bankAlert, .senderProperty),
+                      line: "Tap that new **Shortcut Input** and choose **Sender**."),
             GuideStep(screen: .finished(kind),
                       line: "Tap **Done** at the top right. That's it."),
         ]
@@ -497,7 +502,8 @@ enum GuideScreen: Equatable {
     struct Trigger: Equatable { let word: String }
     enum TriggerSpot { case contains, run }
     enum Action { case bankAlert }
-    enum ActionSpot { case slot, variable }
+    /// The Message slot, then Shortcut Input for it; the Sender slot with Shortcut Input, then its Sender.
+    enum ActionSpot { case slot, variable, senderSlot, senderProperty }
 
     case home(Home)
     case automations
@@ -800,10 +806,20 @@ struct GuidePhone: View {
     private func editor(_ action: GuideScreen.Action, spot: GuideScreen.ActionSpot) -> some View {
         VStack(spacing: 0) {
             nav(left: "Back", title: nil, right: "Done")
-            actionCard(slotFocus: spot == .slot, picked: false, typing: spot == .variable)
-                .padding(.horizontal, 12)
+            switch spot {
+            case .slot, .variable:
+                actionCard(slotFocus: spot == .slot, picked: false, typing: spot == .variable)
+                    .padding(.horizontal, 12)
+            case .senderSlot:
+                actionCard(slotFocus: false, picked: true, typing: false, sender: .typing, senderFocus: true)
+                    .padding(.horizontal, 12)
+            case .senderProperty:
+                actionCard(slotFocus: false, picked: true, typing: false, sender: .input, senderFocus: true)
+                    .padding(.horizontal, 12)
+                propertyMenu.padding(.horizontal, 12).padding(.top, 8)
+            }
             Spacer()
-            if spot == .variable { variableBar }
+            if spot == .variable || spot == .senderSlot { variableBar }
         }
     }
 
@@ -812,10 +828,31 @@ struct GuidePhone: View {
             nav(left: "Back", title: nil, right: "Done", rightOn: true)
             Text(summary(kind)).font(.system(size: 12)).foregroundStyle(Mock.sub)
                 .padding(.horizontal, 16).padding(.bottom, 10)
-            actionCard(slotFocus: false, picked: true, typing: false)
+            actionCard(slotFocus: false, picked: true, typing: false, sender: .sender)
                 .padding(.horizontal, 12)
             Spacer()
         }
+    }
+
+    /// What the Sender slot holds at each step.
+    enum SenderToken { case empty, typing, input, sender }
+
+    /// Shortcut Input's details, with Sender lit.
+    private var propertyMenu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(["Shortcut Input", "Sender", "Content"], id: \.self) { name in
+                Text(name)
+                    .font(.system(size: 12.5, weight: name == "Sender" ? .semibold : .regular))
+                    .foregroundStyle(name == "Sender" ? .white : .white.opacity(0.55))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .guideFocus(name == "Sender", radius: 8)
+            }
+        }
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Mock.raised))
+        .frame(maxWidth: 200)
     }
 
     // MARK: iOS 27, a shared shortcut
@@ -1041,23 +1078,39 @@ struct GuidePhone: View {
         .padding(.bottom, 16)
     }
 
-    private func actionCard(slotFocus: Bool, picked: Bool, typing: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "indianrupeesign").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 18, height: 18)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black))
-            Text("Log").font(.system(size: 12.5)).foregroundStyle(.white).fixedSize()
-            // The slot keeps its whole name (the step says "tap the blue Message"); the words after it
-            // give way instead.
-            token(picked ? "Shortcut Input" : "Message", variable: picked, typing: typing)
-                .guideFocus(slotFocus, radius: 6)
-                .layoutPriority(1)
-            Text("as a bank alert").font(.system(size: 12.5)).foregroundStyle(.white)
-                .lineLimit(1).minimumScaleFactor(0.8)
-            Spacer(minLength: 2)
+    /// "Log [Message] from [Sender] as a bank alert", on two lines as Shortcuts wraps it, so neither slot's
+    /// name is ever cut short.
+    private func actionCard(slotFocus: Bool, picked: Bool, typing: Bool, sender: SenderToken = .empty,
+                            senderFocus: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "indianrupeesign").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black))
+                Text("Log").font(.system(size: 12.5)).foregroundStyle(.white).fixedSize()
+                token(picked ? "Shortcut Input" : "Message", variable: picked, typing: typing)
+                    .guideFocus(slotFocus, radius: 6)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 5) {
+                Text("from").font(.system(size: 12.5)).foregroundStyle(.white).fixedSize()
+                Group {
+                    switch sender {
+                    case .empty: token("Sender", variable: false, typing: false)
+                    case .typing: token("Sender", variable: false, typing: true)
+                    case .input: token("Shortcut Input", variable: true, typing: false)
+                    case .sender: token("Sender", variable: true, typing: false)
+                    }
+                }
+                .guideFocus(senderFocus, radius: 6)
+                Text("as a bank alert").font(.system(size: 12.5)).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 23)
         }
         .padding(.horizontal, 10)
-        .frame(height: 44)
+        .padding(.vertical, 9)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Mock.row))
     }
 

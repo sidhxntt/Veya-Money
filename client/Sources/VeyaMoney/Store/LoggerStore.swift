@@ -122,13 +122,15 @@ extension AppStore {
     /// Reads a bank SMS, alert email or pasted alert and logs it. Returns a short line for Shortcuts to show.
     /// `received`: when it arrived, for one that waited to be logged (see `CaptureQueue`).
     @discardableResult
-    func logAlert(_ text: String, via channel: AlertChannel, received: Date? = nil) -> String {
+    func logAlert(_ text: String, via channel: AlertChannel, received: Date? = nil, sender: String? = nil) -> String {
         switch channel {
         case .sms where !settings.smsCapture: return "Bank SMS logging is turned off in Veya Money."
         default: break
         }
-        guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits) else {
-            if learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
+        let from = SMSSender(sender)
+        if from == .promotional { return "A promotional message, so nothing was logged." }
+        guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from) else {
+            if from?.isPerson != true, learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
             return "Couldn't find a payment in that message."
         }
         let bank = alert.account.flatMap { $0.isBank ? $0.shortName : nil }
@@ -170,13 +172,20 @@ extension AppStore {
     func ingest(_ alert: ParsedAlert, source: String, channel: AlertChannel? = nil, received: Date? = nil) -> String {
         var alert = alert
         if alert.date == nil, let received { alert.date = received }
-        learnAccount(from: alert)
+        // Anyone can text a made-up alert. From a person, or naming an account that isn't yours at no bank, it
+        // waits in review and teaches nothing: no account, balance, bill tick, income or split.
+        let doubt = doubt(about: alert)
+        if doubt == nil { learnAccount(from: alert) }
         let hash = Txn.alertHash(alert.raw)
 
         // A payment you deleted stays deleted when the same alert comes again.
         if deletedAlerts[hash] != nil { return say("You deleted this payment before, so it wasn't added again") }
         // A shop saying a refund is on its way: the bank's credit is what gets logged, when it comes.
         if Ledger.isRefundNotice(alert) { return say("Refund noted. It's logged when your bank credits it") }
+
+        if let doubt { return logDoubtful(alert, hash: hash, source: source, channel: channel, why: doubt) }
+        // The real alert for one that came in doubt first (someone forwarded the bank's text): this one stands.
+        txns.removeAll { $0.doubtful == true && $0.status == .review && ($0.rawHash == hash || $0.rawText == alert.raw) }
 
         // The same payment seen twice (a bank SMS and an email, or an SMS and a screenshot), or something you
         // typed in that the bank has now confirmed.
@@ -218,7 +227,7 @@ extension AppStore {
             fillMoneyIn(&t, alert, thisMonth: thisMonth)
         }
         txns.insert(t, at: 0)
-        if Ledger.channel(of: source) == .sms { AlertPrints.remember(t.id, alert.raw) }
+        if Ledger.channel(of: source) == .sms { AlertPrints.remember(t.id, alert.raw, sender: alert.sender?.header) }
 
         if alert.isInvestment, alert.direction == .debit, t.notSpending {
             let linked = recordSaving(t.id, sweep: alert.raw.lowercased().contains("sweep"))
@@ -430,6 +439,38 @@ extension AppStore {
         return (accountDigits.account(bank, digits: digits) ?? accountDigits.account(.otherBank, digits: digits))?.id
     }
 
+    /// Why an alert can't be trusted, or nil. A message from a phone number, an email address or a contact
+    /// (`SMSSender.person`); or one that names no bank and an account you don't have, when you already have
+    /// accounts (a scam: "A/c XX1234 debited Rs 9,999. Not you? Call 98…").
+    func doubt(about alert: ParsedAlert) -> String? {
+        if alert.sender?.isPerson == true {
+            return "This came from a phone number or a contact, not a bank. Keep it only if it\u{2019}s a real payment."
+        }
+        if alert.sender?.isBank != true, alert.account == nil || alert.account == .otherBank, let digits = alert.lastFour,
+           !accountDigits.list.isEmpty, accountDigits.account(nil, digits: digits) == nil,
+           // Asked once: an earlier one you kept says the account is yours (its bank just never names itself).
+           !txns.contains(where: { $0.accountID == OwnAccount.id(.otherBank, digits) && $0.status != .review }) {
+            return "Account \u{2022}\u{2022}\(digits) isn\u{2019}t one of yours, and the message names no bank. Keep it only if it\u{2019}s a real payment."
+        }
+        return nil
+    }
+
+    /// A payment from a message that can't be trusted: in review, with the reason, and nothing learnt from it.
+    private func logDoubtful(_ alert: ParsedAlert, hash: String, source: String, channel: AlertChannel?, why: String) -> String {
+        if txns.contains(where: { $0.rawHash == hash || $0.rawText == alert.raw }) { return say("Already logged") }
+        // A made-up message mustn't take the place of a real payment either: nothing is matched to this row.
+        let when = placement(of: alert, source: source, channel: channel)
+        var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount, category: .other, source: source,
+                    day: when.day, minute: when.minute, status: .review, monthsAgo: when.monthsAgo, rawText: alert.raw)
+        t.kind = alert.direction == .credit ? .income : .expense
+        t.note = why
+        t.doubtful = true
+        // Kept, it vouches for the account: the next alert for it is trusted and the account learnt.
+        if alert.sender?.isPerson != true, let digits = alert.lastFour { t.accountID = OwnAccount.id(.otherBank, digits) }
+        txns.insert(t, at: 0)
+        return say("\(t.title) \(inr(t.total)) added to review: check it\u{2019}s real")
+    }
+
     /// Shows a toast and hands the same line back, for Shortcuts.
     private func say(_ message: String) -> String {
         showToast(message)
@@ -471,6 +512,8 @@ extension AppStore {
     /// from another channel close in time, a monthly entry you typed in, or a payment you added yourself.
     /// Two real payments of the same amount on one day are both kept.
     func duplicate(of alert: ParsedAlert, source: String, channel: AlertChannel? = nil) -> Txn? {
+        // A row from a message that may be made up is never what a real payment repeats.
+        let txns = self.txns.filter { !$0.inDoubt }
         let hash = Txn.alertHash(alert.raw)
         if let same = txns.first(where: { $0.rawText == alert.raw || $0.rawHash == hash || $0.pairedHash == hash }) { return same }
         guard alert.amount > 0 else { return nil }
@@ -501,7 +544,7 @@ extension AppStore {
 
         // The same payment told twice by SMS, in different words (the bank and the UPI app, or the biller's thank-you).
         // A card bill or a transfer has two real sides, which `pairOtherSide` puts together.
-        let new = AlertPrint(alert.raw)
+        let new = AlertPrint(alert.raw, sender: alert.sender?.header)
         let oneSided = !alert.isCardBill && !alert.isSelfTransfer && !alert.isWalletLoad && !Ledger.paysCardApp(alert)
         if via == .sms, oneSided, let seen = txns.first(where: { t in
             guard t.fromAlert, t.total == alert.amount, t.kind.isMoneyIn == moneyIn, Ledger.channel(of: t.source) == .sms,
@@ -583,7 +626,7 @@ extension AppStore {
         let atm = alert.isATM || alert.raw.lowercased().contains("atm")
         let candidates = txns.indices.filter { i in
             let t = txns[i]
-            return t.pairedHash == nil && t.total == alert.amount && (-1...10).contains(day - dayNumber(t))
+            return t.pairedHash == nil && !t.inDoubt && t.total == alert.amount && (-1...10).contains(day - dayNumber(t))
                 && (atm ? t.kind == .atm : t.kind == .expense || t.kind == .transfer)
         }
         guard let index = candidates.first(where: { MerchantNames.sameMerchant(txns[$0].title, alert.name) }) ?? candidates.first else {

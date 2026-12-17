@@ -57,6 +57,8 @@ struct ParsedAlert: Hashable, Sendable {
     var isRemittance = false
     /// GPay, PhonePe, Paytm… for screenshots.
     var app: String? = nil
+    /// Who sent the SMS, when the automation passes it. Nil: only the text was handed over.
+    var sender: SMSSender? = nil
     var raw: String
 }
 
@@ -66,7 +68,22 @@ enum AlertParser {
     // MARK: Bank SMS and email
 
     /// `ownDigits` are your accounts and cards the app has learnt so far (bank, last digits, kind).
-    static func parse(_ text: String, ownUPI: String = "", ownDigits: OwnAccounts = [:]) -> ParsedAlert? {
+    /// Salary, interest and cashback log as money in without asking, so the words don't count from a person
+    /// (a registered header can't be typed by a friend), and salary never from a UPI payment by someone's VPA:
+    /// a friend's note saying "salary" arrives in a real bank's SMS. Salary comes by NEFT, RTGS, IMPS or ACH.
+    static func trustIncomeWords(_ alert: inout ParsedAlert, lower: String, raw: String) {
+        guard alert.direction == .credit else { return }
+        if alert.sender?.isPerson == true {
+            alert.isSalary = false
+            alert.isInterest = false
+            alert.isCashback = false
+        }
+        if alert.isSalary, !upiIDs(in: raw).isEmpty, !matches(#"\b(neft|rtgs|imps|ach|nach|ecs)\b"#, lower) {
+            alert.isSalary = false
+        }
+    }
+
+    static func parse(_ text: String, ownUPI: String = "", ownDigits: OwnAccounts = [:], sender: SMSSender? = nil) -> ParsedAlert? {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         let lower = raw.lowercased()
@@ -81,6 +98,9 @@ enum AlertParser {
         // Accounts: which bank or card this is, and which of your accounts (AccountDetection.swift).
         let read = accounts(in: raw, ownDigits: ownDigits)
         alert.account = read.account
+        alert.sender = sender
+        // An alert that never names its bank: the sender's header does ("VM-HDFCBK").
+        if alert.account == nil || alert.account == .otherBank, let bank = sender?.bankKey { alert.account = bank }
         alert.lastFour = read.lastFour
         alert.counterpartyDigits = read.counterpartyDigits
         alert.instrument = read.instrument ?? instrument(in: lower)
@@ -99,6 +119,7 @@ enum AlertParser {
             alert.isCardBill = true
             alert.direction = .debit
         }
+        trustIncomeWords(&alert, lower: lower, raw: raw)
         let direction = alert.direction
         // The card's own side of a bill payment ("payment received on your card"): the card is what it's about,
         // and it's a credit card, unless the digits are a savings account of yours.

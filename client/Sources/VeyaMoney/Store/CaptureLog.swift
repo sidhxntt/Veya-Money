@@ -242,7 +242,7 @@ extension PendingCapture.Kind {
     /// How it came in, for logs and crash reports: "sms", "email" or "screenshot". Never its text.
     var channel: String {
         switch self {
-        case .alert(_, let fromEmail): return fromEmail ? "email" : "sms"
+        case .alert(_, let fromEmail, _): return fromEmail ? "email" : "sms"
         case .screenshot: return "screenshot"
         }
     }
@@ -252,7 +252,8 @@ extension PendingCapture.Kind {
 /// account couldn't load. It's kept on this iPhone and logged the next time the account loads.
 struct PendingCapture: Codable, Equatable, Sendable {
     enum Kind: Codable, Equatable, Sendable {
-        case alert(text: String, fromEmail: Bool)
+        /// `sender`: the header or number the automation passed (`SMSSender`), when it passes one.
+        case alert(text: String, fromEmail: Bool, sender: String? = nil)
         case screenshot(lines: [String])
     }
 
@@ -266,7 +267,8 @@ struct PendingCapture: Codable, Equatable, Sendable {
     @discardableResult
     func log(in store: AppStore) -> String {
         switch kind {
-        case .alert(let text, let fromEmail): store.logAlert(text, via: fromEmail ? .email : .sms, received: received)
+        case .alert(let text, let fromEmail, let sender):
+            store.logAlert(text, via: fromEmail ? .email : .sms, received: received, sender: sender)
         case .screenshot(let lines): store.logScreenshot(lines: lines, received: received)
         }
     }

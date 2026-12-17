@@ -136,18 +136,21 @@ enum Capture {
 struct LogBankAlertIntent: AppIntent {
     static var title: LocalizedStringResource { "Log bank alert" }
     static var description: IntentDescription {
-        IntentDescription("The one for Message automations: reads each bank SMS and logs the payment, refund, salary or transfer in Veya Money. Set Message to Shortcut Input.")
+        IntentDescription("The one for Message automations: reads each bank SMS and logs the payment, refund, salary or transfer in Veya Money. Set Message to Shortcut Input, and Sender to its Sender.")
     }
     static var openAppWhenRun: Bool { false }
 
     @Parameter(title: "Message") var message: String
+    /// The automation's Sender ("VM-HDFCBK", or a phone number). Optional: automations made before it was asked
+    /// for pass only the message, and still work as they did.
+    @Parameter(title: "Sender") var sender: String?
     /// Only so an Email automation made for an older version is told apart and left out, not read as an SMS.
     @Parameter(title: "From an email", default: false) var fromEmail: Bool
 
     /// Reads as a sentence in Shortcuts, with Message as the blue slot to fill (Settings › Auto-logging's
     /// guide draws it this way).
     static var parameterSummary: some ParameterSummary {
-        Summary("Log \(\.$message) as a bank alert")
+        Summary("Log \(\.$message) from \(\.$sender) as a bank alert")
     }
 
     @MainActor
@@ -163,7 +166,9 @@ struct LogBankAlertIntent: AppIntent {
             Log.capture.debug("An SMS handed over isn't a payment: ignored")
             return .result(value: "Not a payment, so nothing was logged.")
         }
-        let result = await Capture.log(.alert(text: message, fromEmail: false))
+        // A promotional header (ends in P) is never a payment: stop before anything loads.
+        if SMSSender(sender) == .promotional { return .result(value: "A promotional message, so nothing was logged.") }
+        let result = await Capture.log(.alert(text: message, fromEmail: false, sender: sender))
         // Only what it could read keeps "gone quiet" away (an OTP doesn't; nor does an empty message). After
         // logging: the settings are loaded by then, and the session is fresh for sending the count.
         if unlocked { await CaptureLog.shared.arrived(.sms) }

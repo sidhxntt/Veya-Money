@@ -723,6 +723,11 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// Which of your accounts or cards the alert was about (`OwnAccount.id`, "hdfc-1234"), so switching one
     /// off in Accounts & sources leaves its rows out. Nil for rows from before, and when the alert named none.
     var accountID: String? = nil
+    /// From a message that may be made up (a person sent it, or it names an account that isn't yours at no
+    /// bank): waits in review with the reason in `note`, and nothing else is matched to it. Cleared once kept.
+    var doubtful: Bool? = nil
+    /// Still waiting for you to say whether it's real.
+    var inDoubt: Bool { doubtful == true && status == .review }
 
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.
