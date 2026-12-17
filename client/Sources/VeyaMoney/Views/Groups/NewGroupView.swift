@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Start a group: name and look, who's in it, and how it should work, with a live preview of
 /// the card at the top and the create button pinned at the bottom. People you've been in a group with are
@@ -14,6 +15,11 @@ struct NewGroupView: View {
     @State private var budgetText = ""
     @State private var search = ""
     @FocusState private var nameFocused: Bool
+    /// Moving over from Splitwise (R10): its CSV export, then which column is you.
+    @State private var importing = false
+    @State private var imported: SplitwiseExport?
+    @State private var importName = ""
+    @State private var importError: String?
 
     /// `with`: someone already picked (from the People list).
     init(with person: String? = nil) {
@@ -34,6 +40,7 @@ struct NewGroupView: View {
                 section("Name & look") { detailsCard }
                 section("People", trailing: members.isEmpty ? "" : "\(members.count) picked") { peopleCard }
                 section("How it works") { optionsCard }
+                splitwiseImport
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -43,6 +50,64 @@ struct NewGroupView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .almanacScreen("New group")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            readExport(result)
+        }
+        .confirmationDialog("Which one is you?", isPresented: Binding(get: { imported != nil }, set: { if !$0 { imported = nil } }),
+                            titleVisibility: .visible) {
+            ForEach(Array((imported?.names ?? []).enumerated()), id: \.offset) { index, who in
+                Button(who) { finishImport(me: index) }
+            }
+            Button("Cancel", role: .cancel) { imported = nil }
+        } message: {
+            Text("The people, expenses and balances come in as they are in Splitwise. Everyone else can claim their name from the invite link.")
+        }
+    }
+
+    // MARK: Splitwise
+
+    private var splitwiseImport: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { importing = true } label: {
+                Label("Import a group from Splitwise", systemImage: "square.and.arrow.down")
+                    .font(Almanac.font(15, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Capsule().fill(Theme.card))
+                    .sticker(Capsule())
+            }
+            .buttonStyle(.plain)
+            Text(importError ?? "In Splitwise, open the group, then Export as spreadsheet, and pick that file here.")
+                .font(Almanac.font(12, .medium))
+                .foregroundStyle(importError == nil ? Theme.subtle : Theme.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func readExport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            importError = "Couldn't read that file."
+            return
+        }
+        do {
+            imported = try SplitwiseExport.parse(text)
+            importError = nil
+            let file = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
+            importName = cleanName.isEmpty ? (file.isEmpty ? "From Splitwise" : file) : cleanName
+        } catch {
+            importError = "That doesn't look like a Splitwise export. Use Export as spreadsheet in the Splitwise group."
+        }
+    }
+
+    private func finishImport(me: Int) {
+        guard let export = imported else { return }
+        imported = nil
+        let id = store.importSplitwise(export, me: me, name: importName)
+        store.pop()
+        store.push(.group(id))
     }
 
     // MARK: Preview

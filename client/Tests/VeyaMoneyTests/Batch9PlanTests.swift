@@ -173,3 +173,50 @@ struct GroupRepeatTests {
         #expect(s.groupExpenses.first { $0.id == "rent" }?.repeatMonthly == nil)
     }
 }
+
+/// Moving over from Splitwise (R10).
+@MainActor
+struct SplitwiseImportTests {
+    private let csv = """
+    Date,Description,Category,Cost,Currency,Aarav Shah,Priya,Rohan
+    2026-10-02,"Dinner, Toit",Dining out,900.00,INR,600.00,-300.00,-300.00
+    2026-10-05,Cab,Taxi,301.00,INR,-100.33,200.67,-100.34
+    2026-10-08,Hotel in Paris,Hotel,100.00,EUR,50.00,-50.00,0.00
+    2026-10-09,Payment,Payment,300.00,INR,-300.00,0.00,300.00
+
+    2026-12-17,Total balance, , ,INR,200.00,-100.00,-100.00
+    """
+
+    @Test func readsTheExport() throws {
+        let export = try SplitwiseExport.parse(csv)
+        #expect(export.names == ["Aarav Shah", "Priya", "Rohan"])
+        #expect(export.rows.count == 3)
+        #expect(export.skipped == 1)
+        #expect(export.rows[0].title == "Dinner, Toit" && export.rows[0].nets == [600, -300, -300] && export.rows[0].cost == 900)
+        // Rounded to rupees and still adding up to zero.
+        #expect(export.rows[1].nets.reduce(0, +) == 0)
+        #expect(export.rows[2].isPayment)
+        #expect(throws: SplitwiseExport.Failure.notSplitwise) { try SplitwiseExport.parse("Name,Amount\nx,1") }
+    }
+
+    @Test func becomesAGroupWithTheSameBalances() throws {
+        let export = try SplitwiseExport.parse(csv)
+        let store = AppStore()
+        store.people = ["me": store.me]
+        let id = store.importSplitwise(export, me: 0, name: "Goa")
+        let group = try #require(store.groups[id])
+        #expect(group.members.count == 3)
+        #expect(Set(group.members.dropFirst().map { store.name($0) }) == ["Priya", "Rohan"])
+        let expenses = store.groupExpenses.filter { $0.groupID == id }
+        #expect(expenses.count == 2)
+        #expect(store.settlements.filter { $0.groupID == id }.count == 1)
+        // Splitwise's balance: you're owed ₹200, Priya and Rohan owe ₹100 each.
+        let nets = store.nets(id)
+        #expect(nets["me"] == 200)
+        #expect(group.members.dropFirst().allSatisfy { nets[$0] == -100 })
+        let dinner = try #require(expenses.first { $0.title == "Dinner, Toit" })
+        #expect(dinner.category == .food && dinner.paidBy == "me" && dinner.splits.values.reduce(0, +) == dinner.amount)
+        // History, not this month's spending.
+        #expect(store.txns.isEmpty)
+    }
+}
