@@ -68,11 +68,15 @@ describe('extras', () => {
     const pulled = await api().get('/v1/sync/pull').set(s.auth).expect(200);
     const row = pulled.body.changes.find((c: { entity: string }) => c.entity === 'picture');
     expect(row.data).toMatchObject(picture);
-    // Money stays whole paise; a rate can't be silly.
-    await api().post('/v1/sync/push').set(s.auth)
-      .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data: { holdings: { gold: { amount: 10.5 } } } }] }).expect(400);
-    await api().post('/v1/sync/push').set(s.auth)
-      .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data: { loans: { a: { amount: 100, rate: 400 } } } }] }).expect(400);
+    // Money stays whole paise; a rate can't be silly. Each is turned down on its own (C12), and the kept copy
+    // stays as it was.
+    for (const data of [{ holdings: { gold: { amount: 10.5 } } }, { loans: { a: { amount: 100, rate: 400 } } }]) {
+      const res = await api().post('/v1/sync/push').set(s.auth)
+        .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data }] }).expect(200);
+      expect(res.body.rejected).toEqual([expect.objectContaining({ entity: 'picture', id: 'me' })]);
+    }
+    const after = await api().get('/v1/sync/pull').set(s.auth).expect(200);
+    expect(after.body.changes.find((c: { entity: string }) => c.entity === 'picture').data).toMatchObject(picture);
     // Someone else never sees it.
     const other = await signIn();
     const theirs = await api().get('/v1/sync/pull').set(other.auth).expect(200);
