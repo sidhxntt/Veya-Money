@@ -462,9 +462,25 @@ private struct ActivityTab: View {
         var id: Int { ordinal }
     }
 
+    /// Search and filters (R7): words or an amount, one person, one category.
+    @State private var query = ""
+    @State private var person: String?
+    @State private var category: Category?
+    @State private var filtering = false
+
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty || person != nil || category != nil }
+
     var body: some View {
         let days = timeline
-        if days.isEmpty {
+        let hasExpenses = store.groupExpenses.contains { $0.groupID == group.id }
+        if hasExpenses { searchBar }
+        if days.isEmpty && searching {
+            Text("Nothing matches. Try a name, a person or an amount.")
+                .font(Almanac.font(14)).foregroundStyle(Theme.subtle)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+        } else if days.isEmpty {
             RichEmptyState(
                 animation: "EmptyGroupExpenses", tint: Theme.obYellow, title: "No expenses yet",
                 message: "Add the first one. Who paid and who owes what shows up here, day by day.",
@@ -502,12 +518,59 @@ private struct ActivityTab: View {
         }
     }
 
+    private var searchBar: some View {
+        let used = Category.allCases.filter { c in store.groupExpenses.contains { $0.groupID == group.id && $0.category == c } }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.subtle)
+                TextField("Search expenses, people or ₹", text: $query)
+                    .font(Almanac.font(15))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.subtle) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                }
+                Button { withAnimation(.snappy) { filtering.toggle() } } label: {
+                    Image(systemName: person != nil || category != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 18)).foregroundStyle(Theme.ink)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Filter by person or category")
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+            .sticker(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if filtering {
+                Text("Person").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                FlowLayout {
+                    ChipButton(label: "Anyone", selected: person == nil) { person = nil }
+                    ForEach(group.members, id: \.self) { id in
+                        ChipButton(label: id == "me" ? "You" : store.name(id), selected: person == id) { person = person == id ? nil : id }
+                    }
+                }
+                Text("Category").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                FlowLayout {
+                    ChipButton(label: "All", selected: category == nil) { category = nil }
+                    ForEach(used, id: \.self) { c in
+                        ChipButton(label: c.label, selected: category == c) { category = category == c ? nil : c }
+                    }
+                }
+            }
+        }
+    }
+
     private var timeline: [Day] {
         var byDay: [Int: [Item]] = [:]
-        for e in store.groupExpenses where e.groupID == group.id {
+        for e in store.groupExpenses where e.groupID == group.id
+            && (!searching || store.groupExpenseMatches(e, query: query, person: person, category: category)) {
             byDay[store.ordinal(e), default: []].append(.expense(e))
         }
-        for s in store.settlements where s.groupID == group.id && !s.note.hasPrefix("pair:") {
+        // While searching, only expenses show.
+        for s in store.settlements where s.groupID == group.id && !s.note.hasPrefix("pair:") && !searching {
             byDay[store.ordinal(day: s.day, monthsAgo: s.monthsAgo), default: []].append(.settlement(s))
         }
         return byDay.keys.sorted(by: >).map { ordinal in
@@ -1973,11 +2036,16 @@ private struct GroupSettingsTab: View {
                 shareRow("tablecells", "Export expenses", "Every expense as a spreadsheet file (CSV)")
             }
             .buttonStyle(.plain)
+            RowDivider()
+            Button { store.sheet = .groupHistory(group.id) } label: {
+                shareRow("clock.arrow.circlepath", "History and recently deleted", "Who added, changed or deleted what. Bring back a deleted expense for 30 days")
+            }
+            .buttonStyle(.plain)
         }
 
         VStack(spacing: 8) {
             Button {
-                store.ask("Delete \(group.name)?", "Your share of its expenses stays on Home as personal spending. This can't be undone.", action: "Delete group") {
+                store.ask("Delete \(group.name)?", "It goes for everyone in it. Your share of its expenses stays on Home as personal spending. You can bring it back for 30 days (Groups › Recently deleted).", action: "Delete group") {
                     store.deleteGroup(group.id)
                 }
             } label: {

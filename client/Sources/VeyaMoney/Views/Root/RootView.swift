@@ -276,6 +276,8 @@ struct SheetHost: View {
         case .refund(let id): RefundSheet(expenseID: id)
         case .income(let id): IncomeSheet(incomeID: id).environment(\.till, true)
         case .emi(let id): EMISheet(emiID: id).environment(\.till, true)
+        case .groupHistory(let id): GroupHistorySheet(groupID: id)
+        case .deletedGroups: DeletedGroupsSheet()
         }
     }
 }

@@ -51,6 +51,8 @@ final class SyncEngine {
     @ObservationIgnored private var sentGroups: [String: SentGroup] = [:]
     /// Each group's member row id for each person in it ("me" is you).
     @ObservationIgnored private var memberIDs: [String: [String: String]] = [:]
+    /// Your member row in a group, to tell your own changes in its history.
+    func myMemberID(in groupID: String) -> String? { memberIDs[groupID]?["me"] }
 
     @ObservationIgnored private var watching = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?

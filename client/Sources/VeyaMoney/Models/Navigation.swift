@@ -133,6 +133,10 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case income(String?)
     /// Add (nil) or edit an EMI.
     case emi(String?)
+    /// A group's history and its recently deleted expenses.
+    case groupHistory(String)
+    /// Groups you deleted in the last 30 days.
+    case deletedGroups
 
     var id: String {
         switch self {
@@ -153,6 +157,8 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .refund(let id): return "refund-\(id)"
         case .income(let id): return "income-\(id ?? "new")"
         case .emi(let id): return "emi-\(id ?? "new")"
+        case .groupHistory(let id): return "history-\(id)"
+        case .deletedGroups: return "deleted-groups"
         }
     }
 }

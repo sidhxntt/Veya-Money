@@ -101,3 +101,30 @@ struct GroupSearchTests {
         #expect(match(cab, "", nil, nil))
     }
 }
+
+/// A group's history and recently deleted items, as the server sends them (R5, R6).
+@MainActor
+struct GroupHistoryTests {
+    @Test func eventsReadAsLines() {
+        let line = { (kind: String, payload: [String: Any]) in AppStore.eventLine(kind: kind, payload: payload, actor: "Sam", amount: { "₹\($0)" }) }
+        #expect(line("expense.added", ["title": "Wi-Fi", "amount": 120_000]) == "Sam added Wi-Fi · ₹1200")
+        #expect(line("expense.edited", ["title": "Wi-Fi", "amount": 150_000]) == "Sam edited Wi-Fi · ₹1500")
+        #expect(line("expense.deleted", ["title": "Wi-Fi"]) == "Sam deleted Wi-Fi")
+        #expect(line("expense.restored", ["title": "Wi-Fi"]) == "Sam brought back Wi-Fi")
+        #expect(line("settlement.added", ["from": "Rahul", "to": "Priya", "amount": 50_000]) == "Sam recorded Rahul paying Priya · ₹500")
+        #expect(line("member.joined", ["name": "Tara"]) == "Tara joined")
+        #expect(line("something.new", [:]) == nil)
+    }
+
+    @Test func deletedItemsAreRead() {
+        let items = SyncEngine.deletedItems([
+            ["id": "e1", "title": "Wi-Fi", "amount": 120_000, "deletedAt": "2026-12-10T10:00:00.000Z"],
+            ["id": "g1", "name": "Flat", "total": 900_000],
+            ["title": "no id"],
+        ])
+        #expect(items.map(\.id) == ["e1", "g1"])
+        #expect(items.map(\.title) == ["Wi-Fi", "Flat"])
+        #expect(items.map(\.amount) == [1_200, 9_000])
+        #expect(items[0].deletedAt != nil)
+    }
+}

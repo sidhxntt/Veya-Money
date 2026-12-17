@@ -155,6 +155,10 @@ struct GroupsHomeView: View {
                 IconCircleButton(systemName: "arrow.left.arrow.right", label: "Across all groups") {
                     store.push(.acrossGroups)
                 }
+                // Groups you deleted in the last 30 days, to bring back (R5).
+                IconCircleButton(systemName: "clock.arrow.circlepath", label: "Recently deleted groups") {
+                    store.sheet = .deletedGroups
+                }
             }
             .environment(\.till, false)
             .padding(.trailing, 20)

@@ -157,6 +157,7 @@ struct GroupExpenseDetailView: View {
                             }
                         }
                     }
+                    ExpenseHistoryCard(groupID: expense.groupID, expenseID: expense.id, version: expense)
                 } else {
                     EmptyState(systemImage: "trash", title: "Deleted", message: "This expense no longer exists.")
                 }
