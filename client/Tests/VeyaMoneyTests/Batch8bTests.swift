@@ -212,6 +212,52 @@ struct Batch8bTests {
         #expect(rest.note.contains("What was it for"))
     }
 
+    // MARK: K7, N4
+
+    /// K7: a second card SMS at the same shop, a different amount, within three days: the first amount is replaced.
+    @Test func k7CardFinalAmountReplacesTheFirst() throws {
+        let store = makeStore()
+        store.logAlert("Rs 1,000.00 spent on HDFC Bank Credit Card XX1234 at TOIT BREWPUB on \(day()). Avl limit Rs 50,000", via: .sms)
+        let second = "Rs 1,150.00 spent on HDFC Bank Credit Card XX1234 at TOIT BREWPUB on \(day()). Avl limit Rs 48,850"
+        store.logAlert(second, via: .sms)
+        #expect(store.txns.count == 1)
+        let row = try #require(store.txns.first)
+        #expect(row.total == 1_150)
+        #expect(row.note.contains("Final amount"))
+        store.logAlert(second, via: .sms)
+        #expect(store.txns.count == 1)
+        store.logAlert("Rs 400.00 spent on HDFC Bank Credit Card XX1234 at BLUE TOKAI on \(day()). Avl limit Rs 48,450", via: .sms)
+        #expect(store.txns.count == 2)
+    }
+
+    /// N4: a card hold is kept out of review until the charge comes and takes its place; with no charge in three
+    /// days it's asked about; a release removes it.
+    @Test func n4CardHoldIsAPendingRow() throws {
+        let store = makeStore()
+        store.logAlert("Rs 5,000.00 blocked on your HDFC Bank Credit Card XX1234 at TAJ HOTELS on \(day()) as pre-auth", via: .sms)
+        let hold = try #require(store.txns.first)
+        #expect(hold.heldAt != nil)
+        #expect(store.reviewTxns.isEmpty)
+        #expect(store.reviewSpend.amount == 0)
+        store.logAlert("Rs 6,200.00 spent on HDFC Bank Credit Card XX1234 at TAJ HOTELS on \(day()). Avl limit Rs 40,000", via: .sms)
+        #expect(store.txns.count == 1)
+        #expect(store.txns.first?.total == 6_200)
+        #expect(store.txns.first?.heldAt == nil)
+        #expect(store.reviewTxns.count == 1)
+
+        // No charge after four days: asked.
+        var old = row("h2", "Uber", 800, daysAgo: 4, status: .review)
+        old.heldAt = Date().addingTimeInterval(-4 * 86_400).timeIntervalSince1970
+        store.txns.append(old)
+        #expect(store.reviewTxns.contains { $0.id == "h2" })
+
+        let other = makeStore()
+        other.logAlert("Rs 2,000.00 blocked on your HDFC Bank Credit Card XX1234 at INDIAN OIL on \(day()) as pre-auth", via: .sms)
+        #expect(other.txns.count == 1)
+        other.logAlert("The hold of Rs 2,000.00 on your HDFC Bank Credit Card XX1234 has been released", via: .sms)
+        #expect(other.txns.isEmpty)
+    }
+
     // MARK: I22, I24, I25
 
     /// I22: ATM cash counts as spent when it's taken out; cash spends typed later move part of it to their category

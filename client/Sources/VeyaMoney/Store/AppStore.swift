@@ -588,12 +588,12 @@ final class AppStore {
     var totalSpend: Int { categorySpend.values.reduce(0, +) }
 
     var reviewTxns: [Txn] {
-        txns.filter { $0.status == .review }.sorted { $0.sortKey > $1.sortKey }
+        txns.filter { $0.status == .review && !$0.heldQuietly() }.sorted { $0.sortKey > $1.sortKey }
     }
 
     /// This month's payments still waiting in To review: not in the month's total until you decide.
     var reviewSpend: (count: Int, amount: Int) {
-        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) }
+        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) && !$0.heldQuietly() }
         return (waiting.count, waiting.reduce(0) { $0 + $1.total })
     }
 

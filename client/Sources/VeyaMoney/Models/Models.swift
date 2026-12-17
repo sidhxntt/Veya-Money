@@ -734,8 +734,15 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// A "not logged" row the balance check offered: the moment its window started (`AppStore.moment`). A
     /// payment SMS that arrives late, dated in that window, takes its amount off this row.
     var gapFrom: Int? = nil
+    /// A card hold (a hotel, fuel, a cab), not charged yet: when it came, in seconds since 1970. The charge's SMS
+    /// takes its place; with none after three days, it's asked about in review (edge case N4).
+    var heldAt: Double? = nil
     /// Still waiting for you to say whether it's real.
     var inDoubt: Bool { doubtful == true && status == .review }
+    /// A hold younger than three days: kept out of review until the charge has had time to come.
+    func heldQuietly(now: Date = Date()) -> Bool {
+        heldAt.map { now.timeIntervalSince1970 - $0 < 3 * 86_400 } ?? false
+    }
 
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.

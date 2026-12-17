@@ -275,6 +275,27 @@ enum AlertParser {
         return money.rupees
     }
 
+    /// The words of a card hold, as they stand in for "spent" when reading what the hold is for.
+    static let holdWords = #"\b(?:blocked|held|on\s+hold|pre-?auth(?:ori[sz]ation)?|authori[sz]ation\s+hold)\b"#
+
+    /// A card hold ("Rs 5,000 blocked on your Card XX1234 at TAJ HOTELS"): the payment it may become, or nil. A
+    /// release isn't one.
+    static func cardHold(in text: String, ownDigits: OwnAccounts = [:], sender: SMSSender? = nil) -> ParsedAlert? {
+        let lower = text.lowercased()
+        guard matches(holdWords, lower), !matches(#"\breleased\b|\bunblocked\b|\breversed\b|\bfailed\b"#, lower) else { return nil }
+        let spent = text.replacingOccurrences(of: holdWords, with: "spent", options: [.regularExpression, .caseInsensitive])
+        guard var alert = parse(spent, ownDigits: ownDigits, sender: sender), alert.direction == .debit else { return nil }
+        alert.raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return alert
+    }
+
+    /// A hold let go ("the hold of Rs 5,000 on your card has been released"): its amount.
+    static func holdRelease(in text: String) -> Int? {
+        let lower = text.lowercased()
+        guard matches(#"\bhold\b|\bblock(?:ed)?\b|pre-?auth"#, lower), matches(#"\breleased\b|\bunblocked\b"#, lower) else { return nil }
+        return amounts(in: text)?.rupees
+    }
+
     /// The loan account an EMI SMS names ("EMI for Loan A/c XX4321", "loan account no. 123456784321"): its last
     /// four digits.
     static func loanDigits(in text: String) -> String? {

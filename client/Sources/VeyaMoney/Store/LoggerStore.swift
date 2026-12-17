@@ -131,6 +131,15 @@ extension AppStore {
         if from == .promotional { return "A promotional message, so nothing was logged." }
         guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from) else {
             if from?.isPerson != true, learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
+            // A card hold: kept aside until the charge comes (N4).
+            if from?.isPerson != true, let hold = AlertParser.cardHold(in: text, ownDigits: accountDigits, sender: from) {
+                return logHold(hold, received: received)
+            }
+            if from?.isPerson != true, let released = AlertParser.holdRelease(in: text),
+               let index = txns.firstIndex(where: { $0.heldAt != nil && $0.total == released }) {
+                txns.remove(at: index)
+                return say("The \(inr(released)) hold was released · nothing was charged")
+            }
             // A Re 1 check that refunds the Re 1 a mandate check took: the two cancel out.
             if from?.isPerson != true, let rupees = AlertParser.testCredit(in: text) {
                 let at = placement(of: ParsedAlert(direction: .credit, amount: rupees, name: "", raw: text), source: "Bank SMS", channel: channel)
@@ -229,6 +238,9 @@ extension AppStore {
             return confirmByAlert(existing, alert: alert, source: source)
         }
         let when = placement(of: alert, source: source, channel: channel)
+        if let replaced = finalAmount(alert, hash: hash, day: Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)) {
+            return replaced
+        }
         if let paired = pairOtherSide(alert, hash: hash, when: when) { return paired }
         if alert.direction == .credit, let cancelled = cancelCheckCharge(amount: alert.amount, hash: hash,
                                                                       day: Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)) {
@@ -752,6 +764,45 @@ extension AppStore {
             txns[index].note = "Returned by the bank"
         }
         return say("\(title) \(inr(alert.amount)) came back from the bank · no longer counted")
+    }
+
+    /// N4: a card hold, as a row kept out of review for three days: the charge's SMS takes its place (`finalAmount`).
+    private func logHold(_ alert: ParsedAlert, received: Date?) -> String {
+        let hash = Txn.alertHash(alert.raw)
+        if txns.contains(where: { $0.rawHash == hash || $0.rawText == alert.raw || $0.pairedHash == hash }) { return say("Already noted") }
+        if doubt(about: alert) == nil { learnAccount(from: alert) }
+        let when = placement(of: alert, source: "Bank SMS", channel: .sms)
+        let bank = alert.account.flatMap { $0.isBank ? $0.shortName : nil }
+        var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount,
+                    category: ruleFor(alert.name, counterparty: alert.counterparty)?.category ?? MerchantNames.category(for: alert.name) ?? .other,
+                    source: bank.map { "\($0) SMS" } ?? "Bank SMS", day: when.day, minute: when.minute, status: .review,
+                    monthsAgo: when.monthsAgo, rawText: alert.raw)
+        t.accountID = ownAccountID(for: alert)
+        t.heldAt = (received ?? Date()).timeIntervalSince1970
+        t.note = "Held on your card, not charged yet. The charge replaces it when it comes; if none does in three days, it asks you."
+        txns.insert(t, at: 0)
+        return say("\(inr(alert.amount)) held at \(alert.name) · logged when it's charged")
+    }
+
+    /// K7, N4: a card charge at the same shop, on the same card, up to three days after a hold or an earlier SMS for a
+    /// different amount (a tip, fuel filled, a hotel's final bill): it's the final amount of that one payment.
+    private func finalAmount(_ alert: ParsedAlert, hash: String, day: Int) -> String? {
+        guard alert.direction == .debit, alert.amount > 0, !Ledger.isGeneric(alert.name), let account = ownAccountID(for: alert) else { return nil }
+        let card = alert.instrument == .creditCard || alert.instrument == .debitCard || alert.instrument == .prepaid
+        guard let index = txns.firstIndex(where: { t in
+            t.kind == .expense && t.accountID == account && t.pairedHash == nil && t.groupExpenseID == nil && t.parts.isEmpty
+                && (t.heldAt != nil || (card && t.fromAlert && t.total != alert.amount))
+                && (0...3).contains(day - dayNumber(t)) && MerchantNames.sameMerchant(t.title, alert.name)
+        }) else { return nil }
+        let first = txns[index].total
+        let held = txns[index].heldAt != nil
+        txns[index].total = alert.amount
+        txns[index].share = alert.amount
+        txns[index].pairedHash = hash
+        txns[index].heldAt = nil
+        txns[index].note = held ? "Charged \(inr(alert.amount)) after a hold of \(inr(first))"
+                                : "Final amount from your card: \(inr(alert.amount)). The first SMS said \(inr(first))"
+        return say("\(txns[index].title) · final amount \(inr(alert.amount))" + (first == alert.amount ? "" : " (was \(inr(first)))"))
     }
 
     /// L10: a ₹1 or ₹2 charge to check a mandate or card (AutoPay, e-NACH), refunded within three days: the charge
