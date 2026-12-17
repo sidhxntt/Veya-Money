@@ -110,12 +110,51 @@ extension AppStore {
 
     // MARK: - Automatic capture
 
-    /// Logs a bank alert you copied.
+    /// Logs a bank alert you copied, or several copied at once (payments from before you had the app).
     func logClipboardAlert() {
         if let text = UIPasteboard.general.string, !text.isEmpty {
-            logAlert(text, via: .paste)
+            if Self.splitAlerts(text).count > 1 { logPastedAlerts(text) } else { logAlert(text, via: .paste) }
         } else {
             showToast("Copy a bank SMS first")
+        }
+    }
+
+    /// Several bank SMS pasted together (A24): each is logged as if pasted on its own, on its own date, and one
+    /// summary is shown. Returns how many were added and how many weren't payments (or were already there).
+    @discardableResult
+    func logPastedAlerts(_ text: String) -> (added: Int, skipped: Int) {
+        let before = txns.count
+        var skipped = 0
+        Self.holdingToasts = true
+        for message in Self.splitAlerts(text) {
+            let count = txns.count
+            logAlert(message, via: .paste)
+            if txns.count == count { skipped += 1 }
+        }
+        Self.holdingToasts = false
+        let added = max(0, txns.count - before)
+        let review = txns.prefix(added).filter { $0.status == .review }.count
+        var line = added == 0 ? "No new payments in what you pasted" : "\(added) payment\(added == 1 ? "" : "s") added"
+        if review > 0 { line += " · \(review) to review" }
+        if skipped > 0, added > 0 { line += " · \(skipped) skipped" }
+        showToast(line)
+        return (added, skipped)
+    }
+
+    /// Pasted text cut into separate bank messages: by blank lines, and a block by its lines when more than one
+    /// of them reads as a payment on its own (or the block doesn't, and a line does). An SMS that wraps over
+    /// lines stays whole.
+    nonisolated static func splitAlerts(_ text: String) -> [String] {
+        let trimmed = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let blocks = text.components(separatedBy: .newlines)
+            .split { trimmed($0).isEmpty }
+            .map { trimmed($0.joined(separator: "\n")) }
+            .filter { !$0.isEmpty }
+        return blocks.flatMap { block -> [String] in
+            let lines = block.components(separatedBy: .newlines).map(trimmed).filter { !$0.isEmpty }
+            guard lines.count > 1 else { return [block] }
+            let payments = lines.filter { AlertParser.parse($0) != nil }.count
+            return payments >= 2 || (payments >= 1 && AlertParser.parse(block) == nil) ? lines : [block]
         }
     }
 
@@ -201,10 +240,28 @@ extension AppStore {
     private func ingestAlert(_ alert: ParsedAlert, source: String, channel: AlertChannel?, received: Date?) -> String {
         var alert = alert
         if alert.date == nil, let received { alert.date = received }
+        // A bank SMS as it arrives (not one pasted or imported from earlier).
+        let live = channel.map { $0 == .sms } ?? (Ledger.channel(of: source) == .sms)
+        let arrival = received ?? Date()
+        let oneDay: TimeInterval = 86_400
+        // A date in figures read day-first ("03/04") that's days away from when the SMS came, where month-first
+        // would be about then: an international alert written month-first. When it came is the better date.
+        if live, alert.dateSwappable, let read = alert.date, abs(read.timeIntervalSince(arrival)) > 2 * oneDay,
+           let swapped = Ledger.swapDayAndMonth(read), abs(swapped.timeIntervalSince(arrival)) <= 2 * oneDay {
+            alert.date = arrival
+        }
+        // An SMS that says the payment was more than about 35 days before it came: it waits in review with a note,
+        // where you'll see it, instead of landing months back.
+        let stale = live && alert.date.map { arrival.timeIntervalSince($0) > 35 * oneDay } == true
         // Anyone can text a made-up alert. From a person, or naming an account that isn't yours at no bank, it
         // waits in review and teaches nothing: no account, balance, bill tick, income or split.
         let doubt = doubt(about: alert)
+        // An account or card the app hasn't seen, when it already knows yours: maybe a parent's account on your
+        // number, a spouse's add-on card or the last owner of a recycled number (B17). Asked once, on its first payment.
+        let hadAccounts = !accountDigits.list.isEmpty
+        let knewDigits = alert.lastFour.map { accountDigits.account(nil, digits: $0) != nil } ?? true
         if doubt == nil { learnAccount(from: alert) }
+        let newAccount = hadAccounts && !knewDigits && ownAccountID(for: alert) != nil
         let hash = Txn.alertHash(alert.raw)
 
         // A payment you deleted stays deleted when the same alert comes again.
@@ -221,6 +278,8 @@ extension AppStore {
         if let existing = duplicate(of: alert, source: source, channel: channel) {
             return confirmByAlert(existing, alert: alert, source: source)
         }
+        // A cheque that came back unpaid undoes the row it was logged as, found by its number; it's never a payment.
+        if alert.chequeReturned { return chequeReturned(alert, hash: hash) }
         let when = placement(of: alert, source: source, channel: channel)
         if let paired = pairOtherSide(alert, hash: hash, when: when) { return paired }
         if (alert.isReturned || alert.isATM), alert.direction == .credit, let cancelled = cancelReturned(alert, hash: hash, when: when) {
@@ -230,6 +289,12 @@ extension AppStore {
         var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount, category: .other, source: source,
                     day: when.day, minute: when.minute, status: .review, monthsAgo: when.monthsAgo, rawText: alert.raw)
         t.accountID = ownAccountID(for: alert)
+        // Another payment with word for word the same SMS (A13): its own fingerprint, so neither is taken for the
+        // other here or when two iPhones' copies are merged (`SyncEngine.twins`).
+        if txns.contains(where: { $0.rawText == alert.raw || $0.rawHash == hash }) {
+            let taken = Set(txns.compactMap { $0.rawHash ?? $0.rawText.map(Txn.alertHash) })
+            t.rawHash = Ledger.repeatHashes(alert.raw).first { !taken.contains($0) }
+        }
         let thisMonth = when.monthsAgo == 0
         if let code = alert.currency {
             let foreign = Currency.format(alert.foreignAmount ?? 0, code: code)
@@ -250,13 +315,47 @@ extension AppStore {
             t.excludeReason = Ledger.cardBillReason
             t.status = .logged
             t.arriving = Ledger.isCardSide(alert)
+            // It comes off the card's amount due (its other side, paired below, doesn't again).
+            if !stale { payOffDue(alert, when: alert.date ?? arrival) }
         } else if alert.direction == .debit {
             autoSplitGroup = fillMoneyOut(&t, alert)
         } else {
             fillMoneyIn(&t, alert, thisMonth: thisMonth)
         }
+        // The cheque's number stays on the row (the message itself doesn't sync), so a return can find it.
+        if let cheque = alert.cheque, !t.title.contains(cheque), t.note.isEmpty { t.note = "Cheque \(cheque)" }
+        if stale {
+            t.status = .review
+            autoSplitGroup = nil
+            let said = alert.date.map { $0.formatted(.dateTime.day().month(.abbreviated).year()) } ?? "an earlier date"
+            t.note = [t.note, "The SMS says this happened on \(said), more than a month before it came. Check the date."]
+                .filter { !$0.isEmpty }.joined(separator: ". ")
+        }
+        if newAccount, let digits = alert.lastFour {
+            t.status = .review
+            autoSplitGroup = nil
+            let name = t.accountID.flatMap { ownAccount(id: $0)?.name } ?? "\u{2022}\u{2022}\(digits)"
+            t.note = [t.note, "First payment from \(name). Is it yours? Keep it if it is. If it\u{2019}s someone else\u{2019}s, turn it off in Accounts & sources."]
+                .filter { !$0.isEmpty }.joined(separator: ". ")
+        }
+        // An amount the server won't take waits in review, saying why, and isn't saved until it's fixed.
+        if t.tooBigToSave {
+            t.status = .review
+            autoSplitGroup = nil
+            t.note = [t.note, Txn.tooBigNote].filter { !$0.isEmpty }.joined(separator: ". ")
+        }
         txns.insert(t, at: 0)
         if Ledger.channel(of: source) == .sms { AlertPrints.remember(t.id, alert.raw, sender: alert.sender?.header) }
+        // The bank's charge in the same SMS ("Rs 10,000 withdrawn. Charges Rs 23.60"): its own row, so spending and
+        // the balance both see it.
+        if let charge = alert.charge, alert.direction == .debit, !alert.isFee, !stale {
+            var fee = Txn(id: nextID("a"), title: "\(alert.account?.shortName ?? "Bank") charges", total: charge, share: charge, category: .bills,
+                          source: source, day: when.day, minute: when.minute, status: .logged, monthsAgo: when.monthsAgo)
+            fee.rawHash = Txn.alertHash(alert.raw + "#charge")
+            fee.accountID = t.accountID
+            fee.note = "Charged with \(t.title) \(inr(t.total))"
+            txns.insert(fee, at: 0)
+        }
 
         if alert.isInvestment, alert.direction == .debit, t.notSpending {
             let linked = recordSaving(t.id, sweep: alert.raw.lowercased().contains("sweep"))
@@ -264,7 +363,7 @@ extension AppStore {
         }
         if t.kind == .expense, !t.notSpending { recategoriseRefunds(for: t) }
         // A bill, EMI, subscription or monthly entry being paid: tick it off instead of asking.
-        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, let linked = linkRecurring(t.id, emi: alert.isEMI) {
+        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, !stale, !newAccount, !t.tooBigToSave, let linked = linkRecurring(t.id, emi: alert.isEMI) {
             return say(linked)
         }
         if let autoSplitGroup, groups[autoSplitGroup] != nil {
@@ -289,7 +388,9 @@ extension AppStore {
                 : "\(t.title) \(inr(t.total)) logged"
         }
         showToast(message)
-        if t.status == .review, settings.notifyReview {
+        if Self.holdingToasts {
+            // Pasted with others: the summary says it.
+        } else if t.status == .review, settings.notifyReview {
             pushReview(t.id, message)
         } else if t.kind == .income, settings.notifyIncome {
             Notifications.shared.post(t.id, title: "Money in", body: message, link: "veyamoney://months")
@@ -329,6 +430,12 @@ extension AppStore {
                 t.arriving = false
                 t.title = Ledger.isGeneric(alert.name) ? "Wallet top-up" : "\(alert.name) wallet top-up"
             }
+        } else if alert.isTax {
+            // Tax taken at source: tax paid, not spending, and nothing to decide.
+            t.category = .bills
+            t.notSpending = true
+            t.excludeReason = "Tax deducted"
+            t.status = .logged
         } else if alert.isInvestment {
             t.notSpending = true
             t.excludeReason = "Saved or invested"
@@ -352,7 +459,7 @@ extension AppStore {
             lent[index].done = true
         } else {
             let rule = ruleFor(alert.name, counterparty: alert.counterparty)
-            t.category = rule?.category ?? MerchantNames.category(for: alert.name) ?? .other
+            t.category = rule?.category ?? categoryFromHistory(alert.name, amount: alert.amount) ?? MerchantNames.category(for: alert.name) ?? .other
             // Paying a friend from your groups might be settling up with them (see Review).
             t.personID = person(matching: alert)
             // On a trip, payments during it probably belong to it: suggest the trip unless a rule says otherwise.
@@ -363,6 +470,19 @@ extension AppStore {
             }
         }
         return nil
+    }
+
+    /// What you've filed this merchant's payments under before, by the one closest in amount (H7): one shop, many
+    /// kinds of spend (Amazon at ₹149 is Prime, at ₹2,000 shopping). Nil when there's no history to go on.
+    func categoryFromHistory(_ name: String, amount: Int) -> Category? {
+        guard amount > 0, !Ledger.isGeneric(name) else { return nil }
+        let past = txns.filter { t in
+            t.kind == .expense && t.status == .logged && t.parts.isEmpty && t.category != .other && t.total > 0
+                && MerchantNames.sameMerchant(t.title, name)
+        }
+        guard !past.isEmpty else { return nil }
+        let ratio = { (t: Txn) -> Double in abs(log(Double(t.total) / Double(amount))) }
+        return past.min { ratio($0) < ratio($1) }?.category
     }
 
     /// Money coming in: income, a refund, your own money moving, or money that only looks like income
@@ -500,6 +620,21 @@ extension AppStore {
         return say("\(t.title) \(inr(t.total)) added to review: check it\u{2019}s real")
     }
 
+    /// The server skipped one record of a save as not valid and kept the rest. A payment waits in review saying why;
+    /// it stays on this iPhone until it's changed. Anything else is only said.
+    func heldBack(entity: String, id: String, reason: String) {
+        if entity == "txn", let t = txn(id) {
+            let why = "Your account couldn\u{2019}t save this (\(reason)). Check it: until it\u{2019}s changed, it stays on this iPhone only."
+            updateTxn(id) {
+                $0.status = .review
+                if !$0.note.contains(why) { $0.note = [$0.note, why].filter { !$0.isEmpty }.joined(separator: ". ") }
+            }
+            showToast("\(t.title) \(inr(t.total)) wasn\u{2019}t saved to your account. It\u{2019}s in review")
+        } else {
+            showToast("One change wasn\u{2019}t saved to your account (\(reason))")
+        }
+    }
+
     /// Shows a toast and hands the same line back, for Shortcuts.
     private func say(_ message: String) -> String {
         showToast(message)
@@ -545,10 +680,20 @@ extension AppStore {
         // row the balance check offered (a late payment SMS comes off it instead: `absorbIntoGap`).
         let txns = self.txns.filter { !$0.inDoubt && !($0.gapFrom != nil && $0.status == .review) }
         let hash = Txn.alertHash(alert.raw)
-        if let same = txns.first(where: { $0.rawText == alert.raw || $0.rawHash == hash || $0.pairedHash == hash }) { return same }
-        guard alert.amount > 0 else { return nil }
         let when = placement(of: alert, source: source, channel: channel)
         let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
+        if let same = txns.first(where: { $0.rawText == alert.raw || $0.rawHash == hash || $0.pairedHash == hash }) {
+            // Word for word the same SMS, with nothing in it that tells two payments apart (no reference, time or
+            // balance): a repeat only when it came within two minutes of the last one. Later, it's another payment
+            // (two teas at the same stall). Pasted again, or the other side of a pair, it's always the same one.
+            let live = channel.map { $0 == .sms } ?? (Ledger.channel(of: source) == .sms)
+            guard live, same.pairedHash != hash, Ledger.indistinct(alert) else { return same }
+            let hashes = Set(Ledger.repeatHashes(alert.raw))
+            let latest = txns.filter { $0.rawText == alert.raw || $0.rawHash.map(hashes.contains) == true }
+                .max { (dayNumber($0), $0.minute) < (dayNumber($1), $1.minute) } ?? same
+            if abs((dayNumber(latest) - day) * 1440 + latest.minute - when.minute) <= 2 { return latest }
+        }
+        guard alert.amount > 0 else { return nil }
         let moneyIn = alert.direction == .credit
         let via = Ledger.channel(of: source)
 
@@ -681,6 +826,32 @@ extension AppStore {
             txns[index].note = "Returned by the bank"
         }
         return say("\(title) \(inr(alert.amount)) came back from the bank · no longer counted")
+    }
+
+    /// A cheque that bounced: the row it was logged as (by its number, in the message, the title or the note) stops
+    /// counting. With none, nothing was logged for it (a cheque still clearing isn't), and nothing is added.
+    private func chequeReturned(_ alert: ParsedAlert, hash: String) -> String {
+        let number = alert.cheque
+        let index = number.flatMap { number in
+            txns.firstIndex { t in
+                t.pairedHash == nil && !t.inDoubt && t.kind != .transfer
+                    && ((t.rawText?.contains(number) ?? false) || t.title.contains(number) || t.note.contains(number))
+            }
+        }
+        guard let index else {
+            return say("Cheque \(number.map { "\($0) " } ?? "")came back unpaid. Nothing was logged for it, so nothing changes")
+        }
+        txns[index].pairedHash = hash
+        txns[index].status = .logged
+        if txns[index].kind == .expense {
+            txns[index].notSpending = true
+            txns[index].excludeReason = "Cheque returned"
+        } else {
+            // Money in that never arrived: not income any more.
+            txns[index].kind = .transfer
+            txns[index].note = "The cheque came back unpaid. Not income"
+        }
+        return say("\(txns[index].title) \(inr(txns[index].total)): the cheque came back unpaid · no longer counted")
     }
 
     /// The purchase a refund or chargeback gives money back on: the same shop, or else the same amount, up to
@@ -1097,6 +1268,31 @@ enum Ledger {
         let sameDay = parts.year == today.year && parts.month == today.month && parts.day == today.day
         return Placement(day: parts.day ?? 1, monthsAgo: anchor - month, minute: clock ?? (sameDay ? nowMinute : 720),
                          exact: clock != nil)
+    }
+
+    /// An SMS with nothing in it that tells one payment from another of the same amount: no reference or other long
+    /// number, no time and no balance. The same words again can be a second, real payment.
+    static func indistinct(_ alert: ParsedAlert) -> Bool {
+        alert.balance == nil && AlertPrint.reference(in: alert.raw) == nil
+            && !AlertParser.matches(#"(?<![\d:])\d{1,2}:\d{2}|\d{6,}"#, alert.raw)
+    }
+
+    /// The fingerprints a message's rows can have: its own, then one for each further payment with the same words.
+    static func repeatHashes(_ raw: String) -> [String] {
+        [Txn.alertHash(raw)] + (2...20).map { Txn.alertHash(raw + "#\($0)") }
+    }
+
+    /// The same date and time with its day and month swapped (3 April → 4 March), read in India time. Nil when the
+    /// swap isn't a date (the 13th has no 13th month).
+    static func swapDayAndMonth(_ date: Date) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = india
+        var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        guard let day = parts.day, let month = parts.month, day <= 12 else { return nil }
+        parts.day = month
+        parts.month = day
+        guard let swapped = calendar.date(from: parts), calendar.component(.day, from: swapped) == month else { return nil }
+        return swapped
     }
 
     /// Days since 1970 for a day in a month index (year × 12 + month − 1), so dates in different months

@@ -592,6 +592,18 @@ private struct AccountRowView: View {
             .tint(Ember.toneColor)
             .padding(.vertical, 15)
             .frame(minHeight: 68)
+            .contentShape(Rectangle())
+            .contextMenu {
+                // A card renewed or replaced with new digits: its payments move to the new one (F7).
+                ForEach(store.replacements(for: row.id)) { newer in
+                    Button("Replaced by \(newer.name)", systemImage: "arrow.triangle.merge") {
+                        store.retireAccount(row.id, into: newer.id)
+                    }
+                }
+                Button(row.kind.isCard ? "Remove card" : "Remove account", systemImage: "trash", role: .destructive) {
+                    store.retireAccount(row.id)
+                }
+            }
         } else {
             details
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -673,7 +685,7 @@ struct SourcesSettingsView: View {
                         if row.id != rows.last?.id { RowDivider() }
                     }
                 }
-                NoteRow(text: "Learnt from your own alerts. Balances and card limits are as the latest alert gave them. Turn one off to leave it out, like a spouse\u{2019}s add-on card.")
+                NoteRow(text: "Learnt from your own alerts. Balances and card limits are as the latest alert gave them. Turn one off to leave it out, like a spouse\u{2019}s add-on card. Got a new card? Press and hold the old one to merge it into the new one, or remove it.")
                     .padding(.horizontal, 4)
                     .padding(.top, -22)
             }

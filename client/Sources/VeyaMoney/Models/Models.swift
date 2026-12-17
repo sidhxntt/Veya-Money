@@ -732,6 +732,13 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// Still waiting for you to say whether it's real.
     var inDoubt: Bool { doubtful == true && status == .review }
 
+    /// The most one amount can be for your account to save it (₹10 crore, `server/src/lib/validate.ts`).
+    static let saveLimit = 100_000_000
+    /// Too big for the server to take (a misread, or a real amount above ₹10 crore): it stays on this iPhone,
+    /// held back from saving, until the amount is fixed.
+    var tooBigToSave: Bool { total > Self.saveLimit || share > Self.saveLimit || parts.contains { $0.amount > Self.saveLimit } }
+    static let tooBigNote = "More than \u{20B9}10 crore, which is more than your account can save. Check the amount: until it\u{2019}s fixed, this stays on this iPhone only."
+
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.
     var sourceLabel: String { source == "Bank" ? "Bank transfer" : source }
@@ -814,6 +821,9 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool
     /// Log matching payments straight away instead of asking in To review.
     var autoConfirm: Bool = false
+    /// The UPI ID it was learnt from ("rahulk@okicici"), lowercased. A payment that names a UPI ID matches only
+    /// this one, so two payees with the same name keep their own categories. Nil: by name alone.
+    var upi: String? = nil
 }
 
 // MARK: - Settings
