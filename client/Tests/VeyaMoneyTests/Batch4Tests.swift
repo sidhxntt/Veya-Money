@@ -54,7 +54,8 @@ struct Batch4Tests {
     @Test func i2SameAmountOnTwoOwnAccounts() throws {
         let store = makeStore(hdfc, sbi)
         store.logAlert("Rs 7,500.00 debited from A/c XX0937 via IMPS. -HDFC Bank", via: .sms, received: at(9))
-        #expect(store.txns.first?.status == .review)
+        // Counted as personal and in To review (P1) until its other side arrives.
+        #expect(store.txns.first?.waitingForReview == true)
         store.logAlert("Rs 7,500.00 credited to A/c XX5555 via IMPS. -SBI", via: .sms, received: at(9, 20))
         #expect(store.txns.count == 1)
         let row = try #require(store.txns.first)
@@ -90,7 +91,7 @@ struct Batch4Tests {
         store.keepPersonal(stranger.id)
         store.logAlert("Rs 700.00 debited from A/c XX0937 to A/c XX8888 via IMPS. -HDFC Bank", via: .sms, received: at(17))
         #expect(store.txns.first?.ask == nil)
-        #expect(store.txns.first?.status == .review)
+        #expect(store.txns.first?.waitingForReview == true)
     }
 
     // MARK: I3. One side recognised

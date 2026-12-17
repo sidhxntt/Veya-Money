@@ -539,10 +539,18 @@ struct LedgerTests {
 
     @Test func k1ReviewWaitingIsShownWithTheMonth() {
         let store = makeStore()
+        // A plain payment counts in the month as soon as it's logged (edge case P1); nothing is left uncounted.
         store.ingest(debit(450, "Swiggy", "Rs 450 debited from A/c XX0937 to VPA swiggy@icici. -HDFC"), source: "HDFC SMS")
-        #expect(store.totalSpend == 0)
+        #expect(store.totalSpend == 450)
+        #expect(store.reviewTxns.count == 1)
+        #expect(store.reviewSpend.count == 0)
+        // A payment from a message that may not be real still waits, uncounted, and the month says so.
+        store.ingest(debit(300, "Payment", "Rs 300 debited from A/c XX4444. Not you? Call 98") {
+            $0.sender = SMSSender("+919812345678")
+        }, source: "Bank SMS")
+        #expect(store.totalSpend == 450)
         #expect(store.reviewSpend.count == 1)
-        #expect(store.reviewSpend.amount == 450)
+        #expect(store.reviewSpend.amount == 300)
     }
 
     @Test func k2CategoryPickedInReviewIsRemembered() {

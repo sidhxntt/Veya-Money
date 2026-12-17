@@ -744,14 +744,24 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// Digits the alert named for the other side ("to A/c XX5555"), so the other side of your own transfer can
     /// be found and that account learnt. Parsed from the SMS, which stays on the phone.
     var otherDigits: String? = nil
-    /// The payment's UPI reference, RRN or UTR. The same one on a debit and a credit of yours is a transfer.
-    var reference: String? = nil
     /// The question this row asks in To review (`ReviewAsk`), as its raw value so an unknown one reads as none.
     var ask: String? = nil
+    /// The other side as the SMS wrote it ("q81234567@ybl", "NEFT-PIXEL LABS PVT LTD"), the account digits it
+    /// named, and its UPI reference, RRN or UTR (the same one on a debit and a credit of yours is a transfer).
+    /// Review learns from these, so they're kept on the row: the SMS text never leaves this iPhone and is gone
+    /// after a reload (edge cases P2, J2, I4).
+    var counterparty: String? = nil
+    var digits: String? = nil
+    var reference: String? = nil
+    /// A plain payment: logged and counted as personal from the moment it came in, and still in To review until
+    /// you look at it (edge case P1). Review can still change it.
+    var toReview: Bool? = nil
     /// Still waiting for you to say whether it's real.
     var inDoubt: Bool { doubtful == true && status == .review }
     /// The question it asks in To review, while it waits there.
     var reviewAsk: ReviewAsk? { status == .review ? ask.flatMap(ReviewAsk.init) : nil }
+    /// In To review: waiting for a decision (not counted yet), or counted and not looked at yet.
+    var waitingForReview: Bool { status == .review || toReview == true }
 
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.
@@ -835,6 +845,14 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool
     /// Log matching payments straight away instead of asking in To review.
     var autoConfirm: Bool = false
+    /// A name you gave a payee the SMS doesn't name well (`PayeeKey`): matching payments are called this.
+    /// For a UPI ID, `match` is the ID. A gateway (`gateway`) also needs the same `amount`; a payment with no
+    /// name at all needs the same account (`digits`), `amount`, and a `day` of the month within a few days.
+    var name: String? = nil
+    var gateway: String? = nil
+    var digits: String? = nil
+    var amount: Int? = nil
+    var day: Int? = nil
 }
 
 // MARK: - Settings

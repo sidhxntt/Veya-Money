@@ -5,6 +5,9 @@ import SwiftUI
 struct TransactionDetailView: View {
     @Environment(AppStore.self) private var store
     let txnID: String
+    /// "Name this payee", for a payment the SMS didn't name well.
+    @State private var naming = false
+    @State private var payeeName = ""
 
     private static let excludeReasons = ["Reimbursed by work", "Not mine", "Investment", "Card bill"]
 
@@ -19,7 +22,14 @@ struct TransactionDetailView: View {
                 .padding(16)
             }
         }
-        .tillScreen(store.txn(txnID)?.status == .review ? "Needs review" : "Transaction")
+        .tillScreen(store.txn(txnID)?.waitingForReview == true ? "Needs review" : "Transaction")
+        .alert("Name this payee", isPresented: $naming) {
+            TextField("Who was paid", text: $payeeName)
+            Button("Save") { store.namePayee(txnID, as: payeeName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your bank's message doesn't say who this was. Name it once and the next payment like it gets the name too.")
+        }
     }
 
     @ViewBuilder
@@ -133,6 +143,17 @@ struct TransactionDetailView: View {
                             store.sheet = .reportSMS(SMSReportDraft(text: raw))
                         }
                     }
+                } else if let parts = store.savedParts(of: txn) {
+                    // The message stays on the iPhone that read it; what it said about the payment is kept here.
+                    FormCard(title: "What your bank said") {
+                        Text(parts)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Till.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .textSelection(.enabled)
+                    }
                 }
 
                 actions(txn, group: group)
@@ -150,7 +171,15 @@ struct TransactionDetailView: View {
         let isExpense = txn.kind == .expense
         let settleUp = txn.kind == .received || txn.kind == .paidBack
         FormCard {
-            if txn.status == .review {
+            if store.canNamePayee(txn) {
+                let named = store.payeeRule(for: store.payeeKey(of: txn))?.name
+                ActionRow(label: named == nil ? "Name this payee" : "Rename this payee") {
+                    payeeName = named ?? ""
+                    naming = true
+                }
+                RowDivider()
+            }
+            if txn.waitingForReview {
                 if isExpense {
                     ActionRow(label: "Keep as personal") {
                         store.keepPersonal(txn.id)
@@ -299,7 +328,7 @@ struct TransactionDetailView: View {
         case .expense:
             if groupName != nil { return "Your share of \(store.inr(txn.total))" }
             if txn.notSpending { return "\(txn.excludeReason ?? "Bill payment") · not counted" }
-            return txn.status == .review ? "Waiting for review" : "Personal expense"
+            return txn.status == .review ? "Waiting for review" : txn.toReview == true ? "Personal expense · in To review" : "Personal expense"
         }
     }
 

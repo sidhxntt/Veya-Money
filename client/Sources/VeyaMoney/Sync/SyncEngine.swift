@@ -883,7 +883,7 @@ final class SyncEngine {
         }
         var dropped: Set<String> = []
         for rows in byMessage.values where rows.count > 1 {
-            let rank = { (t: Txn) -> (Int, Int, String) in (t.groupExpenseID == nil ? 1 : 0, t.status == .review ? 1 : 0, t.id) }
+            let rank = { (t: Txn) -> (Int, Int, String) in (t.groupExpenseID == nil ? 1 : 0, t.waitingForReview ? 1 : 0, t.id) }
             let ranked = rows.sorted { rank($0) < rank($1) }
             var kept: [Txn] = []
             for row in ranked {
