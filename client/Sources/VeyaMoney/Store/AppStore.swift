@@ -667,8 +667,12 @@ final class AppStore {
 
     /// A toast at the top of the screen (see `Toasts`). Its colour comes from the words unless given.
     func showToast(_ message: String, tone: Toast.Tone? = nil) {
+        guard !Self.holdingToasts else { return }
         Toasts.shared.say(message, tone: tone)
     }
+
+    /// While several pasted alerts are logged together, each one's own toast and notification wait for one summary.
+    static var holdingToasts = false
 
     // MARK: - IDs
 
@@ -724,12 +728,19 @@ final class AppStore {
         if case .upi? = key { opaque = true } else { opaque = false }
         let match = Ledger.isGeneric(t.title) || opaque ? counterparty : t.title
         guard MerchantNames.key(match).count >= 3 else { return }
-        if let index = rules.firstIndex(where: { MerchantNames.key($0.match) == MerchantNames.key(match) }) {
+        // Paid to a UPI ID: the rule is that payee's, not everyone with the same name (H9).
+        let upi = Self.upiKey(counterparty)
+        if let index = rules.firstIndex(where: { rule in
+            if let upi { return rule.upi == upi }
+            return rule.upi == nil && MerchantNames.key(rule.match) == MerchantNames.key(match)
+        }) {
             rules[index].category = category
             rules[index].enabled = true
         } else {
             // First, so it wins over a broader rule that also matches.
-            rules.insert(Rule(id: nextID("ru"), match: match, category: category, groupID: nil, enabled: true), at: 0)
+            var rule = Rule(id: nextID("ru"), match: match, category: category, groupID: nil, enabled: true)
+            rule.upi = upi
+            rules.insert(rule, at: 0)
         }
         showToast("\(Ledger.isGeneric(t.title) ? match : t.title) will be \(category.label) from now on")
     }
@@ -871,11 +882,22 @@ final class AppStore {
     /// The first switched-on rule for a payment: by its name, or by the UPI ID or account the alert gave
     /// when the bank only says "Payment".
     func ruleFor(_ title: String, counterparty: String = "") -> Rule? {
-        rules.first { rule in
+        let upi = Self.upiKey(counterparty)
+        // A rule learnt from this very UPI ID first; one learnt from another UPI ID is another payee with the
+        // same name, so it doesn't apply to a payment that names a UPI ID (H9).
+        if let upi, let own = rules.first(where: { $0.enabled && $0.upi == upi && $0.gateway == nil && $0.digits == nil }) { return own }
+        return rules.first { rule in
             // A payee rule matched by gateway or account and amount (`PayeeKey`) isn't a name to match.
-            rule.enabled && rule.gateway == nil && rule.digits == nil && (MerchantNames.ruleMatches(rule.match, title)
-                || (!counterparty.isEmpty && MerchantNames.ruleMatches(rule.match, counterparty)))
+            guard rule.enabled, rule.gateway == nil, rule.digits == nil, rule.upi == nil || upi == nil else { return false }
+            return MerchantNames.ruleMatches(rule.match, title)
+                || (!counterparty.isEmpty && MerchantNames.ruleMatches(rule.match, counterparty))
         }
+    }
+
+    /// A counterparty's UPI ID, lowercased, when it is one.
+    nonisolated static func upiKey(_ counterparty: String) -> String? {
+        let trimmed = counterparty.trimmingCharacters(in: .whitespaces).lowercased()
+        return AlertParser.upiIDs(in: trimmed).first == trimmed && !trimmed.isEmpty ? trimmed : nil
     }
 
     // MARK: - Group actions

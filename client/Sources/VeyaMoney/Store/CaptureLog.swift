@@ -73,6 +73,9 @@ final class CaptureLog {
         let first = message.map { Self.firstTime(Txn.alertHash($0), counted: &counted, now: now.timeIntervalSince1970) } ?? true
         UserDefaults.standard.set(counted, forKey: Self.countedKey)
         if first {
+            // Your own rhythm: the last few arrivals, one per message, for how long a silence is unusual.
+            arrivals[way.key] = Array(((arrivals[way.key] ?? []) + [now.timeIntervalSince1970]).suffix(Self.rhythmCount))
+            UserDefaults.standard.set(arrivals, forKey: Self.arrivalsKey)
             var unsent = UserDefaults.standard.dictionary(forKey: Self.unsentKey) as? [String: Int] ?? [:]
             unsent[way.key, default: 0] += 1
             UserDefaults.standard.set(unsent, forKey: Self.unsentKey)
@@ -100,13 +103,34 @@ final class CaptureLog {
     /// Switched on and working once, but nothing that way for longer than its wait: the date it last came.
     /// An iOS update may have switched the automation off; or there just haven't been any payments.
     func quietSince(_ way: AutoLogState.Way, _ settings: AppSettings, now: Date = .now) -> Date? {
-        Self.quietSince(way, settings, last: lastArrived(way), now: now)
+        Self.quietSince(way, settings, last: lastArrived(way), now: now, arrivals: arrivals[way.key] ?? [])
     }
 
-    nonisolated static func quietSince(_ way: AutoLogState.Way, _ settings: AppSettings, last: Date?, now: Date) -> Date? {
-        guard way.isOn(settings), let wait = way.quietAfter, let last, now.timeIntervalSince(last) >= wait else { return nil }
+    nonisolated static func quietSince(_ way: AutoLogState.Way, _ settings: AppSettings, last: Date?, now: Date,
+                                       arrivals: [Double] = []) -> Date? {
+        guard way.isOn(settings), let wait = wait(way, arrivals: arrivals), let last, now.timeIntervalSince(last) >= wait else { return nil }
         return last
     }
+
+    /// How long nothing can come this way before it's unusual for you: three times your usual gap between bank
+    /// SMS (the middle one of your recent gaps), between two days and the week it is for someone the app doesn't
+    /// know yet. Someone who pays daily hears in two or three days, not seven.
+    nonisolated static func wait(_ way: AutoLogState.Way, arrivals: [Double]) -> TimeInterval? {
+        guard let longest = way.quietAfter else { return nil }
+        let times = arrivals.sorted()
+        let gaps = zip(times.dropFirst(), times).map { $0 - $1 }.filter { $0 > 0 }.sorted()
+        guard gaps.count >= minimumGaps else { return longest }
+        let usual: TimeInterval = gaps[gaps.count / 2]
+        let shortest: TimeInterval = 2 * 86_400
+        return min(longest, max(shortest, 3 * usual))
+    }
+
+    /// Fewer gaps than this and the week stands: too little to know your rhythm.
+    nonisolated static let minimumGaps = 5
+    private static let arrivalsKey = "captureArrivals"
+    private static let rhythmCount = 21
+    /// When each way's last few messages came (`Way.key` → seconds since 1970), oldest first.
+    private(set) var arrivals: [String: [Double]] = UserDefaults.standard.dictionary(forKey: CaptureLog.arrivalsKey) as? [String: [Double]] ?? [:]
 
     /// The ways that have gone quiet, SMS first.
     func quiet(_ settings: AppSettings, now: Date = .now) -> [AutoLogState.Way] {
@@ -204,8 +228,8 @@ final class CaptureLog {
         let id = "capture-quiet-\(way.key)"
         center.removePendingNotificationRequests(withIdentifiers: [id])
         let allowed = UserDefaults.standard.object(forKey: Self.nudgeKey) as? Bool ?? true
-        guard allowed, APIClient.shared.isSignedIn, way.isOn(settings), let wait = way.quietAfter, let text = way.nudge,
-              let last = lastArrived(way) else { return }
+        guard allowed, APIClient.shared.isSignedIn, way.isOn(settings), let wait = Self.wait(way, arrivals: arrivals[way.key] ?? []),
+              let text = way.nudge(after: wait), let last = lastArrived(way) else { return }
         let left = last.addingTimeInterval(wait).timeIntervalSince(now)
         guard left > 60 else { return }
         let content = UNMutableNotificationContent()
@@ -269,18 +293,22 @@ enum AutoLogState: Equatable, Sendable {
             }
         }
 
-        /// How long nothing can come this way before it counts as gone quiet: a week for bank SMS (most people
-        /// pay something most days).
+        /// The longest nothing can come this way before it counts as gone quiet: a week for bank SMS (most people
+        /// pay something most days). Shorter for someone who pays more often (`CaptureLog.wait`).
         var quietAfter: TimeInterval? {
             switch self {
             case .sms: return 7 * 86_400
             }
         }
 
-        /// The notification when it's gone quiet.
-        var nudge: (title: String, body: String)? {
+        /// The notification when it's gone quiet, after `wait` with nothing.
+        func nudge(after wait: TimeInterval) -> (title: String, body: String)? {
             switch self {
-            case .sms: return ("No bank SMS logged this week", "If you've paid since, your Shortcuts automation may have stopped. Tap to check it.")
+            case .sms:
+                let days = Int((wait / 86_400).rounded())
+                let title = days >= 7 ? "No bank SMS logged this week" : "No bank SMS logged for \(days) days"
+                let body = "If you\u{2019}ve paid since, your Shortcuts automation may have stopped. Tap to check it."
+                return (title, days >= 7 ? body : "That\u{2019}s longer than usual for you. " + body)
             }
         }
 

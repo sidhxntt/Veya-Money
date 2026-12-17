@@ -76,12 +76,46 @@ extension AppStore {
 
     // MARK: - Linking a payment
 
+    /// A payment dated last month that's read now (paid at 23:58 on the 31st, the SMS read after midnight): it
+    /// ticks off last month's bill or EMI, not this month's, which is still to come (E5). Only one that last month
+    /// has no payment for yet.
+    private func linkLastMonth(_ t: Txn, emi isEMI: Bool) -> String? {
+        let paidLastMonth = { (billID: String) in self.txns.contains { $0.monthsAgo == 1 && $0.billID == billID } }
+        if let bill = bills.first(where: { sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) && !paidLastMonth($0.id) }) {
+            updateTxn(t.id) {
+                $0.billID = bill.id
+                $0.title = bill.name
+                $0.category = bill.category
+                $0.status = .logged
+                $0.notSpending = bill.notSpending
+                if bill.notSpending { $0.excludeReason = "Bill payment" }
+            }
+            return "\(bill.name) paid for last month · ticked off there"
+        }
+        let emis = planner.emis.indices.filter { !paidLastMonth("emi-\(planner.emis[$0].id)") }
+        if let index = emis.first(where: { sameThing(planner.emis[$0].name, t.title) && closeAmount(t.total, planner.emis[$0].amount) })
+            ?? (isEMI ? emis.first(where: { Ledger.close(t.total, planner.emis[$0].amount, percent: 2) }) : nil) {
+            let emi = planner.emis[index]
+            // One fewer to go; this month's stays to be paid.
+            planner.emis[index].monthsLeft = max(0, emi.monthsLeft - 1)
+            updateTxn(t.id) {
+                $0.billID = "emi-\(emi.id)"
+                $0.title = "\(emi.name) EMI"
+                $0.category = .bills
+                $0.status = .logged
+            }
+            return "\(emi.name) EMI paid for last month · \(planner.emis[index].monthsLeft) to go"
+        }
+        return nil
+    }
+
     /// If a new payment is a bill, EMI, subscription or monthly entry, ticks it off and links them.
     /// Returns a line for the toast, or nil when nothing matched. `emi`: the bank called it an EMI, so
     /// an unpaid EMI of almost the same amount (within 2%) is it, whatever name the bank wrote.
     func linkRecurring(_ id: String, emi isEMI: Bool = false) -> String? {
-        guard let t = txn(id), t.kind == .expense, t.groupID == nil, t.billID == nil, t.recurringID == nil,
-              t.monthsAgo == 0 else { return nil }
+        guard let t = txn(id), t.kind == .expense, t.groupID == nil, t.billID == nil, t.recurringID == nil else { return nil }
+        if t.monthsAgo == 1 { return linkLastMonth(t, emi: isEMI) }
+        guard t.monthsAgo == 0 else { return nil }
 
         if let index = bills.firstIndex(where: { !$0.paid && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) }) {
             let bill = bills[index]

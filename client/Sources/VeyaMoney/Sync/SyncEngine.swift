@@ -63,6 +63,9 @@ final class SyncEngine {
     private(set) var lostConnection = false
     /// Records the server has that this version can't read ("settings/me"). Never saved over.
     @ObservationIgnored private var unreadable: Set<String> = []
+    /// Records the server turned down ("txn/a12" → its fingerprint then, and why), so they aren't sent again
+    /// unchanged. They stay on this iPhone, held back, like a payment too big to save (`Txn.tooBigToSave`).
+    @ObservationIgnored private var refused: [String: (fingerprint: Data?, reason: String)] = [:]
     /// The version of each record ("entity/id") and group expense the server last told us about, sent with a
     /// change so one made meanwhile on another phone comes back as a conflict instead of being overwritten.
     @ObservationIgnored private var recordVersions: [String: Int] = [:]
@@ -339,6 +342,7 @@ final class SyncEngine {
         pendingOverlay = [:]
         OfflineCache.clear()
         sentRecords = [:]
+        refused = [:]
         sentMe = nil
         sentGroups = [:]
         memberIDs = [:]
@@ -510,7 +514,13 @@ final class SyncEngine {
         var people: [String: Person] = ["me": store.me]
         for person in list("person", Person.self) { people[person.id] = person }
 
-        let txns = list("txn", Txn.self)
+        var txns = list("txn", Txn.self)
+        // Payments held back from saving (too big, or turned down) aren't on the server: this iPhone's copy stays.
+        let held = store.txns.filter { heldBack("txn/\($0.id)", $0) }
+        if !held.isEmpty {
+            let heldIDs = Set(held.map(\.id))
+            txns = txns.filter { !heldIDs.contains($0.id) } + held
+        }
         let twins = Self.twins(in: txns)
         store.refill(\.txns, txns.filter { !twins.contains($0.id) }.sorted { ($0.monthsAgo, -$0.sortKey) < ($1.monthsAgo, -$1.sortKey) })
         store.refill(\.bills, list("bill", Bill.self) { MonthRoll.bill($0, passed: $1) })
@@ -639,6 +649,8 @@ final class SyncEngine {
         sentRecords = personalRecords().mapValues { Wire.fingerprint($0.data) }
         // A twin left out above is still on the server: the next save deletes it there.
         for id in twins { sentRecords["txn/\(id)"] = Data() }
+        // Held back: never sent, so the offline copy keeps them with the changes still to go.
+        for t in held { sentRecords["txn/\(t.id)"] = Data() }
         sentMe = Wire.fingerprint(meDoc())
         sentGroups = groupWires().mapValues(Self.fingerprints)
         loaded = true
@@ -705,7 +717,7 @@ final class SyncEngine {
     /// Sends the changes left over from the last time the app was open offline. The server keeps the latest
     /// of each; one it turns down is dropped (the reload that follows shows the server's copy).
     private func pushPending() async throws {
-        let changes = Array(pendingOverlay.values)
+        let changes = pendingOverlay.filter { key, change in !Self.tooBig(change["data"]) && refused[key] == nil }.map(\.value)
         for start in stride(from: 0, to: changes.count, by: 500) {
             do {
                 try await api.send("POST", "/v1/sync/push", ["changes": Array(changes[start..<min(start + 500, changes.count)])])
@@ -950,11 +962,26 @@ final class SyncEngine {
 
     /// Whether the store holds anything the server hasn't got yet.
     private func hasUnsentChanges() -> Bool {
-        let readable = { (key: String) in !self.unreadable.contains(key) }
+        let readable = { (key: String) in !self.unreadable.contains(key) && !self.heldBack(key) }
         let records = personalRecords().filter { readable($0.key) }.mapValues { Wire.fingerprint($0.data) }
         return records != sentRecords.filter { readable($0.key) }
             || Wire.fingerprint(meDoc()) != sentMe
             || groupWires().mapValues(Self.fingerprints) != sentGroups
+    }
+
+    /// A record that stays on this iPhone instead of being sent: a payment too big for the server, or one the server
+    /// turned down and that hasn't changed since (`fingerprint`, when known).
+    private func heldBack(_ key: String, _ txn: Txn? = nil, fingerprint: Data? = nil) -> Bool {
+        if let refusal = refused[key], fingerprint == nil || refusal.fingerprint == fingerprint { return true }
+        guard key.hasPrefix("txn/") else { return false }
+        return (txn ?? store.txn(String(key.dropFirst(4))))?.tooBigToSave == true
+    }
+
+    /// A record's data (in paise) with an amount above what the server takes.
+    nonisolated static func tooBig(_ data: Any?) -> Bool {
+        guard let row = data as? [String: Any] else { return false }
+        let limit = Txn.saveLimit * 100
+        return ["total", "share", "amount"].contains { (row[$0] as? Int).map { $0 > limit } ?? false }
     }
 
     private static func fingerprints(_ wire: GroupWire) -> SentGroup {
@@ -979,7 +1006,8 @@ final class SyncEngine {
             var copy = txn
             copy.receipt = nil  // Photos go through /v1/uploads, not the record.
             // The message itself never leaves the phone; its hash is enough to spot it again.
-            copy.rawHash = copy.rawText.map { hashOf($0) } ?? copy.rawHash
+            // A row given its own fingerprint (a second payment with the same words, A13) keeps it.
+            copy.rawHash = copy.rawHash ?? copy.rawText.map { hashOf($0) }
             copy.rawText = nil
             put("txn", txn.id, Wire.object(copy))
         }
@@ -1028,6 +1056,8 @@ final class SyncEngine {
         for (key, record) in current where !unreadable.contains(key) {
             let fingerprint = Wire.fingerprint(record.data)
             prints[key] = fingerprint
+            // Held back (too big to save, or turned down as it is): stays on this iPhone until it's changed.
+            if heldBack(key, fingerprint: fingerprint) { continue }
             if sentRecords[key] != fingerprint {
                 var body: JSON = ["entity": record.entity, "id": record.id, "op": "upsert", "data": record.data]
                 if let version = recordVersions[key] { body["baseVersion"] = version }
@@ -1071,14 +1101,28 @@ final class SyncEngine {
         for row in reply["conflicts"] as? [JSON] ?? [] {
             if let entity = row["entity"] as? String, let id = row["id"] as? String { conflicted.insert("\(entity)/\(id)") }
         }
+        // Records the server skipped as not valid (it applies the rest): held back here, saying why.
+        var turnedDown: Set<String> = []
+        for row in reply["rejected"] as? [JSON] ?? [] {
+            guard let entity = row["entity"] as? String, let id = row["id"] as? String else { continue }
+            let key = "\(entity)/\(id)"
+            turnedDown.insert(key)
+            let reason = row["reason"] as? String ?? "not valid"
+            let fingerprint = batch.first { $0.key == key }?.fingerprint
+            let new = refused[key] == nil
+            refused[key] = (fingerprint, reason)
+            Log.sync.notice("Server turned down \(key, privacy: .public): \(reason, privacy: .public)")
+            if new { store.heldBack(entity: entity, id: id, reason: reason) }
+        }
         for row in reply["applied"] as? [JSON] ?? [] {
             if let entity = row["entity"] as? String, let id = row["id"] as? String, let version = row["version"] as? Int {
                 recordVersions["\(entity)/\(id)"] = version
             }
         }
-        for change in batch where !conflicted.contains(change.key) {
+        for change in batch where !conflicted.contains(change.key) && !turnedDown.contains(change.key) {
             sentRecords[change.key] = change.fingerprint
             pendingOverlay[change.key] = nil
+            refused[change.key] = nil
         }
         if !conflicted.isEmpty {
             Log.sync.notice("\(conflicted.count, privacy: .public) changed on another device: \(conflicted.sorted().joined(separator: ", "), privacy: .public)")

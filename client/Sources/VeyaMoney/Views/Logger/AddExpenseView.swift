@@ -473,6 +473,15 @@ struct AddExpenseView: View {
     }
 
     private func pasteAlert() {
+        // Several alerts copied at once (payments from before the app): all of them are logged.
+        if let text = UIPasteboard.general.string, AppStore.splitAlerts(text).count > 1 {
+            let result = store.logPastedAlerts(text)
+            withAnimation(.snappy) {
+                fillMessage = result.added == 0 ? "No new payments in what you copied."
+                    : "\(result.added) payment\(result.added == 1 ? "" : "s") from what you copied added to your Logger."
+            }
+            return
+        }
         guard let text = UIPasteboard.general.string, let alert = AlertParser.parse(text, ownUPI: store.settings.upi, ownDigits: store.accountDigits) else {
             let copied = UIPasteboard.general.string ?? ""
             // Something from a bank (it names one, or an account) that couldn't be read: it can be sent, if you choose.
@@ -499,7 +508,8 @@ struct AddExpenseView: View {
             method = .bank
         } else {
             kind = .expense
-            if let guess = store.ruleFor(alert.name)?.category ?? MerchantNames.category(for: alert.name) { category = guess }
+            if let guess = store.ruleFor(alert.name, counterparty: alert.counterparty)?.category
+                ?? store.categoryFromHistory(alert.name, amount: alert.amount) ?? MerchantNames.category(for: alert.name) { category = guess }
             method = .upi
         }
     }
