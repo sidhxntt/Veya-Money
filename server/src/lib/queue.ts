@@ -15,6 +15,14 @@ export interface PushJob {
   topic?: 'Groups' | 'Bills';
 }
 
+/**
+ * What a push may say in the logs: its ids and kind, never its title or body (they name people, groups and
+ * amounts).
+ */
+export function pushLog(job: PushJob) {
+  return { users: job.userIds, topic: job.topic ?? null, collapseId: job.collapseId ?? null };
+}
+
 export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup', magazine: 'magazine' } as const;
 
 export const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: null }) : null;
@@ -37,7 +45,7 @@ const JOB_OPTIONS = { removeOnComplete: 1000, removeOnFail: 1000, attempts: 3, b
 export async function enqueuePush(job: PushJob): Promise<void> {
   if (job.userIds.length === 0) return;
   if (!pushQueue) {
-    logger.debug({ job }, 'push skipped (no Redis)');
+    logger.debug(pushLog(job), 'push skipped (no Redis)');
     return;
   }
   await pushQueue.add('send', job, JOB_OPTIONS);
