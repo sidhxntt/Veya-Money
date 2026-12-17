@@ -242,8 +242,14 @@ struct AddGroupExpenseView: View {
                 date = store.todayDate
                 included = Set(members.filter(present))
                 for m in members { values[m] = "" }
-                // Start on the group's default split.
-                if let preset = group.flatMap({ SplitMode(rawValue: $0.defaultSplit.rawValue) }) { mode = preset }
+                // Start on the group's default split, with its remembered numbers (a couple at 60/40).
+                if let preset = group.flatMap({ SplitMode(rawValue: $0.defaultSplit.rawValue) }) {
+                    if let kept = group.flatMap({ store.defaultSplitValues($0.id, members: members) }) {
+                        if preset != mode { skipModeReset = true }
+                        values = kept
+                    }
+                    mode = preset
+                }
             }
         }
         .onChange(of: mode) { _, newMode in
@@ -1196,6 +1202,10 @@ struct AddGroupExpenseView: View {
             draft.foreignAmount = entered
         }
         draft.reimbursed = reimbursed
+        // A split by percent or shares, the group's default kind, becomes the group's default numbers.
+        if let kind = SplitDefault(rawValue: mode.rawValue) {
+            store.rememberDefaultSplit(group.id, kind: kind, values: values.compactMapValues { Int($0) })
+        }
         if let expenseID {
             store.updateGroupExpense(expenseID, draft: draft)
         } else {

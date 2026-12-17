@@ -15,6 +15,27 @@ extension AppStore {
         showToast(muted ? "Muted \(name)" : "Notifications on for \(name)")
     }
 
+    // MARK: The default split's numbers (R13)
+
+    /// Remembers the percentages or shares of a split as the group's default, when the group's default split is that
+    /// kind. Only numbers above zero for people in the group are kept.
+    func rememberDefaultSplit(_ groupID: String, kind: SplitDefault, values: [String: Int]) {
+        guard let group = groups[groupID], group.defaultSplit == kind, kind == .percent || kind == .shares else { return }
+        let kept = values.filter { $0.value > 0 && group.members.contains($0.key) }
+        guard !kept.isEmpty, kept != group.defaultValues else { return }
+        if kind == .percent, kept.values.reduce(0, +) != 100 { return }
+        updateGroup(groupID) { $0.defaultValues = kept }
+    }
+
+    /// The default split's numbers to start a new expense with, as text for each member. Nil when none are kept.
+    func defaultSplitValues(_ groupID: String, members: [String]) -> [String: String]? {
+        guard let group = groups[groupID], group.defaultSplit == .percent || group.defaultSplit == .shares,
+              let kept = group.defaultValues, !kept.isEmpty else { return nil }
+        var out: [String: String] = [:]
+        for member in members { out[member] = kept[member].map(String.init) ?? (group.defaultSplit == .shares ? "0" : "") }
+        return out
+    }
+
     // MARK: A payment between two others (R8)
 
     /// Records that one member paid another, neither of them you: Rahul paid Priya. Nothing goes in your

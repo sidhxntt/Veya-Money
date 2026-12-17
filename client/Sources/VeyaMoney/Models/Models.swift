@@ -466,6 +466,9 @@ struct FinGroup: Codable, Identifiable, Hashable, Sendable {
     var hasKitty: Bool = false
     /// On trips: the days each member was there, as ordinals (see `AppStore.ordinal`). Missing = whole trip.
     var presence: [String: DayRange] = [:]
+    /// The numbers of the default split when it's by percent or shares (a couple at 60/40), by person. Nil or empty:
+    /// none remembered yet.
+    var defaultValues: [String: Int]? = nil
 }
 
 /// First and last day someone was around. Either end can be open.

@@ -597,7 +597,7 @@ final class SyncEngine {
                 budget: (row["budget"] as? NSNumber).map { Paise.rupees($0) },
                 defaultSplit: (row["defaultSplit"] as? String).flatMap(SplitDefault.init(rawValue:)) ?? .equal,
                 countInSpending: row["countInSpending"] as? Bool ?? true, hasKitty: row["hasKitty"] as? Bool ?? false,
-                presence: extra.presence)
+                presence: extra.presence, defaultValues: extra.defaults)
 
             for e in changes["expenses"] as? [JSON] ?? [] where (e["deleted"] as? Bool) != true {
                 guard let id = e["id"] as? String else { continue }
@@ -1280,6 +1280,7 @@ final class SyncEngine {
             extra.meta = group.meta
             extra.presence = group.presence
             extra.memberOrder = group.members
+            if let defaults = group.defaultValues, !defaults.isEmpty { extra.defaults = defaults }
             let groupRow: JSON = [
                 "name": group.name, "colorIndex": group.colorIndex, "tripMode": group.tripMode, "simplifyDebts": group.simplifyDebts,
                 "defaultSplit": group.defaultSplit.rawValue, "countInSpending": group.countInSpending, "hasKitty": group.hasKitty,

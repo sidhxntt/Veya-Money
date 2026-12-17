@@ -438,6 +438,24 @@ struct Batch11Tests {
         #expect(!Notifications.isGroupActivity(nil))
     }
 
+    @Test func r13AGroupRemembersItsSplitNumbers() {
+        let store = makeStore()
+        store.people["p"] = Person(id: "p", name: "Priya", initials: "P", upi: "", gender: .female)
+        let home = store.createGroup(name: "Home", colorIndex: 0, members: ["p"], tripMode: false, defaultSplit: .percent)
+        #expect(store.defaultSplitValues(home, members: ["me", "p"]) == nil)
+        store.rememberDefaultSplit(home, kind: .percent, values: ["me": 60, "p": 40])
+        #expect(store.groups[home]?.defaultValues == ["me": 60, "p": 40])
+        #expect(store.defaultSplitValues(home, members: ["me", "p"]) == ["me": "60", "p": "40"])
+        // Percentages that don't make 100, or another kind of split, aren't kept.
+        store.rememberDefaultSplit(home, kind: .percent, values: ["me": 70, "p": 40])
+        store.rememberDefaultSplit(home, kind: .shares, values: ["me": 2, "p": 1])
+        #expect(store.groups[home]?.defaultValues == ["me": 60, "p": 40])
+        // They travel with the group, as the other members' phones read it.
+        let extra = GroupExtra(meta: "", presence: [:], memberOrder: ["me", "p"], who: nil, defaults: ["me": 60, "p": 40])
+        let back = try? Wire.decode(GroupExtra.self, from: Wire.object(extra))
+        #expect(back?.defaults == ["me": 60, "p": 40])
+    }
+
     @Test func r17DeletingAGroupWithBalancesSaysWhatsOpen() {
         let store = makeStore()
         let group = flat(store)

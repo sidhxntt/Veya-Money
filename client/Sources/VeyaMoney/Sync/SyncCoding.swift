@@ -332,6 +332,8 @@ struct GroupExtra: Codable {
     var memberOrder: [String] = []
     /// The member row of each person named above: their ids are the writing phone's own (see `SharedPeople`).
     var who: [String: String]? = nil
+    /// The default split's percentages or shares by person (`FinGroup.defaultValues`). Older versions leave it out.
+    var defaults: [String: Int]? = nil
 }
 
 /// Who a group member is in the app: the contact id, avatar and initials.
