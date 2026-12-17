@@ -43,6 +43,8 @@ final class AppConfig {
         magazine = features["magazine"] as? Bool ?? false
         if !magazine { MoneyMagazine.shared.drop() }
         Self.keepGuides(reply["guides"] as? JSON ?? [:])
+        // The SMS reader's word lists from the server (null: the app's own), kept for offline (P9).
+        AlertWords.keep(reply["parserWords"])
         return true
     }
 

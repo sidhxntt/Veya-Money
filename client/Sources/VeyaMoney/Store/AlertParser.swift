@@ -196,67 +196,73 @@ enum AlertParser {
     /// Messages that mention money but aren't a completed payment: failed, upcoming, OTPs, offers, scams,
     /// reminders, shop receipts, EMI conversions, holds and requests. Logging them would count money that never moved.
     static func isNotAPayment(_ lower: String) -> Bool {
+        notAPaymentReason(lower) != nil
+    }
+
+    /// Which check says this isn't a payment (`isNotAPayment`), counted when an SMS goes unread.
+    static func notAPaymentReason(_ lower: String) -> UnreadReason? {
+        let w = AlertWords.current
         // "If not done by you…", "if already paid, please ignore": side remarks that use the same words.
         let core = lower.replacingOccurrences(of: #"\bif\b[^.;!\n]*"#, with: " ", options: .regularExpression)
-        let done = matches(#"\b(?:debited|credited|spent|withdrawn|deducted|charged|received|deposited|transferred|paid|reversed|refunded|disbursed|sent\s+you)\b|डेबिट|क्रेडिट|जमा"#, core)
+        let done = matches(w[.done], core)
 
         // Failed or declined, unless this is the money coming back.
-        if matches(#"\b(?:failed|declined|unsuccessful|not\s+successful|could\s+not\s+be\s+(?:processed|completed)|(?:was|has\s+been)\s+rejected)\b|असफल|विफल"#, core),
+        if matches(w[.failed], core),
            !matches(#"(?:has\s+been|is|was|been)\s+(?:reversed|refunded|credited)|credited\s+(?:back|to\s+your)|(?:reversed|refunded)\s+to\s+your|\breversal\b"#, core) {
-            return true
+            return .failed
         }
         // Advance notices: the real debit comes later with its own alert.
-        if matches(#"\b(?:will|shall|would)\s+be\s+(?:auto[- ]?)?(?:debited|deducted|charged|credited|reversed|refunded|processed|reflected|paid|transferred|presented|initiated)\b|\bwill\s+(?:reflect|debit|auto[- ]?debit)\b|\bto\s+be\s+(?:debited|credited|deducted|charged)\b|\bscheduled\s+(?:for|on|to)\b|\bdue\s+for\s+(?:debit|payment)\b|pre[- ]?debit|\bupcoming\b"#, core) {
-            return true
+        if matches(w[.notice], core) {
+            return .notice
         }
         // A mandate or AutoPay being set up, changed or cancelled.
         if matches(#"mandate|auto\s*pay|standing\s+instruction|e-?nach"#, lower),
            matches(#"\b(?:created|registered|set\s*up|setup|activated|approved|revoked|cancell?ed|paused|modified|updated|requested)\b"#, lower),
            !matches(#"\b(?:debited|deducted|spent)\b"#, core) {
-            return true
+            return .mandate
         }
         // One-time passwords.
         if matches(#"\b(?:otp|one[- ]time\s+password|verification\s+code)\b|ओटीपी"#, lower),
            matches(#"(?:otp|password|code)\W{0,5}(?:is\W{0,3})?\d{4,8}\b|\b\d{4,8}\s+is\s+(?:your|the)\b|(?:otp|password|code)\b.{0,80}?\bis\s*:?\s*\d{4,8}\b|ओटीपी"#, lower) {
-            return true
+            return .otp
         }
         // Offers and promotions.
-        if !done, matches(#"\b(?:get|win|earn|grab|avail|enjoy|unlock|claim|flat)\b[^.]{0,40}(?:cashback|\boff\b|discount|reward|voucher|offer)|\b(?:offers?|t\s*&\s*c|tnc|use\s+code|coupon|hurry|limited\s+period|shop\s+now|apply\s+now|click\s+here|know\s+more|valid\s+till)\b"#, lower) {
-            return true
+        if !done, matches(w[.offer], lower) {
+            return .offer
         }
         // Loan offers ("pre-approved", "credited instantly, apply now").
         if matches(#"pre[- ]?approved|instant\s+(?:personal\s+)?loan|loan\s+offer|credited\s+instantly|instantly\s+credited|get\s+(?:a\s+)?loan|loan\s+(?:of\s+)?up\s*to"#, lower),
            matches(#"apply|click|avail|https?://|www\.|\blink\b|eligible|offer|\bcall\b|\bsms\b|reply|know\s+more|t\s*&\s*c|\bget\b|check|\btap\b|download|limited"#, lower) {
-            return true
+            return .loanOffer
         }
         // Scams dressed as bank alerts: a link with pressure and no account named, KYC threats, prizes.
         let link = matches(#"https?://|www\.|\b(?:bit\.ly|tinyurl|cutt\.ly|rb\.gy|is\.gd|t\.co)\b|\b[a-z0-9-]+\.(?:com|in|co|ly|me|xyz|link|top|info|online|site|app|click)/"#, lower)
         let pressure = matches(#"urgent|immediately|\bblock|suspend|deactivat|expir|within\s+\d+\s*(?:hours|hrs|mins|minutes)|verify|update|claim|redeem|reward\s+points|click|cancel|dispute|not\s+(?:done\s+by\s+)?you"#, lower)
-        if link && pressure && !namesAccount(lower) { return true }
-        if matches(#"\bkyc\b[^.]{0,60}(?:updat|expir|pending|block|suspend|verif|deactivat|link)|(?:updat|complete|verify)[^.]{0,20}\bkyc\b|\b(?:pan|aadhaa?r)\b[^.]{0,40}(?:updat|expir|block|suspend|deactivat)"#, lower) { return true }
-        if matches(#"you\s+(?:have\s+)?won\b|lottery|lucky\s+draw|\bkbc\b|claim\s+your\s+(?:prize|reward)"#, lower) { return true }
+        if link && pressure && !namesAccount(lower) { return .scam }
+        if matches(#"\bkyc\b[^.]{0,60}(?:updat|expir|pending|block|suspend|verif|deactivat|link)|(?:updat|complete|verify)[^.]{0,20}\bkyc\b|\b(?:pan|aadhaa?r)\b[^.]{0,40}(?:updat|expir|block|suspend|deactivat)"#, lower) { return .scam }
+        if matches(#"you\s+(?:have\s+)?won\b|lottery|lucky\s+draw|\bkbc\b|claim\s+your\s+(?:prize|reward)"#, lower) { return .scam }
         // Bill, card and premium reminders.
-        if !done, matches(#"\b(?:payment\s+due|min(?:imum)?\.?\s+(?:amt\s+|amount\s+)?due|total\s+(?:amt\s+|amount\s+)?due|amount\s+due|due\s+date|due\s+on|due\s+by|is\s+due|are\s+due|falls\s+due|overdue|pay\s+by|(?:bill|statement)\s+(?:is\s+|has\s+been\s+)?generated|statement\s+for|premium\s+due|renewal\s+due|due\s+for\s+renewal|last\s+date|pay\s+now)\b"#, core) {
-            return true
+        if !done, matches(w[.reminder], core) {
+            return .reminder
         }
         // Shop and app messages: only the bank's own credit or debit counts.
         if matches(#"\brefunds?\b[^.]{0,60}\b(?:initiated|raised|requested|in\s+process|being\s+processed)\b|\b(?:in|within)\s+\d+\s*(?:-|to)\s*\d+\s+(?:working\s+|business\s+)?days"#, lower) {
-            return true
+            return .shop
         }
-        if matches(#"\byour\s+order\b|\border\s*(?:id|no|number|#)|\bhas\s+been\s+(?:delivered|placed|shipped)\b|out\s+for\s+delivery|order\s+placed|booking\s+(?:id|confirmed)|thank\s+you\s+for\s+(?:ordering|shopping)|\binvoice\b"#, lower),
+        if matches(w[.order], lower),
            !namesAccount(lower), !matches(#"\b(?:a/?c|acct|avl|avbl)\b|available\s+bal"#, lower) {
-            return true
+            return .shop
         }
         // A card purchase turned into EMIs: the purchase itself was already logged.
         if matches(#"conver(?:t|ted|sion)[^.]{0,40}\bemis?\b|\bemis?\b[^.]{0,20}conver|booked\s+(?:as|into|on)\s+emi|emi\s+(?:booking|request)"#, lower),
            !matches(#"processing\s+fee|\bcharges?\b|\bfee\b"#, lower) {
-            return true
+            return .emiConversion
         }
         // Card holds, hold releases and money requests.
-        if matches(#"requested\s+money|has\s+requested|collect\s+request|payment\s+request|\brequesting\b|\bon\s+hold\b|\bhold\s+(?:of|amount|on|for)\b|\bheld\b|(?:is|has\s+been|was)\s+blocked\s+(?:on|for)\b|amount\s+blocked|blocked\s+amount|pre-?auth|authori[sz]ation\s+hold|\bunblocked\b|(?:hold|block)[^.]{0,40}\breleased\b|\breleased\b[^.]{0,40}(?:hold|block)"#, lower) {
-            return true
+        if matches(w[.hold], lower) {
+            return .hold
         }
-        return false
+        return nil
     }
 
     /// Whether the alert names an account's or card's digits ("A/c XX0937", "card ending 1234").
@@ -276,8 +282,9 @@ enum AlertParser {
         if matches(#"(?:transferred|credited|deposited|added|paid|received|sent|remitted)\s+(?:in|into|to)\s+your\b|\bsent\s+you\b|\bpaid\s+you\b|\byou\s+(?:have\s+|'ve\s+)?received\b|\bcredited\s+with\b"#, text) { return .credit }
         if matches(#"\b(?:from|out\s+of)\s+your\s+(?:a/?c|acct|account|card|bank)"#, text) { return .debit }
 
-        let credit = firstLocation(#"\bcredited\b|\bcredit\s+of\b|\breceived\b|\bdeposited\b|\bcash\s+deposit\b|\brefund(?:ed)?\b|\breversed\b|\breversal\b|\bcashback\b|\bcharge\s*-?back\b|\bdisbursed\b|\bremittance\b|\bmatured\b|क्रेडिट|जमा|प्राप्त"#, in: text)
-        let debit = firstLocation(#"\bdebited\b|\bdebit\b|\bspent\b|\bwithdrawn\b|\bwithdrawal\b|\bpaid\b|\bsent\b|\bpurchase\b|\btransferred\b|\bpayment\s+of\b|\btxn\s+of\b|\btransaction\s+of\b|\bused\s+(?:at|for)\b|\bdeducted\b|\bcharged\b|\blevied\b|\bbilled\b|डेबिट|निकाल|निकासी|भेजे|भुगतान|कटौती|खर्च"#, in: text)
+        let words = AlertWords.current
+        let credit = firstLocation(words[.credit], in: text)
+        let debit = firstLocation(words[.debit], in: text)
         switch (credit, debit) {
         case let (c?, d?): return c < d ? .credit : .debit
         case (_?, nil): return .credit
@@ -289,7 +296,7 @@ enum AlertParser {
     // MARK: Kind
 
     /// Bills that aren't a card's: electricity, gas, water, phone, broadband, DTH, insurance, school fees, FASTag.
-    static let billerWords = #"electric|\bpower\b|bijli|\bdiscom\b|bescom|mseb|msedcl|mahadiscom|tneb|tangedco|\bbses\b|torrent|\badani\b|\bgas\b|\blpg\b|indane|\bwater\b|jal\s+board|broadband|\bfib(?:re|er)\b|\bwi-?fi\b|\binternet\s+(?:bill|plan|pack)|\bdth\b|tata\s*(?:play|sky)|\bairtel\b|\bjio\b|vodafone|\bbsnl\b|\bact\s+fibernet|recharge|postpaid|prepaid\s+(?:mobile|plan|number)|mobile\s+(?:bill|no\b|number)|landline|insurance|\blic\b|policy\s+(?:no|number|premium)|(?:school|tuition|college|exam)\s+fee|municipal|property\s+tax|fastag|consumer\s+(?:no|number|id)|\brent\b"#
+    static var billerWords: String { AlertWords.current[.biller] }
 
     /// "Rs 5,000 credited to your HDFC Credit Card XX1234".
     static let creditOnCard = #"credited\s+(?:to|on|in|against|towards)\s+(?:your\s+)?[^.]{0,40}(?:credit\s*card|\bcc\b)"#
@@ -306,6 +313,7 @@ enum AlertParser {
     /// where the kind decides it.
     static func markKind(_ alert: inout ParsedAlert, lower: String) {
         let has = { (pattern: String) in matches(pattern, lower) }
+        let w = AlertWords.current
         // What's being paid is the card, even one named after a phone company ("received on your Airtel Axis Credit Card").
         let intoCard = has(#"(?:received|credited)\s+(?:towards|on|for|against|in|to)\s+(?:your\s+)?[^.]{0,40}\bcard\b|towards\s+(?:your\s+)?[^.]{0,40}credit\s*card"#)
         // A card that takes a payment ("payment received on your Card XX1234") is a credit card, whatever it's called.
@@ -354,7 +362,7 @@ enum AlertParser {
         let debit = alert.direction == .debit
         alert.isCashback = has(#"\bcashback\b"#)
         alert.isInterest = has(#"\binterest\b"#)
-        alert.isSalary = has(#"salary|payroll|\bsal\b"#)
+        alert.isSalary = has(w[.salary])
         alert.isRefund = has(#"\brefund(?:ed|s)?\b|\breversal\b|\breversed\b"#)
         alert.isChargeback = credit && has(#"charge\s*-?back|temporary\s+credit|provisional\s+credit|\bdispute\b"#)
         if alert.isChargeback { alert.isRefund = true }
@@ -368,18 +376,18 @@ enum AlertParser {
         }
 
         // Bank fees, card charges and interest charged.
-        alert.isFee = debit && has(#"annual\s+(?:fee|membership|charge)|joining\s+fee|renewal\s+fee|membership\s+fee|late\s+(?:payment\s+)?(?:fee|charge)|finance\s+charge|over\s*limit\s+(?:fee|charge)|processing\s+fee|cash\s+advance\s+fee|markup|mark-up|cross[- ]currency|forex\s+(?:fee|charge|markup)|surcharge|non[- ]?maintenance|min(?:imum)?\.?\s+bal(?:ance)?\s+(?:charge|penalty)|penal\s+(?:charge|interest)|\bpenalty\b|(?:bank|sms|service|atm|txn|transaction|maintenance|card|account|cheque|chq|ecs|nach|ach|return|bounce|imps|neft|folio|issuance|replacement|reissue)\s+(?:charges?|fee)|\bcharges?\s+(?:of|for|towards)\b|towards\s+charges|\b[ics]?gst\b\s*(?:of|@|amount|on|for|charged|debited|levied|:)|(?:debited|charged|levied|billed)[^.]{0,30}\b[ics]?gst\b|\binterest\b[^.]{0,30}(?:charged|levied|debited|applied|posted)|(?:charged|levied|debited)[^.]{0,30}\binterest\b|\bamc\b"#)
+        alert.isFee = debit && has(w[.fee])
 
         // Cash: ATM withdrawals ("ATM" as a word, so "Atmosphere" isn't one), credit card cash too.
         if !alert.isATM {
-            alert.isATM = has(#"\batm\b|\bnfs\b|cash\s+withdrawal|cash\s+wdl|\batw\b|cash\s+advance|\bwithdrawn\b"#)
+            alert.isATM = has(w[.atm])
             if alert.isATM && credit && !alert.isRefund { alert.isATM = false }
         }
         if alert.isFee { alert.isATM = false }
 
         // Savings and investments, both ways. Interest and dividends paid out are income, not an investment.
         alert.isInvestment = !alert.isFee && !(credit && (alert.isInterest || has(#"\bdividend\b"#)))
-            && has(#"\bsip\b|mutual\s+fund|\bmf\b|zerodha|groww|kuvera|upstox|paytm\s+money|\bbse\b|\bnse\b|\biccl\b|indian\s+clearing|clearing\s+corp|\bcams\b|camsonline|kfin|karvy|\bnps\b|\bppf\b|sukanya|\bfd\b|fixed\s+deposit|term\s+deposit|\brd\b|recurring\s+deposit|sweep|swept|flexi\s*deposit|money\s*multiplier|redemption|redeemed|\bmatur"#)
+            && has(w[.investment])
 
         // Loans: EMIs going out, the loan itself coming in.
         let emiWords = has(#"\bemi\b|loan\s+(?:a/?c|account|repayment|instal|emi|recovery)|repayment|\binstal(?:l)?ment\b"#)

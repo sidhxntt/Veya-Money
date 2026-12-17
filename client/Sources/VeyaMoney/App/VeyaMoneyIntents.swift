@@ -165,6 +165,8 @@ struct LogBankAlertIntent: AppIntent {
         guard AlertParser.parse(message) != nil || AlertParser.cardDues(in: message) != nil
                 || AlertParser.balanceOnly(in: message) != nil else {
             Log.capture.debug("An SMS handed over isn't a payment: ignored")
+            // Counted by bank and why (never the text), so a bank that changes its wording shows up (P10).
+            if unlocked { CaptureLog.shared.unread(message, sender: sender) }
             return .result(value: "Not a payment, so nothing was logged.")
         }
         // A promotional header (ends in P) is never a payment: stop before anything loads.

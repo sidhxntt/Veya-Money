@@ -133,6 +133,8 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case income(String?)
     /// Add (nil) or edit an EMI.
     case emi(String?)
+    /// "Send this SMS?": one message someone chose to send because it was read wrong.
+    case reportSMS(SMSReportDraft)
 
     var id: String {
         switch self {
@@ -153,6 +155,7 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .refund(let id): return "refund-\(id)"
         case .income(let id): return "income-\(id ?? "new")"
         case .emi(let id): return "emi-\(id ?? "new")"
+        case .reportSMS(let draft): return "report-sms-\(Txn.alertHash(draft.text))"
         }
     }
 }

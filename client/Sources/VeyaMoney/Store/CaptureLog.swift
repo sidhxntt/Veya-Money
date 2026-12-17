@@ -138,6 +138,57 @@ final class CaptureLog {
             left[key] = max(0, (left[key] ?? 0) - sent)
             UserDefaults.standard.set(left, forKey: Self.unsentKey)
         }
+        // The SMS it couldn't read, all in one request (`POST /v1/captures/unread`).
+        let unread = UserDefaults.standard.dictionary(forKey: Self.unreadKey) as? [String: Int] ?? [:]
+        guard let payload = Self.unreadBody(unread, words: AlertWords.current.version),
+              (try? await APIClient.shared.send("POST", "/v1/captures/unread", payload.body, renewing: renewing)) != nil else { return }
+        var left = UserDefaults.standard.dictionary(forKey: Self.unreadKey) as? [String: Int] ?? [:]
+        for (key, count) in payload.sent { left[key] = max(0, (left[key] ?? 0) - count) }
+        UserDefaults.standard.set(left.filter { $0.value > 0 }, forKey: Self.unreadKey)
+    }
+
+    // MARK: SMS it couldn't read
+
+    /// Bank SMS it couldn't read, counted since the server last heard ("hdfc|no_amount" → how many).
+    private static let unreadKey = "captureUnread"
+
+    /// An SMS a Message automation handed over that the reader found no payment in (nor a card's dues or a
+    /// balance): counted by bank and why, for the server, so a bank that changes its wording shows up the same day
+    /// (P10). Never the text, an amount or a name. Not counted: one from a person or a promotional header, one
+    /// with no sender that says nothing about a bank or an account (most likely a chat), or SMS logging off.
+    func unread(_ text: String, sender: String?, now: Date = .now) {
+        guard AppStore.shared.settings.smsCapture else { return }
+        var counted = UserDefaults.standard.dictionary(forKey: Self.countedKey) as? [String: Double] ?? [:]
+        var unread = UserDefaults.standard.dictionary(forKey: Self.unreadKey) as? [String: Int] ?? [:]
+        guard Self.tallyUnread(text, sender: SMSSender(sender), into: &unread, counted: &counted, now: now.timeIntervalSince1970) else { return }
+        UserDefaults.standard.set(counted, forKey: Self.countedKey)
+        UserDefaults.standard.set(unread, forKey: Self.unreadKey)
+        Task { await flush(renewing: false) }
+    }
+
+    /// Adds one unread SMS to the counts ("bank|reason"), once per message (the "Rs", "INR" and "A/c" automations
+    /// all hand it over). Returns whether it was counted.
+    nonisolated static func tallyUnread(_ text: String, sender: SMSSender?, into unread: inout [String: Int],
+                                        counted: inout [String: Double], now: Double) -> Bool {
+        guard let reason = AlertParser.unreadReason(text), let bank = AlertParser.unreadBank(text, sender: sender),
+              firstTime("unread-" + Txn.alertHash(text), counted: &counted, now: now) else { return false }
+        unread["\(bank)|\(reason.rawValue)", default: 0] += 1
+        return true
+    }
+
+    /// What `/v1/captures/unread` is sent: the word lists' version and up to 60 counts (at most 500 each), and
+    /// what that takes off the counts once the server has them. Nil when there's nothing to send.
+    nonisolated static func unreadBody(_ unread: [String: Int], words: Int) -> (body: [String: Any], sent: [String: Int])? {
+        var items: [[String: Any]] = []
+        var sent: [String: Int] = [:]
+        for (key, count) in unread.sorted(by: { $0.key < $1.key }) where count > 0 && items.count < 60 {
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let n = min(count, 500)
+            items.append(["bank": parts[0], "reason": parts[1], "count": n])
+            sent[key] = n
+        }
+        return items.isEmpty ? nil : (["words": words, "items": items], sent)
     }
 
     /// "No bank SMS logged this week": for each way that's switched on and has worked, a notification one full
