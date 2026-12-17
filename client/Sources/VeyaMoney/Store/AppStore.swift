@@ -552,6 +552,15 @@ final class AppStore {
                 out.append(SpendEntry(txn: t, category: t.category, amount: -t.total))
             }
         }
+        // I22: cash from an ATM counts as spent when it's taken out, under Other. What you then log as spent in cash
+        // is that money getting its category: it comes off the withdrawals (oldest first) instead of counting again.
+        var labelled = txns.filter { $0.monthsAgo == monthsAgo && $0.source == "Cash" && isCounted($0) }.reduce(0) { $0 + $1.share }
+        for t in txns.filter({ $0.monthsAgo == monthsAgo && $0.kind == .atm && $0.status == .logged && accountCounts($0) })
+            .sorted(by: { $0.sortKey < $1.sortKey }) {
+            let taken = min(labelled, t.total)
+            labelled -= taken
+            if t.total > taken { out.append(SpendEntry(txn: t, category: .other, amount: t.total - taken)) }
+        }
         return out
     }
 

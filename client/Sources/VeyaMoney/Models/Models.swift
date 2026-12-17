@@ -15,6 +15,8 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
     case fun = "Fun"
     case health = "Health"
     case gifts = "Gifts"
+    /// Money sent to parents, a spouse or family at home: spending, its own line (edge case I24).
+    case family = "Family"
     case other = "Other"
 
     var id: String { rawValue }
@@ -34,6 +36,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return "ticket.fill"
         case .health: return "cross.case.fill"
         case .gifts: return "gift.fill"
+        case .family: return "house.fill"
         case .other: return "square.grid.2x2.fill"
         }
     }
@@ -52,6 +55,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return Color(hex: 0xC8F169)
         case .health: return Color(hex: 0x2DD4BF)
         case .gifts: return Color(hex: 0xE879F9)
+        case .family: return Color(hex: 0xF5C451)
         case .other: return Color(hex: 0x9AA0A9)
         }
     }
@@ -70,6 +74,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return Swatch(bg: Color(hex: 0xEEF9D6), fg: Color(hex: 0x3F6212))
         case .health: return Swatch(bg: Color(hex: 0xD5F6F1), fg: Color(hex: 0x115E59))
         case .gifts: return Swatch(bg: Color(hex: 0xF9E1FD), fg: Color(hex: 0x701A75))
+        case .family: return Swatch(bg: Color(hex: 0xFDF1CF), fg: Color(hex: 0x6B4E00))
         case .other: return Swatch(bg: Color(hex: 0xE4E6EA), fg: Color(hex: 0x22252B))
         }
     }

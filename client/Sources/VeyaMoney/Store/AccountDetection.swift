@@ -167,7 +167,7 @@ extension AlertParser {
         case "card":
             if before.range(of: #"credit\s*$|credit\s+card\s*$|cr\.?\s*$"#, options: .regularExpression) != nil { return .creditCard }
             if before.range(of: #"debit\s*$|db\.?\s*$|atm\s*$"#, options: .regularExpression) != nil { return .debitCard }
-            if before.range(of: #"(prepaid|forex|gift|travel)\s*$"#, options: .regularExpression) != nil { return .prepaid }
+            if before.range(of: #"(prepaid|forex|gift|travel|meal|food|pluxee|sodexo|zeta)\s*$"#, options: .regularExpression) != nil { return .prepaid }
             return nil
         default: return .savings
         }
@@ -188,7 +188,7 @@ extension AlertParser {
         if lower.contains("upi lite") { return .upiLite }
         if lower.range(of: #"credit\s*card|\bcc\b|rupay credit"#, options: .regularExpression) != nil { return .creditCard }
         if lower.contains("debit card") { return .debitCard }
-        if lower.range(of: #"\b(prepaid|forex|gift)\s+card"#, options: .regularExpression) != nil { return .prepaid }
+        if lower.range(of: #"\b(prepaid|forex|gift|meal|food|pluxee|sodexo|zeta)\s+card|\bpluxee\b|\bsodexo\b"#, options: .regularExpression) != nil { return .prepaid }
         if lower.range(of: #"\bwallet\b"#, options: .regularExpression) != nil { return .wallet }
         if lower.range(of: #"\bcard\b"#, options: .regularExpression) != nil {
             return bank?.isCardIssuer == true || mentionsLimit(lower) ? .creditCard : .debitCard

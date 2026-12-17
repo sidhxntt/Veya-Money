@@ -374,7 +374,7 @@ struct TransactionDetailView: View {
     private func explainer(_ txn: Txn) -> String? {
         switch txn.kind {
         case .transfer: return "Money moving between your own accounts isn't spending or income, so it's left out of your totals."
-        case .atm: return "Cash isn't counted when you take it out. Log what you spend it on as Cash and it counts then."
+        case .atm: return "Cash counts as spent when you take it out, under Other. Log what you spend it on as Cash and that part moves to its category, without counting twice."
         case .refund: return "Refunds come off what you spent in \(txn.category.label) this month."
         case .income: return "Money in is shown next to your spending on Home, and isn't added to it."
         case .expense where txn.notSpending:

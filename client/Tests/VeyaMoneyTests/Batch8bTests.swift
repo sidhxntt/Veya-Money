@@ -212,6 +212,58 @@ struct Batch8bTests {
         #expect(rest.note.contains("What was it for"))
     }
 
+    // MARK: I22, I24, I25
+
+    /// I22: ATM cash counts as spent when it's taken out; cash spends typed later move part of it to their category
+    /// and add nothing, until they pass what was taken out.
+    @Test func i22ATMCashCountsWhenWithdrawn() {
+        let store = makeStore()
+        var atm = row("atm", "ATM withdrawal", 2_000, daysAgo: 0, kind: .atm)
+        atm.share = 0
+        atm.monthsAgo = 0
+        store.txns = [atm]
+        #expect(store.monthTotal(ago: 0) == 2_000)
+        #expect(store.spendByCategory(monthsAgo: 0)[.other] == 2_000)
+        var cash = row("c1", "Chai stall", 500, daysAgo: 0, category: .food)
+        cash.source = "Cash"
+        cash.monthsAgo = 0
+        store.txns.insert(cash, at: 0)
+        #expect(store.monthTotal(ago: 0) == 2_000)
+        #expect(store.spendByCategory(monthsAgo: 0)[.food] == 500)
+        #expect(store.spendByCategory(monthsAgo: 0)[.other] == 1_500)
+        var more = row("c2", "Auto", 2_500, daysAgo: 0, category: .travel)
+        more.source = "Cash"
+        more.monthsAgo = 0
+        store.txns.insert(more, at: 0)
+        #expect(store.monthTotal(ago: 0) == 3_000)
+        #expect(store.spendByCategory(monthsAgo: 0)[.other] == nil)
+    }
+
+    /// I24: a Family category, counted as spending, that survives a round trip.
+    @Test func i24FamilyCategory() throws {
+        #expect(VeyaMoney.Category(rawValue: "Family") == .family)
+        let store = makeStore()
+        var home = row("mom", "Sunita Rao", 10_000, daysAgo: 0, category: .family)
+        home.monthsAgo = 0
+        store.txns = [home]
+        #expect(store.spendByCategory(monthsAgo: 0)[.family] == 10_000)
+        let back = try Wire.decode(Txn.self, from: Wire.object(home))
+        #expect(back.category == .family)
+    }
+
+    /// I25: a meal card is its own account (prepaid), so it can be switched off like any other.
+    @Test func i25MealCardIsItsOwnAccount() throws {
+        let store = makeStore()
+        store.logAlert("Rs 250.00 spent on your Pluxee meal card XX4455 at SWIGGY on \(day()). Avl bal Rs 1,750.00", via: .sms)
+        let card = try #require(store.accountDigits.account(nil, digits: "4455"))
+        #expect(card.kind == .prepaid)
+        let spend = try #require(store.txns.first)
+        store.keepPersonal(spend.id)
+        #expect(store.monthTotal(ago: 0) == 250)
+        store.setAccountCounted(card.id, false)
+        #expect(store.monthTotal(ago: 0) == 0)
+    }
+
     // MARK: M3
 
     /// M3: a friend paying from a parent's account: picked once in review, then known by that name next time.

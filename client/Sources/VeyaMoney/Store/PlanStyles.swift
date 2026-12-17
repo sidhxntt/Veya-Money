@@ -183,7 +183,7 @@ extension Planner {
     /// Kakeibo's usual home for each category.
     static func defaultPillar(_ category: Category) -> KakeiboPillar {
         switch category {
-        case .groceries, .bills, .health, .fuel, .travel: return .survival
+        case .groceries, .bills, .health, .fuel, .travel, .family: return .survival
         case .food, .drinks, .shopping: return .optional
         case .fun: return .culture
         case .gifts, .stay, .other: return .extra
