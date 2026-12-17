@@ -141,6 +141,8 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case loanDetail(String)
     /// Put your own figure in place of one the picture worked out.
     case correctFigure(PictureFigure)
+    /// "Send this SMS?": one message someone chose to send because it was read wrong.
+    case reportSMS(SMSReportDraft)
 
     var id: String {
         switch self {
@@ -164,6 +166,7 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .holdings: return "holdings"
         case .loanDetail(let id): return "loan-\(id)"
         case .correctFigure(let figure): return "correct-\(figure.rawValue)"
+        case .reportSMS(let draft): return "report-sms-\(Txn.alertHash(draft.text))"
         }
     }
 }

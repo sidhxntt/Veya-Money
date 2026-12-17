@@ -52,6 +52,8 @@ struct AddExpenseView: View {
     @State private var goalID = ""
     @State private var goalText = ""
     @State private var fillMessage: String?
+    /// A bank SMS pasted with Paste alert that couldn't be read: offered to send, if you choose to (P11).
+    @State private var unreadPaste: String?
     /// The hold-to-log button: how far it has filled, and whether it went through.
     @State private var hold: CGFloat = 0
     @State private var done = false
@@ -103,6 +105,22 @@ struct AddExpenseView: View {
                         .padding(.top, 10)
                         .transition(.opacity)
                 }
+                if let unreadPaste {
+                    Button {
+                        store.sheet = .reportSMS(SMSReportDraft(text: unreadPaste, problem: .missed))
+                    } label: {
+                        Text("Send us this SMS so Veya Money learns to read it")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Till.ink)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(TillPress(scale: 0.97))
+                    .transition(.opacity)
+                }
                 if isIncome {
                     section("Kind of money in") { incomeGrid }
                 } else if kind == .expense || kind == .refund {
@@ -140,6 +158,7 @@ struct AddExpenseView: View {
             withAnimation(.snappy) {
                 reading = true
                 fillMessage = nil
+                unreadPaste = nil
             }
             Task {
                 if let data = await PhotoIntake.load(item) {
@@ -455,10 +474,17 @@ struct AddExpenseView: View {
 
     private func pasteAlert() {
         guard let text = UIPasteboard.general.string, let alert = AlertParser.parse(text, ownUPI: store.settings.upi, ownDigits: store.accountDigits) else {
-            withAnimation(.snappy) { fillMessage = "Copy a bank SMS first, then tap Paste alert." }
+            let copied = UIPasteboard.general.string ?? ""
+            // Something from a bank (it names one, or an account) that couldn't be read: it can be sent, if you choose.
+            let fromBank = AlertParser.unreadBank(copied, sender: nil) != nil
+            withAnimation(.snappy) {
+                fillMessage = fromBank ? "Couldn\u{2019}t find a payment in what you copied." : "Copy a bank SMS first, then tap Paste alert."
+                unreadPaste = fromBank ? copied : nil
+            }
             return
         }
         withAnimation(.snappy) {
+            unreadPaste = nil
             apply(alert)
             fillMessage = "Filled in from the alert you copied."
         }

@@ -211,9 +211,15 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
 - **Timeouts**: requests 90 s, headers 20 s, keep-alive 65 s (longer than a load balancer's usual 60 s).
 - **App config** (`GET /v1/app/config`, no sign-in): `MIN_APP_VERSION` makes older apps show "Update Veya Money"
   (with `APP_STORE_URL` as the button); `FEATURE_WREN`, `FEATURE_INVITES` and `FEATURE_MAGAZINE` switch those off in the app and here.
+  `PARSER_WORDS` changes the bank SMS reader's word lists without a release (see `.env.example`; raise its version each time).
+- **Unread SMS** (`POST /v1/captures/unread`): the app counts bank SMS it couldn't read, by bank and reason, never the
+  text, amounts or names (`veyamoney_sms_unread_total`, alert "Bank SMS going unread").
+- **SMS sent in** (`POST /v1/captures/report`): one SMS someone chose to send after seeing it, every digit already X
+  (a digit is refused), not linked to the account, deleted after 90 days by the cleanup job.
 - **Admin** (needs `ADMIN_TOKEN`, as `Authorization: Bearer …`; every call is logged):
   - `GET /admin/jobs?queue=push|reminders|cleanup|magazine&state=failed` lists background jobs, `POST /admin/jobs/:queue/:id/retry` runs one again.
   - `GET /admin/users/:id`: one account at a glance (sign-ins, sessions, devices, synced records, groups and balances).
+  - `GET /admin/sms-reports?bank=hdfc`: SMS sent in because one was read wrong, newest first.
 - **CI**: `.github/workflows/ci.yml` runs the typecheck, the tests (as `make test` does) and `npm audit` on every push,
   and builds the website. Dependabot (`.github/dependabot.yml`) opens weekly update pull requests.
 
@@ -226,6 +232,7 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
   - `db_pool_connections` (total, idle, waiting), `queue_jobs` (waiting, delayed, active, failed per queue)
   - `wren_requests_total` (answered, declined, error), `wren_tokens_total` (input, output)
   - `push_notifications_total`, `jobs_total`, `reminders_queued_total`, plus Node's own (memory, CPU, event loop lag)
+  - `sms_unread_total` (bank, reason, words: builtin, current or older), `sms_reports_total` (bank, problem)
 - **Locally**: `make observe` starts everything plus Prometheus, Loki, Alloy and Grafana, and opens the
   "Veya Money" dashboard on http://localhost:3001: requests, slow routes, errors, connections, queues, pushes,
   Wren, memory, and the API's and worker's logs (errors and warnings on their own). It sets `LOG_PRETTY=false`

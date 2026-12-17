@@ -127,3 +127,13 @@ groups:
           title: "Bank SMS stopped logging"
           summary: "Bank SMS logged across all iPhones in the last 6 hours fell below a fifth of the same 6 hours last week."
           description: "Shortcuts automations have mostly stopped handing bank SMS to the app, on every iOS version (the same 6 hours last week had at least 5). Check the API first: /v1/captures requests, 4xx/5xx and logs (a broken app release or the API refusing them looks the same). Then an iOS update or a Shortcuts change: add a ready-made shortcut on a test iPhone and send yourself a bank SMS. SHORTCUT_GUIDES on the API changes the guides without a release. Dashboard: Auto-logging row."
+      - alert: VeyaMoneySmsUnreadJump
+        expr: "((((sum by (bank) (increase(veyamoney_sms_unread_total{job=\"api\",reason!=\"otp\"}[6h]))) > 3 * ((sum by (bank) (increase(veyamoney_sms_unread_total{job=\"api\",reason!=\"otp\"}[6h] offset 7d))) or (sum by (bank) (increase(veyamoney_sms_unread_total{job=\"api\",reason!=\"otp\"}[6h])) * 0))) and on (bank) ((sum by (bank) (increase(veyamoney_sms_unread_total{job=\"api\",reason!=\"otp\"}[6h]))) >= 10)) * 0 + 1) > 0"
+        for: 1h
+        labels:
+          severity: warning
+          rule_uid: vm-sms-unread-jump
+        annotations:
+          title: "Bank SMS going unread"
+          summary: "One bank's SMS the app couldn't read in the last 6 hours tripled against the same 6 hours last week."
+          description: "At least 10 SMS from {{ $labels.bank }} went unread in the last 6 hours, over three times last week's. Usually the bank changed its wording. The reason label says why (no_amount, no_direction, or which not-a-payment check stopped it) and the words label which word lists the phones had. Look at /admin/sms-reports?bank={{ $labels.bank }} for SMS people sent in, write a test with the new wording, and fix it without a release with PARSER_WORDS on the API (raise its version), see server/.env.example. Dashboard: Auto-logging row."

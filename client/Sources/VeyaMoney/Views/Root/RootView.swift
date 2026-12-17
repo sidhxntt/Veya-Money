@@ -280,6 +280,7 @@ struct SheetHost: View {
         case .holdings: HoldingsSheet().environment(\.till, true)
         case .loanDetail(let id): LoanDetailSheet(emiID: id).environment(\.till, true)
         case .correctFigure(let figure): CorrectFigureSheet(figure: figure).environment(\.till, true)
+        case .reportSMS(let draft): SMSReportSheet(draft: draft)
         }
     }
 }
