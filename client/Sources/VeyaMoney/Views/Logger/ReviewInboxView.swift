@@ -331,7 +331,7 @@ private struct ReviewDeck: View {
         case .payment(let txn) where txn.kind == .expense:
             let suggested = txn.suggestedGroupID.flatMap { store.groups[$0] }
             let split = suggested.map { group in
-                ReviewChoice(word: "Split", title: "Split with \(group.name)", symbol: "person.2.fill") { store.splitTxn(txn.id, with: group.id) }
+                ReviewChoice(word: "Split", title: "Split with \(group.name)", symbol: "person.2.fill") { store.askSplit(txn.id, with: group.id) }
             } ?? ReviewChoice(word: "Split", title: "Split with a group", symbol: "person.2.fill", leaves: false) {
                 store.sheet = .splitTransaction(txn.id)
             }
@@ -894,7 +894,7 @@ struct SplitWithGroupSheet: View {
         let people = Array(group.members.prefix(4))
         return Button {
             switch mode {
-            case .transaction(let id): store.splitTxn(id, with: group.id)
+            case .transaction(let id): store.askSplit(id, with: group.id)
             case .subscription(let id): store.setSubscriptionGroup(id, groupID: group.id)
             }
         } label: {

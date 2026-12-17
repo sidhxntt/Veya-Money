@@ -298,7 +298,7 @@ struct PlanStyleSetupView: View {
             FormCard(title: "Coming in this month") {
                 ForEach(store.planner.incomes) { item in
                     NavRow(label: item.name, value: store.inr(item.monthlyAmount),
-                           subtitle: item.frequency == .monthly ? "On the \(Planner.ordinalDay(item.day))" : item.frequency.rawValue) {
+                           subtitle: item.frequency == .monthly ? "On the \(Planner.ordinalDay(item.day))" : item.cadence) {
                         store.sheet = .income(item.id)
                     }
                     RowDivider()

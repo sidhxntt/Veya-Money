@@ -106,6 +106,14 @@ struct TransactionDetailView: View {
                         RowDivider()
                         NoteRow(text: note)
                     }
+                    // Money moved to your own savings account for later counts as saved this month (S25).
+                    if txn.kind == .transfer && txn.monthsAgo == 0 && txn.cashDeposit != true {
+                        RowDivider()
+                        ToggleRow(label: "Count as saving",
+                                  subtitle: "Put aside for later in your own account. It counts in saved this month.",
+                                  isOn: Binding(get: { store.countsAsSaving(txn.id) },
+                                                set: { store.setCountsAsSaving(txn.id, $0) }))
+                    }
                 }
 
                 ReceiptPhoto(data: txn.receipt, key: txn.receiptKey) { image in

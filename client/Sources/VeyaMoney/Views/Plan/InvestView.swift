@@ -4,6 +4,7 @@ import SwiftUI
 /// debt, gold and cash to fit your age, goals, income, spending and how you feel about risk.
 struct InvestView: View {
     @Environment(AppStore.self) private var store
+    @State private var age = 30
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -11,6 +12,8 @@ struct InvestView: View {
                 needsPlan
             } else if planSaves == 0 {
                 nothingSaved
+            } else if store.planner.invest?.isComplete == true && store.age == nil {
+                askAge
             } else if let invest = store.investPlan {
                 InvestResult(invest: invest)
             } else {
@@ -22,6 +25,27 @@ struct InvestView: View {
     /// What the plan's savings buckets come to each month.
     private var planSaves: Int {
         store.plan?.buckets.filter(\.isSavings).reduce(0) { $0 + store.target($1) } ?? 0
+    }
+
+    /// Age moves the mix, so it's asked for when it's been cleared, not guessed.
+    private var askAge: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("How old are you?")
+                .font(Knead.font(22, .bold)).tracking(-0.5)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Your age was cleared. It decides how much of the mix can sit in equity, so the split waits for it.")
+                .font(Knead.font(14)).foregroundStyle(Theme.body)
+                .fixedSize(horizontal: false, vertical: true)
+            AgeReadout(age: age)
+            AgeRuler(age: $age)
+            PrimaryButton(title: "Save my age", enabled: true) { store.setAge(age) }
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Color.white.opacity(0.08)))
+        .sticker(shape)
     }
 
     // MARK: Before there's anything to invest
@@ -164,6 +188,8 @@ private struct InvestResult: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             hero
+            if let reason = store.investRecheck { recheck(reason) }
+            if let idle = store.idleCash { idleCard(idle) }
             if invest.shortfall > 0 || !invest.undated.isEmpty { heads }
             if let wrenTopic { AskWrenCard(topic: wrenTopic) }
             slicesCard
@@ -171,6 +197,47 @@ private struct InvestResult: View {
             checksCard
             footer
         }
+    }
+
+    // MARK: Keeping up
+
+    /// After a year or a new EMI: look at the answers again.
+    private func recheck(_ reason: String) -> some View {
+        note(symbol: "arrow.triangle.2.circlepath", title: "Are your answers still right?", detail: reason) {
+            HStack(spacing: 8) {
+                SmallButton(title: "Review answers", style: .dark, height: 34) { store.push(.investQuiz) }
+                SmallButton(title: "Still right", style: .outline, height: 34) { store.keepInvestAnswers() }
+            }
+        }
+    }
+
+    /// Cash far above the emergency fund: said once a month, as an observation, with no product named.
+    private func idleCard(_ idle: (spare: Int, cash: Int)) -> some View {
+        note(symbol: "banknote.fill", title: "Cash sitting still",
+             detail: "Your savings accounts held about \(store.inr(idle.cash)) at the last balance in SMS. That's "
+                + "\(store.inr(idle.spare)) more than your emergency fund needs. Money you won't need soon could sit in debt "
+                + "or equity instead, as your mix above suggests. Just an observation.") {
+            SmallButton(title: "Got it", style: .outline, height: 34) { store.dismissIdleCash() }
+        }
+    }
+
+    private func note<Actions: View>(symbol: String, title: String, detail: String, @ViewBuilder actions: () -> Actions) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: symbol).font(.system(size: 14, weight: .bold)).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(Knead.font(15, .semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            actions()
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Theme.card))
+        .sticker(shape)
     }
 
     // MARK: Wren
@@ -415,7 +482,7 @@ private struct InvestResult: View {
                     withAnimation(.snappy) { store.moneyPlanTab = .plan }
                 }
             }
-            Text("A guide worked out from your plan and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions.")
+            Text(InvestMath.notice)
                 .font(Knead.font(11))
                 .foregroundStyle(Theme.subtle)
                 .multilineTextAlignment(.center)

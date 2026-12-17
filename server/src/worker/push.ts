@@ -27,15 +27,24 @@ function provider(env: Env): apn.Provider | null {
   return p;
 }
 
-/** People who switched this kind of notification off in the app's settings. */
-async function mutedUsers(userIds: string[], topic: PushJob['topic']): Promise<Set<string>> {
-  if (!topic) return new Set();
+/**
+ * Whether someone's settings turn this push off: the switch for its kind (notifyGroups, notifyBills), or, for a
+ * group's push, that one group muted (`mutedGroups`, a list of group ids; older apps don't send it).
+ */
+export function mutes(settings: Record<string, unknown>, topic: PushJob['topic'], groupId?: string): boolean {
+  if (topic && settings[`notify${topic}`] === false) return true;
+  const muted = settings.mutedGroups;
+  return !!groupId && Array.isArray(muted) && muted.includes(groupId);
+}
+
+/** People who switched this kind of notification, or this group, off in the app's settings. */
+async function mutedUsers(userIds: string[], topic: PushJob['topic'], groupId?: string): Promise<Set<string>> {
+  if (!topic && !groupId) return new Set();
   const rows = await prisma.record.findMany({
     where: { userId: { in: userIds }, entity: 'settings', id: 'me', deleted: false },
     select: { userId: true, data: true },
   });
-  const flag = `notify${topic}`;
-  return new Set(rows.filter((r) => (r.data as Record<string, unknown>)[flag] === false).map((r) => r.userId));
+  return new Set(rows.filter((r) => mutes(r.data as Record<string, unknown>, topic, groupId)).map((r) => r.userId));
 }
 
 /**
@@ -49,7 +58,7 @@ export function remindsItself(device: { localReminders: boolean; updatedAt: Date
 }
 
 export async function sendPush(job: PushJob): Promise<{ sent: number; failed: number }> {
-  const muted = await mutedUsers(job.userIds, job.topic);
+  const muted = await mutedUsers(job.userIds, job.topic, job.groupId);
   const devices = (await prisma.device.findMany({ where: { userId: { in: job.userIds.filter((u) => !muted.has(u)) } } }))
     .filter((d) => !remindsItself(d, job.topic));
   if (devices.length === 0) return { sent: 0, failed: 0 };

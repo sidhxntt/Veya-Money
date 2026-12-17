@@ -35,6 +35,8 @@ struct GroupDetailView: View {
                             .padding(.bottom, store.groupTab == .insights ? 110 : 40)
                             .id("top")
                         }
+                        // Pull down for what others added since (their pushes also refresh it, `Notifications`).
+                        .refreshable { await SyncEngine.shared.refresh() }
                         .onChange(of: insightsPage) { _, _ in
                             proxy.scrollTo("top", anchor: .top)
                         }
@@ -387,22 +389,35 @@ private struct BalancesTab: View {
         if !others.isEmpty {
             FormCard(title: "Between others") {
                 ForEach(others, id: \.self) { debt in
-                    HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("\(store.name(debt.from)) owes \(store.name(debt.to)) \(store.inr(debt.amount))")
                             .font(Almanac.font(14, .medium)).foregroundStyle(Theme.body)
-                        Spacer()
-                        // Cover it yourself: their debt clears and they owe you instead.
-                        if !store.isKitty(debt.from) {
-                            SmallButton(title: "I'll pay", style: .outline, height: 30) {
-                                store.ask("Pay \(store.name(debt.to)) for \(store.name(debt.from))?",
-                                          "You pay \(store.name(debt.to)) \(store.inr(debt.amount)). \(store.name(debt.from)) then owes you instead.",
-                                          action: "I paid it") {
-                                    store.payOnBehalf(groupID: group.id, debtor: debt.from, creditor: debt.to, amount: debt.amount, method: "UPI")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            // Cover it yourself: their debt clears and they owe you instead.
+                            if !store.isKitty(debt.from) {
+                                SmallButton(title: "I'll pay", style: .outline, height: 30) {
+                                    store.ask("Pay \(store.name(debt.to)) for \(store.name(debt.from))?",
+                                              "You pay \(store.name(debt.to)) \(store.inr(debt.amount)). \(store.name(debt.from)) then owes you instead.",
+                                              action: "I paid it") {
+                                        store.payOnBehalf(groupID: group.id, debtor: debt.from, creditor: debt.to, amount: debt.amount, method: "UPI")
+                                    }
+                                }
+                            }
+                            // They settled between themselves: anyone in the group can record it.
+                            if !store.isKitty(debt.from) && !store.isKitty(debt.to) {
+                                SmallButton(title: "They settled", style: .outline, height: 30) {
+                                    store.ask("Did \(store.name(debt.from)) pay \(store.name(debt.to))?",
+                                              "Records that \(store.name(debt.from)) paid \(store.name(debt.to)) \(store.inr(debt.amount)). The group is told you added it.",
+                                              action: "Record it") {
+                                        store.recordPaymentBetween(groupID: group.id, from: debt.from, to: debt.to, amount: debt.amount)
+                                    }
                                 }
                             }
                         }
                     }
-                    .frame(minHeight: 50)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50, alignment: .leading)
                     if debt != others.last { RowDivider() }
                 }
             }
@@ -559,7 +574,13 @@ private struct SettlementRow: View {
                     Text(text.title)
                         .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
                         .lineLimit(2)
-                    Text(text.kind).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    if settlement.bankConfirmed == true {
+                        Label("\(text.kind) · confirmed by bank", systemImage: "checkmark.seal.fill")
+                            .font(Almanac.font(12, .medium)).foregroundStyle(Theme.green)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(text.kind).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
@@ -1894,6 +1915,11 @@ private struct GroupSettingsTab: View {
             ToggleRow(label: "Group kitty",
                       subtitle: "A shared pot people put money into and pay from",
                       isOn: Binding(get: { group.hasKitty }, set: { on in store.setKitty(on, for: group.id) }))
+            RowDivider()
+            ToggleRow(label: "Notifications",
+                      subtitle: store.settings.notifyGroups ? "Expenses and settle-ups in this group, from everyone else"
+                                                            : "Group notifications are off for every group in Settings",
+                      isOn: Binding(get: { !store.isMuted(group.id) }, set: { on in store.setMuted(group.id, !on) }))
         }
 
         FormCard(title: "Trip") {
@@ -1977,9 +2003,7 @@ private struct GroupSettingsTab: View {
 
         VStack(spacing: 8) {
             Button {
-                store.ask("Delete \(group.name)?", "Your share of its expenses stays on Home as personal spending. This can't be undone.", action: "Delete group") {
-                    store.deleteGroup(group.id)
-                }
+                store.askDeleteGroup(group.id)
             } label: {
                 Label("Delete group", systemImage: "trash")
                     .font(Almanac.font(15, .semibold))

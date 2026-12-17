@@ -193,6 +193,10 @@ struct PlanDoc: Codable {
     var style: PlanStyle
     var styleSettings: PlanStyleSettings
     var invest: InvestAnswers?
+    var planStarted: Date?
+    var goalsRanked: Bool?
+    var idleCashSeen: String?
+    var monthEnd: MonthEndChoice?
 
     init(_ planner: PlannerState) {
         plan = planner.plan
@@ -203,6 +207,10 @@ struct PlanDoc: Codable {
         style = planner.style
         styleSettings = planner.styleSettings
         invest = planner.invest
+        planStarted = planner.planStarted
+        goalsRanked = planner.goalsRanked
+        idleCashSeen = planner.idleCashSeen
+        monthEnd = planner.monthEnd
     }
 
     func apply(to planner: inout PlannerState) {
@@ -214,6 +222,10 @@ struct PlanDoc: Codable {
         planner.style = style
         planner.styleSettings = styleSettings
         planner.invest = invest
+        planner.planStarted = planStarted
+        planner.goalsRanked = goalsRanked
+        planner.idleCashSeen = idleCashSeen
+        planner.monthEnd = monthEnd
     }
 }
 
@@ -352,4 +364,6 @@ struct SettlementExtra: Codable {
     var kind: SettlementKind = .settle
     var day = 1
     var monthsAgo = 0
+    /// Seen in a bank SMS (`Settlement.bankConfirmed`). Older versions leave it out.
+    var bankConfirmed: Bool? = nil
 }

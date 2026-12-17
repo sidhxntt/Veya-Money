@@ -609,7 +609,7 @@ final class SyncEngine {
                     ?? SettlementExtra()
                 settlements.append(Settlement(id: id, groupID: groupID, from: shared.personFor[from] ?? from, to: shared.personFor[to] ?? to,
                                               amount: Paise.rupees(s["amount"]), day: extra.day, monthsAgo: extra.monthsAgo,
-                                              kind: extra.kind, note: s["note"] as? String ?? ""))
+                                              kind: extra.kind, note: s["note"] as? String ?? "", bankConfirmed: extra.bankConfirmed))
             }
         }
         // Everyone else you've been in a group with, even one that's gone: for the People list and new groups.
@@ -1337,7 +1337,7 @@ final class SyncEngine {
 
             var settlementRows: [String: JSON] = [:]
             for s in settlements {
-                let extra = SettlementExtra(kind: s.kind, day: s.day, monthsAgo: s.monthsAgo)
+                let extra = SettlementExtra(kind: s.kind, day: s.day, monthsAgo: s.monthsAgo, bankConfirmed: s.bankConfirmed)
                 settlementRows[s.id] = [
                     "from": s.from, "to": s.to, "amount": Paise.from(rupees: s.amount), "note": s.note, "extra": MonthStamp.stamp(Wire.object(extra)),
                 ]
@@ -1442,7 +1442,14 @@ final class SyncEngine {
                 } catch { failures += fail("delete expense \(id)", error) }
             }
 
-            // Settle-ups can't be edited, only added and removed.
+            // Settle-ups can't be edited, only added and removed; their details (confirmed by bank) can change.
+            for (id, row) in wire.settlements.sorted(by: { $0.key < $1.key }) {
+                guard let sentPrint = sent.settlements[id], sentPrint != Wire.fingerprint(row), let extra = row["extra"] else { continue }
+                do {
+                    try await write("PATCH", "/v1/groups/\(groupID)/settlements/\(id)", ["extra": extra])
+                    sent.settlements[id] = Wire.fingerprint(row)
+                } catch { failures += fail("settle-up details \(id)", error) }
+            }
             for (id, row) in wire.settlements.sorted(by: { $0.key < $1.key }) where sent.settlements[id] == nil {
                 guard let from = row["from"] as? String, let to = row["to"] as? String,
                       let fromMember = memberIDs[groupID]?[from == "me" ? "me" : from], let toMember = memberIDs[groupID]?[to] else {

@@ -651,6 +651,13 @@ final class AppStore {
         confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: action)
     }
 
+    /// The same with a second answer, for a question that isn't yes or no.
+    func ask(_ title: String, _ message: String, action label: String, _ action: @escaping @MainActor () -> Void,
+             or otherLabel: String, _ other: @escaping @MainActor () -> Void) {
+        sheet = nil
+        confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: action, otherLabel: otherLabel, other: other)
+    }
+
     /// A toast at the top of the screen (see `Toasts`). Its colour comes from the words unless given.
     func showToast(_ message: String, tone: Toast.Tone? = nil) {
         Toasts.shared.say(message, tone: tone)
@@ -746,6 +753,7 @@ final class AppStore {
         }
         if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }
+        planner.savings.removeAll { $0.id == "tx-\(id)" }
         showToast("Transaction deleted")
     }
 
@@ -1269,7 +1277,17 @@ final class AppStore {
         return Int((Double(sub.amount) / Double(group.members.count)).rounded())
     }
 
+    /// A category budget is a limit inside its plan bucket, so it's kept to what the bucket has left for it (S16).
     func setBudget(_ category: Category, limit: Int) {
+        if let room = budgetRoom(for: category), limit > room {
+            guard room > 0 else {
+                showToast("\(bucketName(of: category)) has nothing left for a \(category.label) budget. Lower another one first.")
+                return
+            }
+            budgets[category] = room
+            showToast("\(category.label) budget set to \(inr(room)), all that's left in \(bucketName(of: category))")
+            return
+        }
         budgets[category] = limit
         showToast("\(category.label) budget set to \(inr(limit))")
     }
@@ -1312,7 +1330,7 @@ final class AppStore {
         guard let index = goals.firstIndex(where: { $0.id == goalID }) else { return }
         goals[index].saved += amount
         // Every amount is kept, on your own goals too: each one is a marble in the goal's tank.
-        goals[index].contributions.append(Contribution(who: "You", amount: amount))
+        goals[index].contributions.append(Contribution(who: "You", amount: amount, date: Date()))
         showToast("\(inr(amount)) added to \(goals[index].name)")
     }
 

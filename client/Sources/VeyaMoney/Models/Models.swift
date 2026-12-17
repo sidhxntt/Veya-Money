@@ -560,6 +560,8 @@ struct Settlement: Codable, Identifiable, Hashable, Sendable {
     var monthsAgo: Int = 0
     var kind: SettlementKind = .settle
     var note: String = ""
+    /// The bank SMS for it came in on the payer's or payee's phone: it really happened, not just a tap.
+    var bankConfirmed: Bool? = nil
 }
 
 /// What a money movement between two people was.
@@ -789,6 +791,8 @@ struct LentItem: Codable, Identifiable, Hashable, Sendable {
 struct Contribution: Codable, Hashable, Sendable {
     var who: String
     var amount: Int
+    /// When it was added. Nil for amounts added before entries were dated.
+    var date: Date? = nil
 }
 
 struct Goal: Codable, Identifiable, Hashable, Sendable {
@@ -802,8 +806,16 @@ struct Goal: Codable, Identifiable, Hashable, Sendable {
     var members: [String] = []
     /// Each person aims for an equal part of the target, instead of everyone pooling freely.
     var equalShares: Bool = false
+    /// The emergency fund, switched on the goal. Nil for goals from before the switch: then a name with
+    /// "emergency" in it still counts.
+    var isEmergency: Bool? = nil
+    /// Finished with "I spent it": kept for the record, out of the goals list, the plan and the Invest tab.
+    var archived: Bool? = nil
 
     var progress: Double { target > 0 ? Double(saved) / Double(target) : 0 }
+    var isArchived: Bool { archived == true }
+    /// Whether this is the emergency fund: the switch, or the name for goals that never had it set.
+    var isEmergencyFund: Bool { isEmergency ?? name.localizedCaseInsensitiveContains("emergency") }
 }
 
 struct Rule: Codable, Identifiable, Hashable, Sendable {
@@ -843,6 +855,8 @@ struct AppSettings: Codable, Hashable, Sendable {
     var notifyGoals = true
     var notifyIncome = true
     var notifyPlan = true
+    /// Groups whose pushes you muted, by group id. The server's push worker reads it (`mutedGroups`).
+    var mutedGroups: [String] = []
 
     /// The UPI ID friends pay you on: the first of yours.
     var mainUPI: String { Ledger.mainUPI(upi) }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/db.js';
-import { remindsItself } from '../src/worker/push.js';
+import { mutes, remindsItself } from '../src/worker/push.js';
 import { api, signIn } from './helpers.js';
 
 describe('bill reminders: the phone or the server, never both', () => {
@@ -22,5 +22,18 @@ describe('bill reminders: the phone or the server, never both', () => {
     expect((await prisma.device.findUnique({ where: { token } }))?.localReminders).toBe(true);
     await api().post('/v1/devices').set(s.auth).send({ token, environment: 'production' }).expect(201);
     expect((await prisma.device.findUnique({ where: { token } }))?.localReminders).toBe(false);
+  });
+});
+
+describe('muting one group (edge case R20)', () => {
+  it("a muted group's pushes stop; other groups, bills and older apps are untouched", () => {
+    expect(mutes({ mutedGroups: ['g1'] }, 'Groups', 'g1')).toBe(true);
+    expect(mutes({ mutedGroups: ['g1'] }, 'Groups', 'g2')).toBe(false);
+    expect(mutes({ mutedGroups: ['g1'] }, 'Bills')).toBe(false);
+    // The switch for every group still wins.
+    expect(mutes({ notifyGroups: false }, 'Groups', 'g2')).toBe(true);
+    // An app from before per-group muting sends no list.
+    expect(mutes({ notifyGroups: true }, 'Groups', 'g1')).toBe(false);
+    expect(mutes({ mutedGroups: 'g1' }, 'Groups', 'g1')).toBe(false);
   });
 });

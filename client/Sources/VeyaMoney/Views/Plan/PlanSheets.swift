@@ -220,6 +220,8 @@ struct IncomeSheet: View {
     @State private var amountText = ""
     @State private var day = 1
     @State private var frequency: IncomeFrequency = .monthly
+    /// The month quarterly or yearly money lands in, 1 to 12.
+    @State private var month = Calendar(identifier: .gregorian).component(.month, from: Date())
     @State private var loaded = false
 
     var body: some View {
@@ -231,18 +233,27 @@ struct IncomeSheet: View {
                   subtitle: "Take-home pay, after tax",
                   primary: incomeID == nil ? "Add income" : "Save", enabled: valid,
                   error: (!name.isEmpty || !amountText.isEmpty) && !valid ? "Add a name and an amount" : nil,
-                  onSave: { store.saveIncome(id: incomeID, name: clean, amount: amount, day: day, frequency: frequency) },
+                  onSave: { store.saveIncome(id: incomeID, name: clean, amount: amount, day: day, frequency: frequency, month: month) },
                   secondary: remove) {
             SheetTextField(label: "Name", text: $name, placeholder: "Salary")
             SheetTextField(label: "Amount (₹)", text: $amountText, placeholder: "0", numeric: true)
             Text("How often").font(Knead.font(13)).foregroundStyle(Theme.subtle)
             ChipPicker(options: IncomeFrequency.allCases.map { ($0, $0.rawValue) }, selection: $frequency)
-            if frequency != .weekly {
+            if frequency.landsInSomeMonths {
+                StepperRow(label: frequency == .quarterly ? "First lands in" : "Lands in", value: Planner.monthNames[month - 1],
+                           minus: { month = month == 1 ? 12 : month - 1 }, plus: { month = month == 12 ? 1 : month + 1 })
+            }
+            if frequency != .weekly && frequency != .fortnightly {
                 StepperRow(label: "Usually lands on the", value: Planner.ordinalDay(day),
                            minus: { day = max(1, day - 1) }, plus: { day = min(31, day + 1) })
             }
-            if frequency == .weekly && amount > 0 {
-                Text("About \(store.inr(amount * 52 / 12)) a month.").font(Knead.font(12)).foregroundStyle(Theme.subtle)
+            if (frequency == .weekly || frequency == .fortnightly) && amount > 0 {
+                Text("About \(store.inr(amount * (frequency == .weekly ? 52 : 26) / 12)) a month.").font(Knead.font(12)).foregroundStyle(Theme.subtle)
+            }
+            if frequency.landsInSomeMonths {
+                Text("Counted only in the month\(frequency == .quarterly ? "s" : "") it lands, not spread over the year.")
+                    .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear {
@@ -253,6 +264,7 @@ struct IncomeSheet: View {
             amountText = String(income.amount)
             day = income.day
             frequency = income.frequency
+            if let lands = income.month, (1...12).contains(lands) { month = lands }
         }
     }
 }
