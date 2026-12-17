@@ -200,17 +200,21 @@ struct PlanStyleSetupView: View {
                 for category in top { s.envelopes[category] = max(1_000, store.budgets[category] ?? usual(category)) }
             }
         case .saveFirst:
+            // The first time: start from what you really keep, nudged up (the financial picture), on the nearest tile.
+            if store.planner.style != .saveFirst, let save = store.suggestedSavePercent {
+                s.saveFirstPercent = [10, 15, 20, 25, 30, 40].min { abs($0 - save) < abs($1 - save) } ?? 20
+            }
             if s.saveFirstGoals.isEmpty {
                 s.saveFirstGoals = store.goals.filter { $0.groupID == nil }.prefix(2).map { "goal:" + $0.id }
                     + store.bills.filter { store.planner.investmentBills.contains($0.id) }.map { "bill:" + $0.id }
             }
         case .noBudget:
-            if s.freeSave == 0 { s.freeSave = roundTo(income / 5, 1_000) }
+            if s.freeSave == 0 { s.freeSave = roundTo(income * (store.suggestedSavePercent ?? 20) / 100, 1_000) }
         case .kakeibo:
             if s.pillars.isEmpty {
                 for category in Category.allCases { s.pillars[category] = Planner.defaultPillar(category) }
             }
-            if s.kakeiboSave == 0 { s.kakeiboSave = roundTo(income * 15 / 100, 1_000) }
+            if s.kakeiboSave == 0 { s.kakeiboSave = roundTo(income * (store.suggestedSavePercent ?? 15) / 100, 1_000) }
         case .sinkingFunds:
             if s.funds.isEmpty {
                 s.funds = Planner.fundIdeas.map { idea in
@@ -220,7 +224,8 @@ struct PlanStyleSetupView: View {
                 }
             }
         case .debtPayoff:
-            for emi in store.planner.emis where s.rates[emi.id] == nil { s.rates[emi.id] = 14 }
+            // Rates you gave for a loan in the financial picture; the rest stay assumed until set.
+            for loan in store.picture.loans where s.rates[loan.id] == nil { s.rates[loan.id] = loan.rate }
         case .unevenIncome:
             if s.baseIncome == 0 { s.baseIncome = roundTo(min(store.leanIncome, income), 1_000, up: false) }
         case .shared:
@@ -665,26 +670,36 @@ struct PlanStyleSetupView: View {
         let emis = store.planner.emis.filter { $0.monthsLeft > 0 }
         switch step {
         case 0:
-            intro("Your loans", "Add the interest rate for each. It decides the order if you go for avalanche.")
+            // From the financial picture: each loan's amount outstanding and rate, and card dues you carry.
+            let debts = store.payoffDebts(rates: s.rates)
+            intro("Your loans", "What's left on each and its interest rate. The rate decides the order if you go for avalanche.")
             FormCard {
-                if emis.isEmpty { EmptyLine(text: "No EMIs yet") }
-                ForEach(emis) { emi in
+                if debts.isEmpty { EmptyLine(text: "No EMIs yet") }
+                ForEach(debts) { debt in
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack {
+                        HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(emi.name).font(Knead.font(15, .semibold))
-                                Text("\(store.inr(emi.amount)) a month · \(emi.monthsLeft) left · \(store.inr(emi.leftToPay)) to go")
+                                Text(debt.name).font(Knead.font(15, .semibold))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(debtLine(debt))
                                     .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
+                            if !debt.id.hasPrefix("card-") {
+                                SmallButton(title: debt.bearsInterest ? "Edit" : "What's left?", style: .outline, height: 30) {
+                                    store.sheet = .loanDetail(debt.id)
+                                }
+                            }
                         }
                         HStack(spacing: 10) {
-                            Text("Interest").font(Knead.font(13)).foregroundStyle(Theme.subtle)
+                            Text(s.rates[debt.id] == nil && debt.rate == nil ? "Interest (assumed)" : "Interest")
+                                .font(Knead.font(13)).foregroundStyle(Theme.subtle)
                             Spacer()
-                            RoundStepButton(symbol: "minus", label: "Lower rate") { s.rates[emi.id] = max(0, (s.rates[emi.id] ?? 14) - 0.5) }
-                            Text(String(format: "%.1f%%", s.rates[emi.id] ?? 14))
+                            RoundStepButton(symbol: "minus", label: "Lower rate") { s.rates[debt.id] = max(0, rate(debt) - 0.5) }
+                            Text(String(format: "%.1f%%", rate(debt)))
                                 .font(Knead.font(15, .bold)).monospacedDigit().frame(width: 62)
-                            RoundStepButton(symbol: "plus", label: "Higher rate") { s.rates[emi.id] = min(48, (s.rates[emi.id] ?? 14) + 0.5) }
+                            RoundStepButton(symbol: "plus", label: "Higher rate") { s.rates[debt.id] = min(48, rate(debt) + 0.5) }
                         }
                     }
                     .padding(.vertical, 12)
@@ -702,7 +717,7 @@ struct PlanStyleSetupView: View {
                           selected: s.debtMethod == .avalanche) { s.debtMethod = .avalanche }
             }
             FormCard(title: "Order") {
-                let order = store.debtOrder(s.debtMethod, rates: s.rates)
+                let order = store.payoffOrder(s.debtMethod, rates: ratesForOrder)
                 ForEach(Array(order.enumerated()), id: \.element.id) { index, emi in
                     HStack(spacing: 12) {
                         Text("\(index + 1)")
@@ -713,7 +728,7 @@ struct PlanStyleSetupView: View {
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
                         Text(emi.name).font(Knead.font(15, .medium))
                         Spacer()
-                        Text(s.debtMethod == .snowball ? store.inr(emi.leftToPay) : String(format: "%.1f%%", s.rates[emi.id] ?? 14))
+                        Text(s.debtMethod == .snowball ? store.inr(emi.balance) : String(format: "%.1f%%", rate(emi)))
                             .font(Knead.font(14, .semibold)).monospacedDigit()
                     }
                     .padding(.vertical, 10)
@@ -721,16 +736,16 @@ struct PlanStyleSetupView: View {
                 }
             }
         case 2:
-            let without = store.monthsToDebtFree(extra: 0, method: s.debtMethod, rates: s.rates)
-            let with = store.monthsToDebtFree(extra: s.debtExtra, method: s.debtMethod, rates: s.rates)
+            let without = store.monthsToDebtFree(extra: 0, method: s.debtMethod, rates: ratesForOrder)
+            let with = store.monthsToDebtFree(extra: s.debtExtra, method: s.debtMethod, rates: ratesForOrder)
             intro("Extra each month", "On top of your EMIs. Even a little clears loans much sooner.")
             AmountDial(label: "Extra towards loans", value: $s.debtExtra, step: 500)
             QuickPicks(options: [1_000, 2_000, 5_000, 10_000].map { (short($0), $0) }, value: $s.debtExtra)
             BigFigure(label: "Debt-free by", value: store.monthYear(monthsFromNow: with),
                       note: without > with ? "\(without - with) month\(without - with == 1 ? "" : "s") sooner than EMIs alone" : "Same as EMIs alone")
         default:
-            let months = store.monthsToDebtFree(extra: s.debtExtra, method: s.debtMethod, rates: s.rates)
-            let first = store.debtOrder(s.debtMethod, rates: s.rates).first
+            let months = store.monthsToDebtFree(extra: s.debtExtra, method: s.debtMethod, rates: ratesForOrder)
+            let first = store.payoffOrder(s.debtMethod, rates: ratesForOrder).first
             intro("Your payoff plan", "\(s.debtMethod.rawValue), with \(store.inr(s.debtExtra)) extra a month.")
             FormCard {
                 InfoLine(title: "EMIs each month", value: store.inr(emis.reduce(0) { $0 + $1.amount }))
@@ -740,6 +755,26 @@ struct PlanStyleSetupView: View {
                 InfoLine(title: "Debt-free by", value: store.monthYear(monthsFromNow: months), bold: true)
             }
         }
+    }
+
+    /// A debt's rate: the plan's, else the one you gave for the loan, else 14% for a loan and 36% for a card (assumed).
+    private func rate(_ debt: AppStore.PayoffDebt) -> Double {
+        s.rates[debt.id] ?? debt.rate ?? (debt.id.hasPrefix("card-") ? 36 : 14)
+    }
+
+    /// Every debt's rate as `rate(_:)` gives it, for the order and the debt-free month.
+    private var ratesForOrder: [String: Double] {
+        var out = s.rates
+        for debt in store.payoffDebts(rates: s.rates) where out[debt.id] == nil { out[debt.id] = rate(debt) }
+        return out
+    }
+
+    private func debtLine(_ debt: AppStore.PayoffDebt) -> String {
+        if debt.id.hasPrefix("card-") { return "Card dues carried · \(store.inr(debt.balance)) · \(store.inr(debt.payment)) minimum" }
+        let left = store.planner.emis.first { $0.id == debt.id }?.monthsLeft ?? 0
+        return debt.bearsInterest
+            ? "\(store.inr(debt.payment)) a month · \(store.inr(debt.balance)) outstanding"
+            : "\(store.inr(debt.payment)) a month · \(left) left · about \(store.inr(debt.balance)) to go"
     }
 
     // MARK: - Uneven income

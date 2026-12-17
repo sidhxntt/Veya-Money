@@ -540,6 +540,8 @@ final class SyncEngine {
         planner.savings = list("savings", SavingsEntry.self) { MonthRoll.saving($0, passed: $1) }
         store.refill(\.aiKept, list("kept", KeptAnswer.self).map(\.message))
         if single("plan") != nil { singleton("plan", PlanDoc(planner)).apply(to: &planner) }
+        // Its own record, so an older app that rewrites the plan never drops it.
+        if single("picture") != nil { planner.picture = singleton("picture", PictureAnswers()) }
         store.planner = planner
 
         // Groups.
@@ -997,6 +999,8 @@ final class SyncEngine {
             put("budget", category.rawValue, ["category": category.rawValue, "limit": limit])
         }
         put("plan", "me", Wire.object(PlanDoc(store.planner)))
+        // Holdings, loan details and corrections: the user's own, sent only once there's something in it.
+        if !store.planner.picture.isEmpty { put("picture", "me", Wire.object(store.planner.picture)) }
 
         var extras = SettingsExtras()
         extras.setAccounts(store.accountDigits, balances: store.balances, included: store.accountIncluded)

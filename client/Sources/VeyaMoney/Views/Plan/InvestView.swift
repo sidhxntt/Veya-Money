@@ -7,40 +7,56 @@ struct InvestView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if store.plan == nil {
-                needsPlan
-            } else if planSaves == 0 {
-                nothingSaved
-            } else if let invest = store.investPlan {
-                InvestResult(invest: invest)
+            // What there is to invest: what you really keep, else your plan's savings, else an amount you set.
+            if let amount = store.investAmount {
+                if amount.monthly == 0 {
+                    nothingSaved
+                } else if let invest = store.investPlan {
+                    InvestResult(invest: invest)
+                } else {
+                    intro(amount.monthly)
+                }
             } else {
-                intro
+                needsAmount
             }
+            PictureEntry()
         }
-    }
-
-    /// What the plan's savings buckets come to each month.
-    private var planSaves: Int {
-        store.plan?.buckets.filter(\.isSavings).reduce(0) { $0 + store.target($1) } ?? 0
     }
 
     // MARK: Before there's anything to invest
 
-    private var needsPlan: some View {
+    @State private var typedText = ""
+
+    /// No plan and not enough logged yet: an amount you type is enough to start (U2).
+    private var needsAmount: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Investing starts with what your money plan sets aside each month. Pick a plan, and we'll split its savings to fit your age, goals and income.")
+            Text("Investing starts with what you keep each month. Once a month or two is logged we work it out; until then, say roughly how much you could put away, or pick a money plan.")
                 .font(Knead.font(14))
                 .foregroundStyle(Theme.subtle)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            VStack(alignment: .leading, spacing: 10) {
+                SheetTextField(label: "Each month (₹)", text: $typedText, placeholder: "5000", numeric: true)
+                SmallButton(title: "Use this amount", style: .dark, height: 40) {
+                    let amount = rupees(typedText)
+                    guard amount > 0 else { return store.showToast("Type an amount first") }
+                    store.setInvestTyped(amount)
+                }
+            }
+            .padding(16)
+            .background(shape.fill(Theme.card))
+            .sticker(shape)
             MoneyPlansEntry()
         }
     }
 
     private var nothingSaved: some View {
-        RichEmptyState(
-            animation: "EmptyInvestSave", tint: AssetClass.cash.color, title: "Your plan saves ₹0",
-            message: "There's nothing set aside to invest yet. Give your plan a savings bucket, even a small one, and it shows up here.",
+        let real = store.picture.saving != nil
+        return RichEmptyState(
+            animation: "EmptyInvestSave", tint: AssetClass.cash.color, title: real ? "Nothing kept lately" : "Your plan saves ₹0",
+            message: real ? "Over the last few months spending has used everything that came in, so there's nothing to invest yet. Trim a bucket and it shows up here."
+                : "There's nothing set aside to invest yet. Give your plan a savings bucket, even a small one, and it shows up here.",
             primary: ("Edit plan", { if let style = store.planStyle { store.push(.planStyle(style)) } }),
             secondary: ("See all plans", { withAnimation(.snappy) { store.moneyPlanTab = .plan } }),
             cardTitle: "How to start",
@@ -53,7 +69,7 @@ struct InvestView: View {
 
     // MARK: Intro
 
-    private var intro: some View {
+    private func intro(_ monthly: Int) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             let hero = RoundedRectangle(cornerRadius: 24, style: .continuous)
             VStack(alignment: .leading, spacing: 14) {
@@ -69,10 +85,10 @@ struct InvestView: View {
                 }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Put \(store.inr(planSaves)) a month to work")
+                    Text("Put \(store.inr(monthly)) a month to work")
                         .font(Knead.font(24, .bold)).tracking(-0.6)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Answer a few quick questions and we'll split what your plan saves across equity, debt, gold and cash, fitted to your age, goals, income and how you feel about risk.")
+                    Text("Answer a few quick questions and we'll split what you keep across equity, debt, gold and cash, fitted to your age, goals, income and how you feel about risk. Some answers are filled in from your data for you to check.")
                         .font(Knead.font(14)).foregroundStyle(Theme.body)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -102,10 +118,10 @@ struct InvestView: View {
                              value: store.age.map { "\($0) · \(LifeStage(age: $0).name)" } ?? "We'll ask")
                     InvestDivider()
                     KnownRow(symbol: "indianrupeesign", tint: Color(hex: 0x3DDC97), title: "Income",
-                             value: "\(store.inr(store.monthlyIncome)) a month")
+                             value: "\(store.inr(store.pictureIncome)) a month")
                     InvestDivider()
-                    KnownRow(symbol: "chart.pie.fill", tint: Color.white, title: store.plan?.name ?? "Money plan",
-                             value: "Saves \(store.inr(planSaves))")
+                    KnownRow(symbol: "chart.pie.fill", tint: Color.white, title: "Kept each month",
+                             value: store.inr(monthly))
                     InvestDivider()
                     KnownRow(symbol: "target", tint: Color(hex: 0xB9A1FF), title: "Goals",
                              value: goalsLine)
@@ -150,7 +166,7 @@ struct InvestView: View {
     private var emiLine: String {
         let total = store.planner.emis.filter { $0.monthsLeft > 0 }.reduce(0) { $0 + $1.amount }
         guard total > 0 else { return "None" }
-        let share = store.monthlyIncome > 0 ? total * 100 / store.monthlyIncome : 0
+        let share = store.pictureIncome > 0 ? total * 100 / store.pictureIncome : 0
         return "\(store.inr(total)) · \(share)% of income"
     }
 }
@@ -167,6 +183,7 @@ private struct InvestResult: View {
             if invest.shortfall > 0 || !invest.undated.isEmpty { heads }
             if let wrenTopic { AskWrenCard(topic: wrenTopic) }
             slicesCard
+            if invest.invested != nil || !invest.held.isEmpty { alreadyCard }
             profileCard
             checksCard
             footer
@@ -300,6 +317,46 @@ private struct InvestResult: View {
         }
     }
 
+    // MARK: What you already do
+
+    /// Plan against what you already invest and hold (from the financial picture), by type of asset only.
+    private var alreadyCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let held = AssetClass.allCases.compactMap { asset in invest.held[asset].map { (asset: asset, amount: $0) } }.filter { $0.amount > 0 }
+        let heldTotal = held.reduce(0) { $0 + $1.amount }
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("What you already do")
+            VStack(alignment: .leading, spacing: 12) {
+                if let invested = invest.invested {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("You invest about \(store.inr(invested)) a month").font(Knead.font(15, .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(invested >= invest.monthly ? "That's all of what this plan puts to work, or more."
+                             : "This plan puts \(store.inr(invest.monthly - invested)) more to work each month.")
+                            .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if heldTotal > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("You hold \(store.inr(heldTotal))").font(Knead.font(15, .semibold))
+                        MixBar(mix: Dictionary(uniqueKeysWithValues: held.map { ($0.asset, $0.amount * 100 / heldTotal) }), height: 10)
+                        Text(held.map { "\($0.asset.name) \($0.amount * 100 / heldTotal)%" }.joined(separator: " · "))
+                            .font(Knead.font(12, .medium)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                        if invest.steered {
+                            Text("New long-term money goes to what your holdings are short of, so the whole lot moves towards your mix.")
+                                .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Theme.card))
+            .sticker(shape)
+        }
+    }
+
     // MARK: Profile
 
     private var profileCard: some View {
@@ -415,7 +472,7 @@ private struct InvestResult: View {
                     withAnimation(.snappy) { store.moneyPlanTab = .plan }
                 }
             }
-            Text("A guide worked out from your plan and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions.")
+            Text("A guide worked out from your financial picture and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions.")
                 .font(Knead.font(11))
                 .foregroundStyle(Theme.subtle)
                 .multilineTextAlignment(.center)

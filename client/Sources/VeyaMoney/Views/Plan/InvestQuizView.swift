@@ -2,6 +2,11 @@ import SwiftUI
 
 /// The Invest tab's questions, one at a time. Picking an answer moves on by itself; your age is
 /// asked too if your profile doesn't have it. Answers are kept, so redoing starts from them.
+///
+/// Built on the financial picture (`docs/edge-cases.md`, section V): what the data can answer is filled in for you
+/// to check (how steady income is, costly debt, investing before), how long savings would last is worked out from
+/// your balances and not asked at all when they're known, and three more are asked: what you already hold, how
+/// much you invest each month, and when you'd like to stop working.
 struct InvestQuizView: View {
     @Environment(AppStore.self) private var store
     @State private var answers = InvestAnswers()
@@ -11,14 +16,37 @@ struct InvestQuizView: View {
     @State private var age = 25
     @State private var started = false
     @State private var advancing = false
+    /// Questions filled in from your data, for you to check.
+    @State private var filled: Set<InvestQuestion> = []
+    /// Asked only when balances can't tell.
+    @State private var askCushion = true
+    @State private var holdingTexts: [HoldingType: String] = [:]
+    @State private var holdingsTouched = false
+    @State private var investingText = ""
+    @State private var seenInvesting: Int?
+    @State private var retire: Int?
+    @State private var retireAnswered = false
 
     private enum Step: Hashable {
         case age
         case question(InvestQuestion)
+        case holdings
+        case investing
+        case retire
     }
 
     private var steps: [Step] {
-        (askAge ? [Step.age] : []) + InvestQuestion.allCases.map { Step.question($0) }
+        var out: [Step] = askAge ? [.age] : []
+        for question in InvestQuestion.allCases {
+            if question == .cushion && !askCushion { continue }
+            if question == .horizon { out.append(.retire) }
+            out.append(.question(question))
+            if question == .experience {
+                out.append(.holdings)
+                if seenInvesting != nil { out.append(.investing) }
+            }
+        }
+        return out
     }
 
     private var step: Step { steps[min(index, steps.count - 1)] }
@@ -42,6 +70,7 @@ struct InvestQuizView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
 
             buttons
                 .padding(.horizontal, 20)
@@ -53,6 +82,17 @@ struct InvestQuizView: View {
             started = true
             answers = store.investAnswers ?? InvestAnswers()
             askAge = store.age == nil
+            // What the picture can answer, filled in where you haven't answered yet.
+            for (question, pick) in store.pictureInvestPicks where answers.picks[question] == nil {
+                answers.picks[question] = pick
+                filled.insert(question)
+            }
+            askCushion = store.cushionPick == nil
+            for (type, holding) in store.pictureAnswers.holdings { holdingTexts[type] = String(holding.amount) }
+            seenInvesting = store.picture.investing?.amount
+            investingText = seenInvesting.map(String.init) ?? ""
+            retire = store.pictureAnswers.retireAge
+            retireAnswered = retire != nil
         }
     }
 
@@ -92,11 +132,65 @@ struct InvestQuizView: View {
             AgeRuler(age: $age)
         case .question(let question):
             header(symbol: question.symbol, title: question.title, hint: question.hint)
+            if let note = note(for: question) { FilledNote(text: note) }
             VStack(spacing: 10) {
                 ForEach(Array(question.options.enumerated()), id: \.offset) { offset, option in
-                    optionRow(question, offset, option)
+                    optionRow(on: answers.picks[question] == offset, label: option.label, detail: option.detail) {
+                        pick(question, offset)
+                    }
                 }
             }
+        case .holdings:
+            header(symbol: "chart.pie.fill", title: "What do you already hold?",
+                   hint: "Rough amounts by type, including PF and NPS through work. Your mix is then worked out for everything you hold, and new money goes to whatever is short.")
+            VStack(spacing: 12) {
+                ForEach(HoldingType.allCases) { type in
+                    SheetTextField(label: "\(type.name) (₹)",
+                                   text: Binding(get: { holdingTexts[type] ?? "" }, set: { holdingTexts[type] = $0; holdingsTouched = true }),
+                                   placeholder: "0", numeric: true)
+                }
+            }
+            Button("I don't hold any") {
+                holdingTexts = [:]
+                holdingsTouched = true
+                next()
+            }
+            .font(Knead.font(14, .semibold))
+            .foregroundStyle(Theme.ink)
+            Text("Kept with your account and never shared. By type only: no fund or share names.")
+                .font(Knead.font(12)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
+        case .investing:
+            header(symbol: "arrow.up.right", title: "How much do you invest each month already?",
+                   hint: "Filled in from the SIPs and investment payments in your SMS. Change it if it's wrong.")
+            SheetTextField(label: "Each month (₹)", text: $investingText, placeholder: "0", numeric: true)
+        case .retire:
+            header(symbol: "sun.horizon.fill", title: "When would you like to stop working?",
+                   hint: "It sets how long your long-term money has to grow.")
+            VStack(spacing: 10) {
+                ForEach([45, 50, 55, 58, 60, 65], id: \.self) { when in
+                    optionRow(on: retireAnswered && retire == when, label: "At \(when)",
+                              detail: store.age.map { $0 < when ? "In about \(when - $0) years" : "Soon" }) {
+                        pickRetire(when)
+                    }
+                }
+                optionRow(on: retireAnswered && retire == nil, label: "Not sure yet", detail: "We'll go by your answer to the next question") {
+                    pickRetire(nil)
+                }
+            }
+        }
+    }
+
+    /// Why an answer is already picked, or a hint from your data.
+    private func note(for question: InvestQuestion) -> String? {
+        if question == .health && store.picture.premiumsSeen {
+            return "Insurance premiums show up in your SMS. Pick what they cover."
+        }
+        guard filled.contains(question) else { return nil }
+        switch question {
+        case .income: return "Filled in from \(store.picture.incomeMonths) months of credits. Change it if it's wrong."
+        case .costlyDebt: return "Filled in from your card dues and loan rates. Change it if it's wrong."
+        case .experience: return "Filled in from the investment payments in your SMS. Change it if it's wrong."
+        default: return "Filled in from your data. Change it if it's wrong."
         }
     }
 
@@ -120,18 +214,16 @@ struct InvestQuizView: View {
         .foregroundStyle(Theme.ink)
     }
 
-    private func optionRow(_ question: InvestQuestion, _ offset: Int, _ option: InvestOption) -> some View {
-        let on = answers.picks[question] == offset
+    private func optionRow(on: Bool, label: String, detail: String?, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return Button {
-            pick(question, offset)
-        } label: {
+        return Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(option.label).font(Knead.font(16, .semibold))
+                    Text(label).font(Knead.font(16, .semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    if let detail = option.detail {
+                    if let detail {
                         Text(detail).font(Knead.font(12)).foregroundStyle(Theme.body)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
@@ -170,8 +262,8 @@ struct InvestQuizView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Previous question")
             }
-            // Questions move on when you pick; the age step and an already-answered question need a button.
-            if step == .age || isAnswered {
+            // Questions move on when you pick; the other steps and an already-answered question need a button.
+            if isAnswered {
                 Button { next() } label: {
                     HStack(spacing: 8) {
                         Text(index == steps.count - 1 ? "See my mix" : "Next")
@@ -192,14 +284,30 @@ struct InvestQuizView: View {
     }
 
     private var isAnswered: Bool {
-        if case .question(let question) = step { return answers.picks[question] != nil }
-        return false
+        switch step {
+        case .question(let question): return answers.picks[question] != nil
+        case .retire: return retireAnswered
+        case .age, .holdings, .investing: return true
+        }
     }
 
     // MARK: Flow
 
     private func pick(_ question: InvestQuestion, _ offset: Int) {
         withAnimation(.snappy) { answers.picks[question] = offset }
+        filled.remove(question)
+        advance()
+    }
+
+    private func pickRetire(_ when: Int?) {
+        withAnimation(.snappy) {
+            retire = when
+            retireAnswered = true
+        }
+        advance()
+    }
+
+    private func advance() {
         advancing = true
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
@@ -218,6 +326,8 @@ struct InvestQuizView: View {
     }
 
     private func finish() {
+        // Worked out from your balances when they're known.
+        if !askCushion, let cushion = store.cushionPick { answers.picks[.cushion] = cushion }
         guard answers.isComplete else {
             if let first = steps.firstIndex(where: { if case .question(let q) = $0 { return answers.picks[q] == nil } else { return false } }) {
                 forward = first > index
@@ -227,9 +337,31 @@ struct InvestQuizView: View {
             return
         }
         if askAge { store.setAge(age) }
+        if holdingsTouched { store.saveHoldings(holdingTexts.mapValues { rupees($0) }) }
+        if let seen = seenInvesting {
+            let said = rupees(investingText)
+            if said != seen || store.pictureAnswers.corrections[.investing] == nil { store.correctFigure(.investing, to: said) }
+        }
+        if retireAnswered { store.setRetireAge(retire) }
         store.saveInvestAnswers(answers)
         store.moneyPlanTab = .invest
         store.pop()
         store.showToast("Your investing mix is ready")
+    }
+}
+
+/// "Filled in from your data": an answer picked for you to check.
+private struct FilledNote: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "sparkles")
+            .font(Knead.font(13, .medium))
+            .foregroundStyle(Theme.ink)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

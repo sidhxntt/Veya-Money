@@ -121,6 +121,7 @@ struct PlanHomeView: View {
                 SectionLabel("Buckets · \(plan.buckets.count)").padding(.top, 2)
                 BucketsCard(plan: plan)
                 MonthReview(plan: plan)
+                PictureEntry()
                 Button {
                     store.push(.planStyle(store.planner.style))
                 } label: {
@@ -138,6 +139,7 @@ struct PlanHomeView: View {
                     .frame(maxWidth: .infinity, minHeight: 40)
             } else {
                 MoneyPlansEntry()
+                PictureEntry()
                 if store.planner.incomes.isEmpty {
                     // A plan splits your income, so it helps to have that first.
                     Button { store.sheet = .income(nil) } label: {
