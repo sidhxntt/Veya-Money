@@ -80,6 +80,16 @@ for (const direction of ['input', 'output']) wrenTokens.inc({ direction }, 0);
 export const captures = counter('captures_total', 'Payments handed to the app by Shortcuts, by channel and iOS version', ['channel', 'ios']);
 export const appOpens = counter('app_opens_total', 'Signed-in app launches and returns to the app, by iOS version', ['ios']);
 
+/**
+ * Bank SMS the app was handed and couldn't read, by bank (a fixed list), why (no amount, no money-in or -out word,
+ * or which "not a payment" check stopped it) and which word lists the phone had (`builtin`, the server's
+ * `current` PARSER_WORDS, or an `older` one). Never the message, an amount or a name. A jump for one bank means it
+ * changed its wording (alert "Bank SMS going unread"): fix with PARSER_WORDS.
+ */
+export const smsUnread = counter('sms_unread_total', 'Bank SMS the app could not read, by bank, reason and word lists', ['bank', 'reason', 'words']);
+/** SMS people chose to send because one was read wrong (`/v1/captures/report`), by bank and what was wrong. */
+export const smsReports = counter('sms_reports_total', 'SMS people sent in because one was read wrong, by bank and problem', ['bank', 'problem']);
+
 /** The iOS version the app sends, as major.minor (`X-iOS-Version: 27.1` gives "27.1", "27" gives "27.0").
  *  Only plausible ones (iOS 18 to 40, minor up to 9) become labels, so a made-up header can't run up
  *  thousands of series; anything else is "other", and apps from before it was sent are "unknown". */

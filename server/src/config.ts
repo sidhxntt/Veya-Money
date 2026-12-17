@@ -18,6 +18,33 @@ export const shortcutGuides = z.string()
     name: z.string().min(1).max(80).optional(),
   })));
 
+/** The bank SMS reader's word lists the server can change (`AlertWords.List` in the app). */
+export const parserWordLists = ['debit', 'credit', 'done', 'failed', 'notice', 'offer', 'reminder', 'order', 'hold', 'biller',
+  'salary', 'fee', 'investment', 'atm'] as const;
+
+/** A pattern the app will compile: a regular expression, short enough to stay cheap. */
+const wordPattern = z.string().min(1).max(4000).refine((p) => {
+  try { new RegExp(p, 'iu'); return true; } catch { return false; }
+}, 'Not a regular expression');
+
+/** PARSER_WORDS (below): JSON, checked so a typo fails at start-up rather than in the app. */
+export const parserWords = z.string()
+  .transform((text, ctx) => {
+    try { return JSON.parse(text) as unknown; } catch {
+      ctx.addIssue({ code: 'custom', message: 'PARSER_WORDS must be JSON' });
+      return z.NEVER;
+    }
+  })
+  .pipe(z.strictObject({
+    version: z.number().int().min(1).max(1_000_000),
+    /** Only apps whose own lists are this version or older take the `pattern` replacements (adds always apply). */
+    maxBuiltIn: z.number().int().min(1).optional(),
+    lists: z.partialRecord(z.enum(parserWordLists), z.strictObject({
+      add: z.array(wordPattern).max(40).optional(),
+      pattern: wordPattern.optional(),
+    })),
+  }));
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
@@ -110,6 +137,14 @@ const schema = z.object({
    * Unset: the app uses the links it ships with.
    */
   SHORTCUT_GUIDES: shortcutGuides.optional(),
+  /**
+   * Same-day fixes for how the app reads bank SMS, when a bank changes its wording. JSON:
+   * `{"version": 2, "lists": {"debit": {"add": ["\\bdrawn\\b"]}, "offer": {"pattern": "…"}}, "maxBuiltIn": 1}`.
+   * `add` puts patterns next to the app's own; `pattern` replaces them (only on apps whose own lists are
+   * `maxBuiltIn` or older, when it's set). Raise `version` with every change: the app keeps the newest it has
+   * seen, and reports which version failed to read an SMS. Unset: the app uses the lists it ships with.
+   */
+  PARSER_WORDS: parserWords.optional(),
 
   /** Bearer token Prometheus sends to scrape /metrics. Unset: open in development, off in production. */
   METRICS_TOKEN: z.string().min(16, 'METRICS_TOKEN must be at least 16 characters').optional(),
