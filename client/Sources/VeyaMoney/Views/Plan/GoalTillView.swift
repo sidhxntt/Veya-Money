@@ -110,11 +110,18 @@ struct GoalTillView: View {
                 k += 1
             }
         }
-        // The amounts added this month are the latest ones.
+        // The amounts added this month are the latest ones. Money taken out comes off the newest marbles.
         let thisMonth = store.planner.savings.filter { $0.goalID == goal.id }.count
         let count = goal.contributions.count
-        for (k, c) in goal.contributions.enumerated() {
-            out.append(TillMarble(id: "c\(k)", amount: c.amount, kind: Till.band(c.amount), shared: c.who != "You",
+        var amounts = goal.contributions.map { max(0, $0.amount) }
+        var takenOut = goal.contributions.reduce(0) { $0 + max(0, -$1.amount) }
+        for k in amounts.indices.reversed() where takenOut > 0 {
+            let cut = min(takenOut, amounts[k])
+            amounts[k] -= cut
+            takenOut -= cut
+        }
+        for (k, c) in goal.contributions.enumerated() where amounts[k] > 0 {
+            out.append(TillMarble(id: "c\(k)", amount: amounts[k], kind: Till.band(amounts[k]), shared: c.who != "You",
                                   repeats: k >= count - thisMonth, title: c.who, detail: goal.name))
         }
         return out
@@ -185,6 +192,10 @@ struct GoalTillView: View {
             }
             Menu {
                 Button("Edit goal", systemImage: "pencil") { store.push(.editGoal(goal.id)) }
+                // Add, take out, or tie it to a bill or SIP: the same sheet.
+                Button(goal.saved > 0 ? "Take out or tie to a bill" : "Tie to a bill or SIP", systemImage: "arrow.up.arrow.down") {
+                    store.sheet = .contribute(goal.id)
+                }
                 Button("Delete goal", systemImage: "trash", role: .destructive) {
                     store.askDeleteGoal(goal.id, leaving: true)
                 }
@@ -365,11 +376,21 @@ struct GoalTillView: View {
                 .padding(.top, 8)
             }
 
-            Text("Every amount")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Till.ink2)
-                .padding(.top, 30)
-                .padding(.leading, 8)
+            let sources = store.goalSources(goal)
+            let feeder = goal.billID.flatMap { id in store.bills.first { $0.id == id } }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Every amount")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Till.ink2)
+                // What the bank confirmed, against what was typed in.
+                Text((feeder.map { "Filled by \($0.name) when its SMS comes · " } ?? "")
+                     + (sources.bank > 0 ? "\(store.inr(sources.bank)) confirmed by the bank, \(store.inr(sources.typed)) typed in" : "Typed in amounts are self-reported"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Till.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 30)
+            .padding(.horizontal, 8)
 
             VStack(spacing: 0) {
                 if goal.contributions.isEmpty && earlier == 0 {
@@ -381,8 +402,18 @@ struct GoalTillView: View {
                 }
                 ForEach(Array(goal.contributions.enumerated().reversed()), id: \.offset) { k, c in
                     if k != goal.contributions.count - 1 { TillRowDivider() }
-                    amountRow(c.amount, title: c.who == "You" ? "You added" : "\(c.who) added",
-                              detail: k >= goal.contributions.count - thisMonthCount(goal) ? "This month" : "Earlier")
+                    let when = c.month.map { $0 == DayCalendar.monthText(store.monthIndex) ? "This month" : "Earlier" }
+                        ?? (k >= goal.contributions.count - thisMonthCount(goal) ? "This month" : "Earlier")
+                    let how = c.amount < 0 ? "" : c.fromBank ? " · from the bank SMS" : c.source == "bill" ? " · bill ticked by hand" : c.who == "You" ? " · self-reported" : ""
+                    amountRow(c.amount, title: c.amount < 0 ? "You took out" : c.who == "You" ? "You added" : "\(c.who) added", detail: when + how)
+                        .contextMenu {
+                            if let id = c.id, c.who == "You" {
+                                Button("Delete entry", systemImage: "trash", role: .destructive) { store.askDeleteContribution(goal.id, id: id) }
+                            }
+                        }
+                        .accessibilityAction(named: "Delete entry") {
+                            if let id = c.id, c.who == "You" { store.askDeleteContribution(goal.id, id: id) }
+                        }
                 }
                 if earlier > 0 {
                     if !goal.contributions.isEmpty { TillRowDivider() }
@@ -443,16 +474,17 @@ struct GoalTillView: View {
                 Text(detail)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Till.ink2)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Text(store.inr(amount))
+            Text((amount < 0 ? "−" : "") + store.inr(amount))
                 .font(Till.money(17))
                 .monospacedDigit()
                 .foregroundStyle(Till.ink)
         }
         .padding(.horizontal, 14)
-        .frame(height: 62)
+        .padding(.vertical, 10)
+        .frame(minHeight: 62)
         .accessibilityElement(children: .combine)
     }
 

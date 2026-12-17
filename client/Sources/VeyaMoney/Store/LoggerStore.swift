@@ -507,8 +507,10 @@ extension AppStore {
     }
 
     /// Says so when a category's spending passes 80% of its budget, and again when it goes over. Once
-    /// each a month.
+    /// each a month. A category's total changing is also when a plan bucket can run ahead of its pace.
     func checkBudget(_ category: Category) {
+        checkPlanPace()
+        checkEnvelopes()
         guard settings.notifyBudgets, let limit = budgets[category], limit > 0 else { return }
         let spent = spendByCategory(monthsAgo: 0)[category] ?? 0
         let level = spent > limit ? "over" : spent * 5 >= limit * 4 ? "80" : nil
@@ -714,6 +716,8 @@ extension AppStore {
         guard let t = txn(id), t.monthsAgo == 0, !sweep else { return linked }
         if let billID = t.billID, planner.investmentBills.contains(billID) { return linked }
         planner.savings.append(SavingsEntry(id: "txn-\(t.id)", title: t.title, amount: t.total, day: t.day))
+        // A rule can tie it to a goal (an RD, a SIP that isn't a bill here).
+        if t.billID == nil { feedGoal(fromSaving: t.id) }
         return linked
     }
 
@@ -1041,6 +1045,15 @@ extension AppStore {
         case "autologging":
             goTab(.logger)
             push(.settingsAutoLogging)
+            return
+        // Plan and goal alerts (PlanAlerts.swift). veyamoney://payday/save is the "Add to goals" button.
+        case "plan", "payday":
+            if url.host == "payday", parts.first == "save" { saveFirstNow() }
+            goTab(.plan)
+            planMain = .plan
+            return
+        case "goals":
+            openPlan(goals: true)
             return
         default:
             break

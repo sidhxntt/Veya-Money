@@ -34,6 +34,7 @@ struct VeyaMoneyApp: App {
                         await MoneyMagazine.shared.refresh()
                         // A new day: the next 40 days of bill reminders move on with it.
                         await Notifications.shared.scheduleBillReminders()
+                        await Notifications.shared.schedulePlanReminders()
                     } }
                     // "Gone quiet" nudges follow the switches (on, off, or changed on another iPhone).
                     if new == .background { Task { await CaptureLog.shared.reconcileNudges(store.settings) } }
@@ -43,8 +44,13 @@ struct VeyaMoneyApp: App {
                 .onChange(of: store.bills) { Task { await Notifications.shared.scheduleBillReminders() } }
                 .onChange(of: store.planner.emis) { Task { await Notifications.shared.scheduleBillReminders() } }
                 .onChange(of: [store.settings.notifyBills, store.settings.hideAmounts]) {
-                    Task { await Notifications.shared.scheduleBillReminders() }
+                    Task {
+                        await Notifications.shared.scheduleBillReminders()
+                        await Notifications.shared.schedulePlanReminders()
+                    }
                 }
+                // Payday and goal reminders follow the plan, incomes, goals, this month's saving and their switches.
+                .onChange(of: PlanReminderInputs(store)) { Task { await Notifications.shared.schedulePlanReminders() } }
                 // "Gone quiet" nudges follow the auto-logging switches, here or synced from another iPhone.
                 .onChange(of: AutoLogState.Way.allCases.map { $0.isOn(store.settings) }) {
                     Task { await CaptureLog.shared.reconcileNudges(store.settings) }

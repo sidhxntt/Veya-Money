@@ -98,6 +98,30 @@ describe('daily reminders', () => {
     expect(await on('2027-01-02')).toEqual(['december:today', 'emi:today', 'older-app:today']);
   });
 
+  it('a quarterly, yearly or one-off bill reminds only in its own months, and a skipped one not that month (S10, S6)', async () => {
+    const s = await signIn();
+    const bill = (repeats: string, extra: Record<string, unknown> = {}) => ({ name: repeats, amount: 100, due: 5, repeats, ...extra });
+    await api().post('/v1/sync/push').set(s.auth).send({
+      changes: [
+        { entity: 'bill', id: 'monthly', op: 'upsert', data: bill('Monthly') },
+        { entity: 'bill', id: 'quarterly', op: 'upsert', data: bill('Quarterly', { fromMonth: '2026-10' }) },
+        { entity: 'bill', id: 'yearly', op: 'upsert', data: bill('Yearly', { fromMonth: '2026-03' }) },
+        { entity: 'bill', id: 'once', op: 'upsert', data: bill('Once', { fromMonth: '2027-01' }) },
+        { entity: 'bill', id: 'older-app', op: 'upsert', data: bill('Yearly') },
+        { entity: 'bill', id: 'skipped', op: 'upsert', data: bill('Monthly', { skipped: true, forMonth: '2027-01' }) },
+        { entity: 'emi', id: 'holiday', op: 'upsert', data: { name: 'Bike', amount: 100, day: 5, monthsLeft: 4, skipped: true, forMonth: '2027-01' } },
+      ],
+    }).expect(200);
+    const on = async (day: string) =>
+      (await runDailyReminders(new Date(`${day}T04:00:00Z`))).filter((d) => d.userId === s.userId).map((d) => d.id).sort();
+    // January: October's quarterly is due again, the one-off is due, the skipped two aren't; March's yearly isn't.
+    expect(await on('2027-01-05')).toEqual(['monthly', 'older-app', 'once', 'quarterly']);
+    // February: neither the quarterly nor the one-off; the skips were for January.
+    expect(await on('2027-02-05')).toEqual(['holiday', 'monthly', 'older-app', 'skipped']);
+    // March: the yearly's month.
+    expect(await on('2027-03-05')).toEqual(['holiday', 'monthly', 'older-app', 'skipped', 'yearly']);
+  });
+
   it('a bill due on the 31st reminds on the 30th in November', async () => {
     const s = await signIn();
     await api().post('/v1/sync/push').set(s.auth).send({ changes: [{ entity: 'bill', id: 'eom', op: 'upsert', data: { name: 'Card', amount: 100, due: 31 } }] }).expect(200);

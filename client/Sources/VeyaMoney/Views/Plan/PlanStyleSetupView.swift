@@ -219,6 +219,12 @@ struct PlanStyleSetupView: View {
                     return fund
                 }
             }
+            // Yearly bills and subscriptions you track are funds already tied to them (S11, S20).
+            for fund in store.fundsFromYearlyCosts where !s.funds.contains(where: { $0.billID == fund.billID }) {
+                var fund = fund
+                fund.on = true
+                s.funds.insert(fund, at: 0)
+            }
         case .debtPayoff:
             for emi in store.planner.emis where s.rates[emi.id] == nil { s.rates[emi.id] = 14 }
         case .unevenIncome:

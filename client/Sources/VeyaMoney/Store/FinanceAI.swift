@@ -207,7 +207,7 @@ extension AppStore {
         }
 
         if matches(q, ["bill", "due", "upcoming", "this week", "emi"]) {
-            let due = bills.filter { !$0.paid && $0.due >= today && $0.due <= today + 6 }.sorted { $0.due < $1.due }
+            let due = billsOwed.filter { $0.due >= today && $0.due <= today + 6 }.sorted { $0.due < $1.due }
             let sum = due.reduce(0) { $0 + $1.amount }
             let text = due.isEmpty ? "Nothing is due in the next 7 days."
                 : "You have \(due.count) payment\(due.count == 1 ? "" : "s") due in the next 7 days, totalling \(inr(sum))."

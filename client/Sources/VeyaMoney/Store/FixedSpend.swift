@@ -49,16 +49,22 @@ extension AppStore {
         let day: Int
         let category: Category
         let kind: String
+        /// Its day has passed and it isn't paid: still counted until it's paid or skipped.
+        var overdue = false
     }
 
-    /// Bills, EMIs, subscriptions and your own monthly entries still due this month.
+    /// Bills, EMIs, subscriptions and your own monthly entries still due this month. A bill or EMI whose day has
+    /// passed unpaid stays in, as overdue, until it's paid or skipped; a quarterly, yearly or one-off bill is in only
+    /// in its own months.
     var upcomingFixed: [UpcomingFixed] {
         var out: [UpcomingFixed] = []
-        for bill in bills where !bill.paid && bill.due >= today && !bill.notSpending {
-            out.append(UpcomingFixed(id: "b\(bill.id)", title: bill.name, amount: bill.amount, day: bill.due, category: bill.category, kind: "Bill"))
+        for bill in bills where isOwed(bill) && !bill.notSpending {
+            out.append(UpcomingFixed(id: "b\(bill.id)", title: bill.name, amount: bill.amount, day: bill.due, category: bill.category, kind: "Bill",
+                                     overdue: isOverdue(bill)))
         }
-        for emi in planner.emis where !emi.paidThisMonth && emi.day >= today {
-            out.append(UpcomingFixed(id: "e\(emi.id)", title: "\(emi.name) EMI", amount: emi.amount, day: emi.day, category: .bills, kind: "EMI"))
+        for emi in planner.emis where emi.isOwed {
+            out.append(UpcomingFixed(id: "e\(emi.id)", title: "\(emi.name) EMI", amount: emi.amount, day: emi.day, category: .bills, kind: "EMI",
+                                     overdue: emi.isOverdue(today: today)))
         }
         for sub in subscriptions {
             guard let day = renewalDay(sub), day >= today else { continue }

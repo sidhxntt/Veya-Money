@@ -102,7 +102,8 @@ struct SettingsView: View {
     /// The switches Settings › Notifications shows, and how many are on ("6 on").
     private var notificationsOn: Int {
         let s = store.settings
-        return [s.notifyReview, s.notifyIncome, s.notifyBills, s.notifyBudgets, notifyQuiet, s.notifyGroups, s.notifyWeekly]
+        return [s.notifyReview, s.notifyIncome, s.notifyBills, s.notifyBudgets, notifyQuiet, s.notifyPlan, s.notifyGoals,
+                s.notifyGroups, s.notifyWeekly]
             .filter { $0 }.count
     }
 
@@ -747,6 +748,11 @@ struct NotificationSettingsView: View {
                 ToggleRow(label: "Budgets", subtitle: "At 80% and when over", isOn: $store.settings.notifyBudgets)
                 RowDivider()
                 ToggleRow(label: "Auto-logging stopped", subtitle: "When no bank SMS has logged for a week", isOn: $notifyQuiet)
+            }
+            FormCard(title: "Goals & plans") {
+                ToggleRow(label: "Money plan", subtitle: "On payday, and when a bucket runs ahead of its pace", isOn: $store.settings.notifyPlan)
+                RowDivider()
+                ToggleRow(label: "Goals", subtitle: "On the 20th, when a goal is behind for the month", isOn: $store.settings.notifyGoals)
             }
             FormCard(title: "Groups & recaps") {
                 ToggleRow(label: "Groups", subtitle: "Expenses and settlements", isOn: $store.settings.notifyGroups)

@@ -99,7 +99,9 @@ extension AppStore {
             if planner.investmentBills.contains(bill.id) {
                 planner.savings.append(SavingsEntry(id: "bill-\(bill.id)", title: bill.name, amount: t.total, day: today))
             }
-            return "\(bill.name) paid · ticked off in Bills" + (changed ? " · amount is now \(inr(t.total))" : "")
+            feedGoals(fromBill: bill.id, amount: t.total, bank: t.fromAlert)
+            let fund = drawOnFund(for: bill.id, amount: t.total).map { " · " + $0 } ?? ""
+            return "\(bill.name) paid · ticked off in Bills" + (changed ? " · amount is now \(inr(t.total))" : "") + fund
         }
 
         if let index = planner.emis.firstIndex(where: { !$0.paidThisMonth && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) })
@@ -126,10 +128,11 @@ extension AppStore {
                 if $0.category == .other { $0.category = .fun }
                 if $0.note.isEmpty { $0.note = "Subscription renewal" }
             }
+            let fund = sub.yearly == true ? drawOnFund(for: "sub:\(sub.id)", amount: t.total).map { " · " + $0 } ?? "" : ""
             if changed {
-                return "\(sub.name) is now \(inr(t.total)) a month (was \(inr(sub.amount)))"
+                return "\(sub.name) is now \(inr(t.total)) a \(sub.yearly == true ? "year" : "month") (was \(inr(sub.amount)))" + fund
             }
-            return "\(sub.name) renewed · logged"
+            return "\(sub.name) renewed · logged" + fund
         }
 
         if let entry = recurring.first(where: { r in
@@ -151,8 +154,10 @@ extension AppStore {
 
     var recurringThisMonth: [RecurringItem] {
         var out: [RecurringItem] = []
-        for bill in bills {
-            out.append(RecurringItem(kind: .bill(bill.id), title: bill.name, amount: bill.amount, day: bill.due, done: bill.paid,
+        // Quarterly, yearly and one-off bills only in the months they're due (or while one is overdue).
+        for bill in bills where bill.isDue(inMonth: monthIndex) || isOwed(bill) {
+            out.append(RecurringItem(kind: .bill(bill.id), title: bill.name, amount: bill.amount, day: bill.due,
+                                     done: bill.paid || bill.skipped == true,
                                      detail: "Bill · \(bill.repeats)" + (bill.notSpending ? " · not spending" : ""),
                                      symbol: bill.category.symbol, color: bill.category.color, moneyIn: false))
         }

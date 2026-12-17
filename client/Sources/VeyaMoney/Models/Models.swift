@@ -764,6 +764,10 @@ struct Bill: Codable, Identifiable, Hashable, Sendable {
     var repeats: String
     var category: Category
     var notSpending: Bool = false
+    /// For a quarterly, yearly or one-off bill: a month it's due in ("2026-12"). See BillSchedule.swift.
+    var fromMonth: String? = nil
+    /// Skipped for this month only: it stops counting as due. Cleared when the month changes (`MonthRoll`).
+    var skipped: Bool? = nil
 }
 
 struct Subscription: Codable, Identifiable, Hashable, Sendable {
@@ -772,6 +776,8 @@ struct Subscription: Codable, Identifiable, Hashable, Sendable {
     var amount: Int
     var renews: String
     var groupID: String?
+    /// Renews once a year, in the month `renews` names, instead of every month.
+    var yearly: Bool? = nil
 }
 
 enum LentDirection: String, Codable, Hashable, Sendable { case lent, borrowed }
@@ -786,9 +792,20 @@ struct LentItem: Codable, Identifiable, Hashable, Sendable {
     var reminded: Bool = false
 }
 
+/// One amount into a goal, or out of it (a negative amount: money taken out).
 struct Contribution: Codable, Hashable, Sendable {
     var who: String
     var amount: Int
+    /// Older entries have none; they can't be deleted one by one.
+    var id: String? = nil
+    var day: Int? = nil
+    /// The month it went in, "2026-12".
+    var month: String? = nil
+    /// Where it came from: nil when typed in (self-reported: nothing checked that money moved), "bank" when the bank
+    /// SMS of a bill, SIP or rule tied to the goal put it there, "bill" when that bill was ticked by hand.
+    var source: String? = nil
+
+    var fromBank: Bool { source == "bank" }
 }
 
 struct Goal: Codable, Identifiable, Hashable, Sendable {
@@ -802,6 +819,8 @@ struct Goal: Codable, Identifiable, Hashable, Sendable {
     var members: [String] = []
     /// Each person aims for an equal part of the target, instead of everyone pooling freely.
     var equalShares: Bool = false
+    /// A bill, SIP or RD (`Bill.id`) whose payment fills the goal: its bank SMS adds the amount (GoalMoney.swift).
+    var billID: String? = nil
 
     var progress: Double { target > 0 ? Double(saved) / Double(target) : 0 }
 }
@@ -814,6 +833,8 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool
     /// Log matching payments straight away instead of asking in To review.
     var autoConfirm: Bool = false
+    /// Money saved or invested that matches (an RD, a SIP's SMS) goes into this goal.
+    var goalID: String? = nil
 }
 
 // MARK: - Settings

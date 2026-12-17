@@ -26,16 +26,26 @@ enum MonthRoll {
         return month.map { max(0, DayCalendar.anchor - $0) } ?? 0
     }
 
+    /// Unpaid and not skipped again. A quarterly, yearly or one-off bill from before they had a month (due every month
+    /// then) counts from the month it was saved in.
     static func bill(_ bill: Bill, passed: Int) -> Bill {
         var bill = bill
-        if passed > 0 { bill.paid = false }
+        if bill.every != .monthly, bill.fromMonth == nil { bill.fromMonth = Bill.monthText(DayCalendar.anchor - passed) }
+        if passed > 0 {
+            bill.paid = false
+            bill.skipped = nil
+        }
         return bill
     }
+
+    /// A one-off bill that was paid in an earlier month is over: it isn't loaded, and its record is deleted.
+    static func billEnded(_ bill: Bill, passed: Int) -> Bool { passed > 0 && bill.paid && bill.every == .once }
 
     /// One that's fully paid off stays paid: there's nothing left to come out.
     static func emi(_ emi: EMI, passed: Int) -> EMI {
         var emi = emi
         if passed > 0, emi.monthsLeft > 0 { emi.paidThisMonth = false }
+        if passed > 0 { emi.skipped = nil }
         return emi
     }
 
@@ -57,8 +67,10 @@ enum MonthRoll {
     /// Nil once the month is over: what went into a goal stays on the goal itself.
     static func saving(_ entry: SavingsEntry, passed: Int) -> SavingsEntry? { passed > 0 ? nil : entry }
 
-    /// "5 Dec" becomes "5 Jan" once January starts. One already set to next month's date stays.
+    /// "5 Dec" becomes "5 Jan" once January starts. One already set to next month's date stays. A yearly one keeps its
+    /// month: it renews in December every year.
     static func subscription(_ sub: Subscription, passed: Int) -> Subscription {
+        guard sub.yearly != true else { return sub }
         let parts = sub.renews.split(separator: " ")
         guard parts.count == 2, let day = Int(parts[0]), let named = Planner.monthNames.firstIndex(of: String(parts[1])) else { return sub }
         let saved = DayCalendar.anchor - passed

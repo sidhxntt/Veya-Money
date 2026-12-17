@@ -63,6 +63,8 @@ struct EMI: Codable, Identifiable, Hashable, Sendable {
     var day: Int
     var monthsLeft: Int
     var paidThisMonth = false
+    /// Skipped for this month only (a payment holiday): it stops counting as due. Cleared when the month changes.
+    var skipped: Bool? = nil
 
     /// Roughly what's still to pay (EMIs left × amount; interest isn't split out).
     var leftToPay: Int { amount * monthsLeft }
@@ -267,10 +269,11 @@ extension AppStore {
         return Int(parts[0])
     }
 
-    /// Bills, EMIs and subscriptions still to come out this month, that count as spending.
+    /// Bills, EMIs and subscriptions still to come out this month, that count as spending. An overdue bill or EMI
+    /// still counts until it's paid or skipped (so safe to spend doesn't go up the day after you miss it).
     var stillDue: Int {
-        let bills = self.bills.filter { !$0.paid && $0.due >= today && !$0.notSpending }.reduce(0) { $0 + $1.amount }
-        let emis = planner.emis.filter { !$0.paidThisMonth && $0.day >= today }.reduce(0) { $0 + $1.amount }
+        let bills = self.bills.filter { isOwed($0) && !$0.notSpending }.reduce(0) { $0 + $1.amount }
+        let emis = planner.emis.filter(\.isOwed).reduce(0) { $0 + $1.amount }
         let subs = subscriptions.filter { (renewalDay($0) ?? 0) >= today }.reduce(0) { $0 + subscriptionShare($1) }
         return bills + emis + subs
     }
@@ -448,12 +451,17 @@ extension AppStore {
     func markBillPaid(_ id: String) {
         guard let bill = bills.first(where: { $0.id == id }) else { return }
         toggleBillPaid(id)
-        guard planner.investmentBills.contains(id) else { return }
         let entryID = "bill-\(id)"
         if bill.paid {
+            unfeedGoals(fromBill: id)
             planner.savings.removeAll { $0.id == entryID }
         } else {
-            planner.savings.append(SavingsEntry(id: entryID, title: bill.name, amount: bill.amount, day: today))
+            if planner.investmentBills.contains(id) {
+                planner.savings.append(SavingsEntry(id: entryID, title: bill.name, amount: bill.amount, day: today))
+            }
+            // Ticked by hand: it fills a goal tied to it, but not as confirmed by the bank.
+            feedGoals(fromBill: id, amount: bill.amount, bank: false)
+            if let line = drawOnFund(for: id, amount: bill.amount) { showToast(line) }
         }
     }
 
