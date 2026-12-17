@@ -259,7 +259,11 @@ extension AppStore {
         // An account or card the app hasn't seen, when it already knows yours: maybe a parent's account on your
         // number, a spouse's add-on card or the last owner of a recycled number (B17). Asked once, on its first payment.
         let hadAccounts = !accountDigits.list.isEmpty
-        let knewDigits = alert.lastFour.map { accountDigits.account(nil, digits: $0) != nil } ?? true
+        // Known, or vouched for by a payment from it you already kept (one that came in doubt first).
+        let knewDigits = alert.lastFour.map { digits in
+            accountDigits.account(nil, digits: digits) != nil
+                || txns.contains { $0.accountID == OwnAccount.id(.otherBank, digits) && $0.status != .review }
+        } ?? true
         if doubt == nil { learnAccount(from: alert) }
         let newAccount = hadAccounts && !knewDigits && ownAccountID(for: alert) != nil
         let hash = Txn.alertHash(alert.raw)
