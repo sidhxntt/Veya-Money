@@ -104,7 +104,7 @@ struct TestFlightTests {
         let store = makeStore()
         let sms = "Rs.450.00 debited from A/c XX0937 to VPA swiggy@icici (UPI Ref No 433412345678). -HDFC Bank"
         store.logAlert(sms, via: .sms)
-        let row = try #require(store.txns.first { $0.status == .review })
+        let row = try #require(store.txns.first { $0.waitingForReview })
         store.ignoreReview(row.id)
         #expect(store.txns.isEmpty)
         // The same message again (Shortcuts can hand it over twice) isn't a new payment.

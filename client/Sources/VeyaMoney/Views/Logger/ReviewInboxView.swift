@@ -214,6 +214,9 @@ private struct ReviewDeck: View {
     @State private var thrown = 0
     @State private var paybackFor: Txn?
     @State private var settleFor: Txn?
+    /// A payment whose payee the SMS didn't name, being named once (H3, H4, H6).
+    @State private var naming: Txn?
+    @State private var payeeName = ""
 
     // The design's measures and motion: leave them.
     private static let cardW: CGFloat = 264
@@ -317,6 +320,13 @@ private struct ReviewDeck: View {
                     }
                 }
             }
+        }
+        .alert("Name this payee", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { txn in
+            TextField("Who was paid", text: $payeeName)
+            Button("Save") { store.namePayee(txn.id, as: payeeName) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Your bank's message doesn't say who this was. Name it once and the next payment like it gets the name too.")
         }
     }
 
@@ -449,17 +459,22 @@ private struct ReviewDeck: View {
                 let suggested = txn.suggestedGroupID.flatMap { store.groups[$0] }
                 let owe = txn.personID.map { store.debtsIOwe(to: $0).reduce(0) { $0 + $1.amount } } ?? 0
                 let settling = txn.personID.flatMap { owe > 0 ? "You owe \(store.name($0)) \(store.inr(owe)). From \(txn.source)." : nil }
+                // The SMS didn't say who: ask once (H3, H4, H6).
+                let unnamed = store.canNamePayee(txn) && store.payeeRule(for: store.payeeKey(of: txn)) == nil
+                    ? "Your bank didn\u{2019}t say who. Tap the category to name it." : nil
+                // Already in the month's total as personal (P1).
+                let counted = txn.toReview == true ? "Counted as personal. From \(txn.source)." : "From \(txn.source)."
                 return Look(kind: txn.category.label, date: date, line: "\(store.inr(txn.total)) at \(txn.title)",
-                            quote: settling ?? suggested.map { "Looks like \($0.name). From \(txn.source)." } ?? "From \(txn.source).",
+                            quote: settling ?? unnamed ?? suggested.map { "Looks like \($0.name). From \(txn.source)." } ?? counted,
                             symbol: txn.category.symbol, card: suggested.map { Almanac.tint(group: $0.colorIndex) } ?? Self.card(for: txn.category),
-                            raw: txn.rawText, receipt: txn.receipt)
+                            raw: txn.rawText ?? store.savedParts(of: txn), receipt: txn.receipt)
             }
             let owed = txn.personID.map { store.debtsOwedToMe(by: $0).reduce(0) { $0 + $1.amount } } ?? 0
             let who = txn.personID.map { store.name($0) }
             let quote = owed > 0 && who != nil ? "\(who!) owes you \(store.inr(owed)). From \(txn.source)." : "From \(txn.source)."
             return Look(kind: txn.kind == .refund ? "Refund" : "Money in", date: date, line: "\(store.inr(txn.total)) from \(txn.title)",
                         quote: quote, symbol: txn.kind == .refund ? "arrow.uturn.backward" : "arrow.down", card: Self.moneyIn,
-                        raw: txn.rawText, receipt: txn.receipt)
+                        raw: txn.rawText ?? store.savedParts(of: txn), receipt: txn.receipt)
         }
     }
 
@@ -593,6 +608,15 @@ private struct ReviewDeck: View {
         if case .payment(let txn) = item, txn.kind == .expense {
             // The category can be changed before deciding.
             Menu {
+                if store.canNamePayee(txn) {
+                    Button {
+                        payeeName = store.payeeRule(for: store.payeeKey(of: txn))?.name ?? ""
+                        naming = txn
+                    } label: {
+                        Label("Name this payee", systemImage: "pencil")
+                    }
+                    Divider()
+                }
                 ForEach(Category.allCases) { category in
                     Button { store.setCategory(txn.id, category) } label: { Label(category.label, systemImage: category.symbol) }
                 }

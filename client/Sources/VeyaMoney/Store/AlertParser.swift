@@ -128,12 +128,14 @@ enum AlertParser {
             alert.instrument = .creditCard
         }
 
-        let counterparty = self.counterparty(in: raw, direction: direction)
+        // Your UPI IDs (`ownUPI` can hold several, separated by commas or spaces) are never the other side, even
+        // when the SMS writes yours first ("from sid@okaxis to q8123@ybl").
+        let mine = Set(Ledger.upiIDs(ownUPI))
+        let counterparty = self.counterparty(in: raw, direction: direction, skipping: mine)
         alert.counterparty = counterparty ?? ""
 
         // Your own money moving: to another account of yours, or between your own UPI IDs (every one the alert
-        // names is yours). `ownUPI` can hold several, separated by commas or spaces.
-        let mine = Set(Ledger.upiIDs(ownUPI))
+        // names is yours).
         let vpas = upiIDs(in: raw).map { $0.lowercased() }
         let ownVPA = !mine.isEmpty && !vpas.isEmpty && vpas.allSatisfy(mine.contains)
         let twoOwnAccounts = Set(ownAccounts).count >= 2
@@ -430,9 +432,10 @@ enum AlertParser {
     // MARK: Counterparty
 
     /// The other side as the alert writes it: a UPI ID, or the name after "at", "to", "on", "from", "by",
-    /// a bare name after the time ("… 23:58:10 IST SWIGGY"), a NACH payee or "Info:".
-    static func counterparty(in raw: String, direction: ParsedAlert.Direction) -> String? {
-        if let vpa = upiID(in: raw) { return vpa }
+    /// a bare name after the time ("… 23:58:10 IST SWIGGY"), a NACH payee or "Info:". A UPI ID in `mine` (yours,
+    /// lowercased) is skipped.
+    static func counterparty(in raw: String, direction: ParsedAlert.Direction, skipping mine: Set<String> = []) -> String? {
+        if let vpa = upiIDs(in: raw).first(where: { !mine.contains($0.lowercased()) }) { return vpa }
         let stops = #"(?=\s+on\b|\s+ref|\s*\(|\s*\.\s|\s*\.$|\s*,|\s*;|\s+avl|\s+avbl|\s+available\b|\s+via|\s+upi|\s+for\b|\s+info\b|\s+credited|\s+debited|\s+from\b|\s+using\b|\s+thru\b|\s+through\b|\s+at\s+\d|\s+not\s+you|\s+if\b|\s+txn|\s+rrn|\s+tid\b|\s+value\s+date|\s+total\b|\s+bal\b|\s+(?:rs\.?|inr|₹)\s*\d|\s+\d{1,2}[-/]\d|\s+-\s|\s*\n|$)"#
         let name = #"([A-Za-z0-9&'._\-*# ]{2,80}?)"#
         if direction == .debit {

@@ -696,7 +696,8 @@ struct RulesSettingsView: View {
                 ForEach($store.rules) { $rule in
                     Toggle(isOn: $rule.enabled) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\u{201C}\(rule.match)\u{201D} → \(rule.category.label)").font(.ember(16.5))
+                            // A payee you named: what it's matched by, and the name it gets.
+                            Text("\u{201C}\(rule.match)\u{201D} → \(rule.name.map { "\($0) · " } ?? "")\(rule.category.label)").font(.ember(16.5))
                             Text((rule.groupID.flatMap { store.groups[$0]?.name }.map { (rule.autoConfirm ? "Split with " : "Suggest ") + $0 } ?? "Personal")
                                  + (rule.autoConfirm ? " · no review" : ""))
                                 .font(.ember(13)).foregroundStyle(Ember.dim)
@@ -790,7 +791,7 @@ struct PrivacySettingsView: View {
                 InfoRow(label: "Bank logins", value: "None kept")
                 RowDivider()
                 ActionRow(label: "Clear review inbox", color: Theme.red) {
-                    store.ask("Clear review inbox?", "Payments waiting for review will be removed. Logged history is kept.", action: "Clear inbox") {
+                    store.ask("Clear review inbox?", "Payments already counted stay logged as they are. Money in and anything not yet counted is removed. You can undo straight after.", action: "Clear inbox") {
                         store.clearReviewInbox()
                     }
                 }

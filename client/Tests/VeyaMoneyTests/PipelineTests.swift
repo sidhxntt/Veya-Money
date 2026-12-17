@@ -69,9 +69,12 @@ struct PipelineTests {
         #expect(row.title == "Swiggy")
         #expect(row.category == .food)
         #expect(row.total == 450)
-        #expect(row.status == .review)
+        // Counted as personal straight away, and still in To review (edge case P1).
+        #expect(row.status == .logged)
+        #expect(row.toReview == true)
         #expect(row.accountID == "hdfc-0937")
-        #expect(store.reviewSpend.amount == 450)
+        #expect(store.totalSpend == 450)
+        #expect(store.reviewTxns.count == 1)
     }
 
     @Test func j1SameSMSTwice() {

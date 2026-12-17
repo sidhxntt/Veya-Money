@@ -230,6 +230,7 @@ extension AppStore {
         var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount, category: .other, source: source,
                     day: when.day, minute: when.minute, status: .review, monthsAgo: when.monthsAgo, rawText: alert.raw)
         t.accountID = ownAccountID(for: alert)
+        keepParsedParts(&t, from: alert)
         let thisMonth = when.monthsAgo == 0
         if let code = alert.currency {
             let foreign = Currency.format(alert.foreignAmount ?? 0, code: code)
@@ -265,6 +266,8 @@ extension AppStore {
         if t.kind == .expense, !t.notSpending { recategoriseRefunds(for: t) }
         // A bill, EMI, subscription or monthly entry being paid: tick it off instead of asking.
         if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, let linked = linkRecurring(t.id, emi: alert.isEMI) {
+            updateTxn(t.id) { $0.toReview = nil }
+            if txn(t.id)?.notSpending == false, thisMonth { checkBudget(txn(t.id)?.category ?? t.category) }
             return say(linked)
         }
         if let autoSplitGroup, groups[autoSplitGroup] != nil {
@@ -285,11 +288,12 @@ extension AppStore {
         case .received, .paidBack: message = "\(t.title) \(inr(t.total)) noted from your Lent list"
         default:
             message = t.status == .review ? "\(t.title) \(inr(t.total)) added to review"
+                : t.toReview == true ? "\(t.title) \(inr(t.total)) logged as personal · in To review"
                 : t.notSpending ? "\(t.title) \(inr(t.total)) logged · not counted as spending"
                 : "\(t.title) \(inr(t.total)) logged"
         }
         showToast(message)
-        if t.status == .review, settings.notifyReview {
+        if t.waitingForReview, settings.notifyReview {
             pushReview(t.id, message)
         } else if t.kind == .income, settings.notifyIncome {
             Notifications.shared.post(t.id, title: "Money in", body: message, link: "veyamoney://months")
@@ -351,14 +355,21 @@ extension AppStore {
             t.title = "Paid back \(lent[index].name)"
             lent[index].done = true
         } else {
-            let rule = ruleFor(alert.name, counterparty: alert.counterparty)
-            t.category = rule?.category ?? MerchantNames.category(for: alert.name) ?? .other
+            // A payee you named once (an opaque UPI ID, a gateway, no name at all): called by that name.
+            let payee = payeeRule(for: PayeeKey(counterparty: alert.counterparty, digits: alert.lastFour, amount: alert.amount, day: t.day))
+            if let name = payee?.name { t.title = name }
+            let rule = payee ?? ruleFor(alert.name, counterparty: alert.counterparty)
+            t.category = rule?.category ?? MerchantNames.category(for: t.title) ?? .other
+            // Counted as personal straight away, so totals and budgets are right even if you don't open the app
+            // for a week; it stays in To review, where you can still change it (edge case P1).
+            t.status = .logged
+            t.toReview = true
             // Paying a friend from your groups might be settling up with them (see Review).
             t.personID = person(matching: alert)
             // On a trip, payments during it probably belong to it: suggest the trip unless a rule says otherwise.
             t.suggestedGroupID = rule?.groupID ?? activeTrip(day: t.day, monthsAgo: t.monthsAgo)
             if rule?.autoConfirm == true {
-                t.status = .logged
+                t.toReview = nil
                 return rule?.groupID
             }
         }
@@ -494,16 +505,40 @@ extension AppStore {
         t.kind = alert.direction == .credit ? .income : .expense
         t.note = why
         t.doubtful = true
+        keepParsedParts(&t, from: alert)
         // Kept, it vouches for the account: the next alert for it is trusted and the account learnt.
         if alert.sender?.isPerson != true, let digits = alert.lastFour { t.accountID = OwnAccount.id(.otherBank, digits) }
         txns.insert(t, at: 0)
         return say("\(t.title) \(inr(t.total)) added to review: check it\u{2019}s real")
     }
 
+    /// What the SMS said about the other side, the account and the reference, kept on the row for review to learn
+    /// from after the SMS text is gone (P2). Never the text itself.
+    func keepParsedParts(_ t: inout Txn, from alert: ParsedAlert) {
+        let other = alert.counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.counterparty = other.isEmpty ? nil : String(other.prefix(80))
+        t.digits = alert.lastFour
+        t.reference = AlertParser.reference(in: alert.raw)
+    }
+
     /// Shows a toast and hands the same line back, for Shortcuts.
     private func say(_ message: String) -> String {
         showToast(message)
         return message
+    }
+
+    /// Runs a change, then checks the budget of every category whose spending this month it raised: a row kept
+    /// from review, a category changed, a payment counted again (S15). Budget warnings used to be checked only
+    /// when a payment was logged without review or typed in.
+    @discardableResult
+    func watchingBudgets<T>(_ change: () -> T) -> T {
+        guard settings.notifyBudgets, !budgets.isEmpty else { return change() }
+        let before = spendByCategory(monthsAgo: 0)
+        let result = change()
+        for (category, spent) in spendByCategory(monthsAgo: 0) where spent > before[category, default: 0] {
+            checkBudget(category)
+        }
+        return result
     }
 
     /// Says so when a category's spending passes 80% of its budget, and again when it goes over. Once
@@ -615,6 +650,7 @@ extension AppStore {
         let account = ownAccountID(for: alert)
         updateTxn(existing.id) { t in
             t.rawText = alert.raw
+            if t.counterparty == nil, t.digits == nil, t.reference == nil { keepParsedParts(&t, from: alert) }
             // Confirmed by the bank: now it's on that account, for its balance.
             if t.accountID == nil { t.accountID = account }
             if t.recurringID != nil { t.source = source }
@@ -789,20 +825,24 @@ extension AppStore {
     /// Money in from the review inbox: income, a refund, or your own transfer.
     func convert(_ id: String, to kind: TxnKind) {
         // Confirming money in from review: if it's an income the money plan expects, tick it off
-        // there and remember the sender, so the next one logs itself.
+        // there and remember the sender, so the next one logs itself. The sender is kept on the row (J2): the
+        // SMS text is gone once the app has reloaded.
         if kind == .income, let t = txn(id), t.status == .review, t.kind == .income,
            let index = planner.incomes.firstIndex(where: { Ledger.close(t.total, $0.amount, percent: 10) && !$0.receivedThisMonth }) {
             planner.incomes[index].receivedThisMonth = true
-            if planner.incomes[index].sender == nil, let raw = t.rawText, let alert = AlertParser.parse(raw), !alert.counterparty.isEmpty {
-                planner.incomes[index].sender = alert.counterparty.uppercased()
+            if planner.incomes[index].sender == nil, let sender = Self.sender(of: t) {
+                planner.incomes[index].sender = sender
             }
             updateTxn(id) { $0.title = self.planner.incomes[index].name }
         }
-        updateTxn(id) { t in
-            t.kind = kind
-            t.status = .logged
-            t.share = kind == .expense ? t.total : 0
-            if kind == .income, t.incomeType == nil { t.incomeType = .other }
+        watchingBudgets {
+            updateTxn(id) { t in
+                t.kind = kind
+                t.status = .logged
+                t.toReview = nil
+                t.share = kind == .expense ? t.total : 0
+                if kind == .income, t.incomeType == nil { t.incomeType = .other }
+            }
         }
         switch kind {
         case .income: showToast("Logged as money in")
@@ -812,11 +852,21 @@ extension AppStore {
         }
     }
 
-    /// Money from someone that was them paying you back in a group.
+    /// Who sent a credit, as the money plan remembers an income's sender: the other side the SMS named (kept on the
+    /// row), or read again from the SMS while it's still here.
+    nonisolated static func sender(of t: Txn) -> String? {
+        let named = t.counterparty ?? t.rawText.flatMap { AlertParser.parse($0)?.counterparty } ?? ""
+        let other = AlertParser.withoutRail(named).trimmingCharacters(in: .whitespacesAndNewlines)
+        return other.isEmpty ? nil : other.uppercased()
+    }
+
+    /// Money from someone that was them paying you back in a group. The settle-up is dated when the money came,
+    /// not when you said so (P8).
     func markPaidBack(_ id: String, groupID: String, person: String) {
         guard let t = txn(id) else { return }
         txns.removeAll { $0.id == id }
-        let settlementID = recordSettlement(groupID: groupID, from: person, to: "me", amount: t.total, method: t.source, quiet: true)
+        let settlementID = recordSettlement(groupID: groupID, from: person, to: "me", amount: t.total, method: t.source, quiet: true,
+                                            on: (t.day, t.monthsAgo, t.minute))
         keepAlert(of: t, onSettlement: settlementID)
         showToast("\(name(person)) paid you back \(inr(t.total)) in \(groups[groupID]?.name ?? "the group")")
     }
@@ -825,7 +875,8 @@ extension AppStore {
     func markPaidThem(_ id: String, groupID: String, person: String) {
         guard let t = txn(id) else { return }
         txns.removeAll { $0.id == id }
-        let settlementID = recordSettlement(groupID: groupID, from: "me", to: person, amount: t.total, method: t.source, quiet: true)
+        let settlementID = recordSettlement(groupID: groupID, from: "me", to: person, amount: t.total, method: t.source, quiet: true,
+                                            on: (t.day, t.monthsAgo, t.minute))
         keepAlert(of: t, onSettlement: settlementID)
         showToast("You paid \(name(person)) back \(inr(t.total)) in \(groups[groupID]?.name ?? "the group")")
     }
@@ -835,6 +886,9 @@ extension AppStore {
         guard let index = txns.firstIndex(where: { $0.settlementID == settlementID }) else { return }
         txns[index].rawText = t.rawText
         txns[index].rawHash = t.rawHash
+        txns[index].counterparty = t.counterparty
+        txns[index].digits = t.digits
+        txns[index].reference = t.reference
     }
 
     /// Groups where you still owe this person, for the "I paid them back" answer.
@@ -881,6 +935,8 @@ extension AppStore {
             t.notSpending = spending && entry.excludeReason != nil
             t.excludeReason = spending ? entry.excludeReason : nil
             t.status = .logged
+            // Edited by hand: you've looked at it.
+            t.toReview = nil
         }
         if let id, txn(id) != nil {
             updateTxn(id) { fill(&$0) }
@@ -923,9 +979,11 @@ extension AppStore {
 
     /// Counts a row as spending again, or stops counting it ("Reimbursed by work", "Not mine").
     func setExcluded(_ id: String, reason: String?) {
-        updateTxn(id) {
-            $0.notSpending = reason != nil
-            $0.excludeReason = reason
+        watchingBudgets {
+            updateTxn(id) {
+                $0.notSpending = reason != nil
+                $0.excludeReason = reason
+            }
         }
         showToast(reason == nil ? "Counted as spending again" : "Not counted as spending")
     }

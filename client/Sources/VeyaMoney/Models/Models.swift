@@ -729,8 +729,19 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// A "not logged" row the balance check offered: the moment its window started (`AppStore.moment`). A
     /// payment SMS that arrives late, dated in that window, takes its amount off this row.
     var gapFrom: Int? = nil
+    /// The other side as the SMS wrote it ("q81234567@ybl", "NEFT-PIXEL LABS PVT LTD"), the account digits it
+    /// named, and its reference number. Review learns from these, so they're kept on the row: the SMS text never
+    /// leaves this iPhone and is gone after a reload (edge cases P2, J2).
+    var counterparty: String? = nil
+    var digits: String? = nil
+    var reference: String? = nil
+    /// A plain payment: logged and counted as personal from the moment it came in, and still in To review until
+    /// you look at it (edge case P1). Review can still change it.
+    var toReview: Bool? = nil
     /// Still waiting for you to say whether it's real.
     var inDoubt: Bool { doubtful == true && status == .review }
+    /// In To review: waiting for a decision (not counted yet), or counted and not looked at yet.
+    var waitingForReview: Bool { status == .review || toReview == true }
 
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.
@@ -814,6 +825,14 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool
     /// Log matching payments straight away instead of asking in To review.
     var autoConfirm: Bool = false
+    /// A name you gave a payee the SMS doesn't name well (`PayeeKey`): matching payments are called this.
+    /// For a UPI ID, `match` is the ID. A gateway (`gateway`) also needs the same `amount`; a payment with no
+    /// name at all needs the same account (`digits`), `amount`, and a `day` of the month within a few days.
+    var name: String? = nil
+    var gateway: String? = nil
+    var digits: String? = nil
+    var amount: Int? = nil
+    var day: Int? = nil
 }
 
 // MARK: - Settings
