@@ -55,6 +55,9 @@ final class AppStore {
     var walletsSpentOnTopUp: Set<String> = []
     /// Account digits you said aren't yours when asked ("Is ••5555 yours?"), so it isn't asked again.
     var notOwnDigits: Set<String> = []
+    /// Names and UPI IDs that are someone from your groups paying from another account (a parent's, a spouse's, a
+    /// new UPI ID), learnt when you said so in review (`assignPerson`): `Ledger.aliasKey` → person id.
+    var personAliases: [String: String] = [:]
     /// Hashes of alerts whose rows you deleted, and when, so the same alert pasted or sent again doesn't bring
     /// them back. Kept on this iPhone and synced with your settings, so another iPhone doesn't log it again.
     var deletedAlerts = AppStore.savedDeletedAlerts()
@@ -118,6 +121,7 @@ final class AppStore {
         dismissedRecurring = []
         walletsSpentOnTopUp = []
         notOwnDigits = []
+        personAliases = [:]
         // They sync with the account now: the next one to sign in brings its own.
         keepDeletedAlerts([:])
         planner = PlannerState()
@@ -555,6 +559,15 @@ final class AppStore {
                 out.append(SpendEntry(txn: t, category: t.category, amount: -t.total))
             }
         }
+        // I22: cash from an ATM counts as spent when it's taken out, under Other. What you then log as spent in cash
+        // is that money getting its category: it comes off the withdrawals (oldest first) instead of counting again.
+        var labelled = txns.filter { $0.monthsAgo == monthsAgo && $0.source == "Cash" && isCounted($0) }.reduce(0) { $0 + $1.share }
+        for t in txns.filter({ $0.monthsAgo == monthsAgo && $0.kind == .atm && $0.status == .logged && accountCounts($0) })
+            .sorted(by: { $0.sortKey < $1.sortKey }) {
+            let taken = min(labelled, t.total)
+            labelled -= taken
+            if t.total > taken { out.append(SpendEntry(txn: t, category: .other, amount: t.total - taken)) }
+        }
         return out
     }
 
@@ -582,12 +595,12 @@ final class AppStore {
     var totalSpend: Int { categorySpend.values.reduce(0, +) }
 
     var reviewTxns: [Txn] {
-        txns.filter(\.waitingForReview).sorted { $0.sortKey > $1.sortKey }
+        txns.filter { $0.waitingForReview && !$0.heldQuietly() }.sorted { $0.sortKey > $1.sortKey }
     }
 
     /// This month's payments still waiting in To review: not in the month's total until you decide.
     var reviewSpend: (count: Int, amount: Int) {
-        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) }
+        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) && !$0.heldQuietly() }
         return (waiting.count, waiting.reduce(0) { $0 + $1.total })
     }
 
@@ -663,6 +676,12 @@ final class AppStore {
              or otherLabel: String, _ other: @escaping @MainActor () -> Void) {
         sheet = nil
         confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: action, otherLabel: otherLabel, other: other)
+    }
+
+    /// Something to read, with one button that closes it.
+    func tell(_ title: String, _ message: String, button label: String = "Got it") {
+        sheet = nil
+        confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: {}, readOnly: true)
     }
 
     /// A toast at the top of the screen (see `Toasts`). Its colour comes from the words unless given.
@@ -771,7 +790,9 @@ final class AppStore {
 
     func splitTxn(_ id: String, with groupID: String) {
         guard let t = txn(id), let group = groups[groupID] else { return }
-        let splits = splitEqually(t.total, among: group.members)
+        // On a trip, only the people there that day share it (this month's dates: a trip keeps days, not months).
+        let there = t.monthsAgo == 0 ? group.members.filter { isPresent($0, in: groupID, on: t.day) } : group.members
+        let splits = splitEqually(t.total, among: there.isEmpty ? group.members : there)
         let expenseID = nextID("e")
         groupExpenses.insert(GroupExpense(id: expenseID, groupID: groupID, title: t.title, amount: t.total, paidBy: "me",
                                           splits: splits, day: t.day, category: t.category, monthsAgo: t.monthsAgo), at: 0)
@@ -1342,6 +1363,14 @@ final class AppStore {
         subscriptions.append(Subscription(id: nextID("u"), name: name, amount: amount, renews: "\(renewsDay) \(named)", groupID: nil,
                                           yearly: yearly ? true : nil))
         showToast("\(name) added")
+    }
+
+    /// Billed through Apple or Google ("apple", "google"), or directly (nil): see `storeBilledSubscription`.
+    func setSubscriptionBilledVia(_ id: String, _ via: String?) {
+        guard let index = subscriptions.firstIndex(where: { $0.id == id }) else { return }
+        subscriptions[index].billedVia = via
+        showToast(via == nil ? "\(subscriptions[index].name) is billed directly"
+                  : "\(subscriptions[index].name) is billed through \(via == "apple" ? "Apple" : "Google Play")")
     }
 
     func setSubscriptionGroup(_ id: String, groupID: String?) {

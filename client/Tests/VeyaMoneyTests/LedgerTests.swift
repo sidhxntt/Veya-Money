@@ -478,14 +478,24 @@ struct LedgerTests {
         store.ingest(debit(1_200, "Truffles", "Rs 1,200 spent on card XX1234 at TRUFFLES on 01-\(month)") {
             $0.date = ist(year, month, 1)
         }, source: "HDFC SMS")
-        #expect(store.txns.count == 1)
+        // Another name at the same amount is asked about, not swallowed (edge case K8).
+        #expect(store.txns.count == 2)
+        #expect(store.txns.first?.status == .review)
+        #expect(store.txns.first?.note.contains("Dinner") == true)
     }
 
     @Test func j8TypedFirstThenTheAlert() {
         let store = makeStore()
         _ = typed(store, "Dinner", 500)
         store.ingest(debit(500, "Swiggy", "Rs 500 debited from A/c XX0937 to VPA swiggy@icici. -HDFC"), source: "HDFC SMS")
-        #expect(store.txns.count == 1)
+        // K8: "Dinner" and "Swiggy" may be two payments: the alert waits in review, saying which row it may repeat.
+        #expect(store.txns.count == 2)
+        #expect(store.txns.first?.note.contains("Dinner") == true)
+        // A name that fits is linked.
+        let named = makeStore()
+        _ = typed(named, "Swiggy", 500)
+        named.ingest(debit(500, "Swiggy", "Rs 500 debited from A/c XX0937 to VPA swiggy@icici. -HDFC"), source: "HDFC SMS")
+        #expect(named.txns.count == 1)
     }
 
     @Test func j9TipAfterTypedEntryLinks() {

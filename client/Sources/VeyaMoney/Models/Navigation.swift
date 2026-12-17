@@ -187,4 +187,6 @@ struct ConfirmRequest: Identifiable {
     /// A second, gentler answer besides the main one and Cancel ("Add it anyway").
     var otherLabel: String? = nil
     var other: (@MainActor () -> Void)? = nil
+    /// Only something to read: one button, `actionLabel`, that closes it (`AppStore.tell`).
+    var readOnly = false
 }

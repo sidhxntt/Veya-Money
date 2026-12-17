@@ -255,6 +255,8 @@ struct SettingsExtras: Codable {
     var walletsSpentOnTopUp: [String]? = nil
     /// Account digits you said aren't yours (`AppStore.notOwnDigits`).
     var notOwnDigits: [String]? = nil
+    /// Names and UPI IDs that are someone from your groups (`AppStore.personAliases`).
+    var personAliases: [String: String]? = nil
 
     init() {}
 
@@ -274,6 +276,7 @@ struct SettingsExtras: Codable {
         deletedAlerts = try? c.decodeIfPresent([String: Date].self, forKey: .deletedAlerts)
         walletsSpentOnTopUp = try? c.decodeIfPresent([String].self, forKey: .walletsSpentOnTopUp)
         notOwnDigits = try? c.decodeIfPresent([String].self, forKey: .notOwnDigits)
+        personAliases = try? c.decodeIfPresent([String: String].self, forKey: .personAliases)
     }
 }
 

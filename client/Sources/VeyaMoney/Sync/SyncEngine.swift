@@ -78,6 +78,8 @@ final class SyncEngine {
     /// What the last save ran into: a write that didn't reach the server, or one it turned down.
     @ObservationIgnored private var offline = false
     @ObservationIgnored private var rejected = false
+    /// A save merged the settings or the plan with another phone's change (`mergeAndSend`): reload to show it.
+    @ObservationIgnored private var mergedFromElsewhere = false
 
     /// The server's copy as last pulled, so a reload only asks for what changed since. In memory only: a
     /// launch pulls everything, and so does a load a day after the last full pull (a cursor can, rarely,
@@ -140,6 +142,7 @@ final class SyncEngine {
             AppLock.shared.follow(store.settings.faceID)
             watch()
             await logQueued()
+            sayDropped()
             // Started in the background for a Shortcut: nobody's there to answer a permission prompt. It asks at
             // the end of onboarding; here it only registers if allowed (and asks someone who finished onboarding
             // on an older version, before it asked there).
@@ -325,7 +328,7 @@ final class SyncEngine {
             Log.auth.notice("Logout didn't reach the server (\(Self.summary(error), privacy: .public)); ending the session here")
         }
         // Alerts still waiting for an account aren't the next person's.
-        CaptureQueue.shared.clear()
+        CaptureQueue.shared.clearAll()
     }
 
     /// Stops saving and forgets the session. Call before clearing the store, or the clear would be saved.
@@ -550,6 +553,7 @@ final class SyncEngine {
         store.refill(\.dismissedRecurring, extras.dismissedRecurring)
         store.refill(\.walletsSpentOnTopUp, Set(extras.walletsSpentOnTopUp ?? []))
         store.refill(\.notOwnDigits, Set(extras.notOwnDigits ?? []))
+        store.refill(\.personAliases, extras.personAliases ?? [:])
         store.keepDeletedAlerts(store.deletedAlerts.merging(extras.deletedAlerts ?? [:]) { max($0, $1) })
 
         var planner = PlannerState()
@@ -801,6 +805,7 @@ final class SyncEngine {
             _ = store.rules; _ = store.recurring; _ = store.balances; _ = store.cashAtMonthStart; _ = store.settings
             _ = store.planner; _ = store.accountIncluded; _ = store.accountDigits; _ = store.reminded; _ = store.dismissedRecurring
             _ = store.walletsSpentOnTopUp; _ = store.notOwnDigits
+            _ = store.personAliases
             _ = store.aiKept; _ = store.deletedAlerts
         } onChange: { [weak self] in
             // Right away (this runs just before the change), so a records snapshot taken earlier reads as old.
@@ -890,6 +895,14 @@ final class SyncEngine {
         }
     }
 
+    /// Bank SMS that waited too long or too many to be kept (`CaptureQueue.Dropped`): said once, with how many and
+    /// from which dates, when someone is looking. In the background it waits for the next load in front.
+    func sayDropped() {
+        guard UIApplication.shared.applicationState == .active, let dropped = CaptureQueue.shared.takeDropped() else { return }
+        Log.capture.notice("\(dropped.count, privacy: .public) queued captures were dropped before sign-in")
+        store.tell("Some bank SMS weren\u{2019}t logged", dropped.message)
+    }
+
     /// The line logging this capture gave, once it's been logged from the queue.
     func takeQueuedResult(_ id: UUID) -> String? {
         queuedResults.removeValue(forKey: id)
@@ -959,8 +972,9 @@ final class SyncEngine {
             await save()
         } else if UIApplication.shared.applicationState == .background {
             // An automation: no reload now (it would wait on the server). Opening the app reloads.
-        } else if rejected, !offline {
-            // Put back the server's copy of what it turned down.
+        } else if rejected || mergedFromElsewhere, !offline {
+            // Put back the server's copy of what it turned down, or show what a merge took from another phone.
+            mergedFromElsewhere = false
             await start(sendFirst: false)
         } else if failures == 0, DayCalendar.anchor != DayCalendar.index(of: Date()) {
             // A new month began since the load: reload so this month's payments count from it.
@@ -1053,6 +1067,7 @@ final class SyncEngine {
         extras.dismissedRecurring = store.dismissedRecurring
         extras.walletsSpentOnTopUp = store.walletsSpentOnTopUp.isEmpty ? nil : store.walletsSpentOnTopUp.sorted()
         extras.notOwnDigits = store.notOwnDigits.isEmpty ? nil : store.notOwnDigits.sorted()
+        extras.personAliases = store.personAliases.isEmpty ? nil : store.personAliases
         extras.groupOrder = store.groupOrder
         extras.deletedAlerts = store.deletedAlerts.isEmpty ? nil : store.deletedAlerts
         // One flat object: the server's push worker reads notifyBills / notifyGroups straight off it.
@@ -1091,13 +1106,13 @@ final class SyncEngine {
             let batch = Array(changes[start..<min(start + 500, changes.count)])
             do {
                 let reply = try await write("POST", "/v1/sync/push", ["changes": batch.map(\.body)])
-                pushed(batch, reply)
+                failures += await pushed(batch, reply)
             } catch where Self.turnedDown(error) && batch.count > 1 {
                 // One record the server won't take turns down its whole batch: send them one by one.
                 for change in batch {
                     do {
                         let reply = try await write("POST", "/v1/sync/push", ["changes": [change.body]])
-                        pushed([change], reply)
+                        failures += await pushed([change], reply)
                     } catch { failures += fail("record \(change.key)", error) }
                 }
             } catch {
@@ -1109,11 +1124,11 @@ final class SyncEngine {
 
     /// What a push did: the new version of each record it applied, and the ones changed meanwhile on
     /// another phone. Those keep the other phone's copy: the save ends with a reload that shows it.
-    private func pushed(_ batch: [(key: String, body: JSON, fingerprint: Data?)], _ reply: JSON) {
+    /// The settings and the plan are merged field by field instead (`RecordMerge`) and sent again. Returns the
+    /// failures sending a merge again.
+    private func pushed(_ batch: [(key: String, body: JSON, fingerprint: Data?)], _ reply: JSON) async -> Int {
         var conflicted: Set<String> = []
-        for row in reply["conflicts"] as? [JSON] ?? [] {
-            if let entity = row["entity"] as? String, let id = row["id"] as? String { conflicted.insert("\(entity)/\(id)") }
-        }
+        var failures = 0
         // Records the server skipped as not valid (it applies the rest): held back here, saying why.
         var turnedDown: Set<String> = []
         for row in reply["rejected"] as? [JSON] ?? [] {
@@ -1132,6 +1147,18 @@ final class SyncEngine {
                 recordVersions["\(entity)/\(id)"] = version
             }
         }
+        for row in reply["conflicts"] as? [JSON] ?? [] {
+            guard let entity = row["entity"] as? String, let id = row["id"] as? String else { continue }
+            let key = "\(entity)/\(id)"
+            if let change = batch.first(where: { $0.key == key }) {
+                switch await mergeAndSend(change, server: row["server"] as? JSON ?? [:]) {
+                case .sent: continue
+                case .failed: failures += 1
+                case .notMergeable: break
+                }
+            }
+            conflicted.insert(key)
+        }
         for change in batch where !conflicted.contains(change.key) && !turnedDown.contains(change.key) {
             sentRecords[change.key] = change.fingerprint
             pendingOverlay[change.key] = nil
@@ -1141,6 +1168,39 @@ final class SyncEngine {
             Log.sync.notice("\(conflicted.count, privacy: .public) changed on another device: \(conflicted.sorted().joined(separator: ", "), privacy: .public)")
             if !rejected { store.showToast("Changed on another device, so you're seeing the latest.") }
             rejected = true
+        }
+        return failures
+    }
+
+    private enum MergeOutcome { case sent, failed, notMergeable }
+
+    /// O3: the settings or the plan changed here and on another phone. Both changes are kept, field by field
+    /// (`RecordMerge`), and sent on the server's latest version. This phone's copy then reloads to show the
+    /// other phone's part; until then its own copy reads as sent, so the next save doesn't send it whole.
+    private func mergeAndSend(_ change: (key: String, body: JSON, fingerprint: Data?), server: JSON) async -> MergeOutcome {
+        guard RecordMerge.mergeable.contains(change.key), (change.body["op"] as? String) == "upsert",
+              server["deleted"] as? Bool != true, let theirs = server["data"] as? JSON, let version = server["version"] as? Int,
+              let mine = change.body["data"] else { return .notMergeable }
+        let base = recordCache[change.key]?["data"]
+        guard let merged = RecordMerge.merge(base: base, mine: mine, theirs: theirs) else { return .notMergeable }
+        var body = change.body
+        body["data"] = merged
+        body["baseVersion"] = version
+        do {
+            let reply = try await write("POST", "/v1/sync/push", ["changes": [body]])
+            guard let applied = (reply["applied"] as? [JSON])?.first(where: { "\($0["entity"] ?? "")/\($0["id"] ?? "")" == change.key }),
+                  let newVersion = applied["version"] as? Int else { return .notMergeable }
+            recordVersions[change.key] = newVersion
+            var cached = recordCache[change.key] ?? ["entity": body["entity"] ?? "", "id": body["id"] ?? ""]
+            cached["data"] = merged
+            recordCache[change.key] = cached
+            Log.sync.notice("Merged \(change.key, privacy: .public) with another device's change")
+            // Reload after this save, quietly, for the other phone's part.
+            mergedFromElsewhere = true
+            return .sent
+        } catch {
+            Log.sync.notice("Couldn't send a merged \(change.key, privacy: .public): \(Self.summary(error), privacy: .public)")
+            return .failed
         }
     }
 

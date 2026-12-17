@@ -114,6 +114,8 @@ enum AlertParser {
         guard !raw.isEmpty else { return nil }
         let lower = raw.lowercased()
         guard !isNotAPayment(lower), let money = amounts(in: raw), let found = direction(in: lower) else { return nil }
+        // A broker or app putting Re 1 in to check the account is yours: not money in (its balance still counts).
+        if found == .credit, isTestCredit(lower, rupees: money.rupees, currency: money.currency) { return nil }
 
         var alert = ParsedAlert(direction: found, amount: money.rupees, name: "", raw: raw)
         alert.currency = money.currency
@@ -390,6 +392,48 @@ enum AlertParser {
             // A cheque you paid in that came back is B13's (it undoes the deposit), not your debit bouncing.
             && !matches(#"\b(?:deposited|lodged|tendered)\b"#, core)
             && !matches(#"\b(?:charges?|fee|penalty|gst)\b[^.]{0,40}\b(?:debited|deducted|recovered|charged)\b|\b(?:debited|deducted|recovered|charged)\b[^.]{0,40}\b(?:charges?|fee|penalty|gst)\b"#, core)
+    }
+
+    /// Under ₹2 in, to check an account ("Re 1 credited by ZERODHA for bank account verification", a penny drop).
+    static func isTestCredit(_ lower: String, rupees: Int, currency: String?) -> Bool {
+        currency == nil && rupees < 2
+            && matches(#"verif|validat|penny[- ]?drop|test\s+(?:credit|deposit|transaction|txn|transfer)|account\s+check|a/?c\s+check"#, lower)
+    }
+
+    /// The amount of a test credit (`isTestCredit`), for setting it against the check charge it refunds.
+    static func testCredit(in text: String) -> Int? {
+        let lower = text.lowercased()
+        guard let money = amounts(in: text), direction(in: lower) == .credit,
+              isTestCredit(lower, rupees: money.rupees, currency: money.currency) else { return nil }
+        return money.rupees
+    }
+
+    /// The words of a card hold, as they stand in for "spent" when reading what the hold is for.
+    static let holdWords = #"\b(?:blocked|held|on\s+hold|pre-?auth(?:ori[sz]ation)?|authori[sz]ation\s+hold)\b"#
+
+    /// A card hold ("Rs 5,000 blocked on your Card XX1234 at TAJ HOTELS"): the payment it may become, or nil. A
+    /// release isn't one.
+    static func cardHold(in text: String, ownDigits: OwnAccounts = [:], sender: SMSSender? = nil) -> ParsedAlert? {
+        let lower = text.lowercased()
+        guard matches(holdWords, lower), !matches(#"\breleased\b|\bunblocked\b|\breversed\b|\bfailed\b"#, lower) else { return nil }
+        let spent = text.replacingOccurrences(of: holdWords, with: "spent", options: [.regularExpression, .caseInsensitive])
+        guard var alert = parse(spent, ownDigits: ownDigits, sender: sender), alert.direction == .debit else { return nil }
+        alert.raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return alert
+    }
+
+    /// A hold let go ("the hold of Rs 5,000 on your card has been released"): its amount.
+    static func holdRelease(in text: String) -> Int? {
+        let lower = text.lowercased()
+        guard matches(#"\bhold\b|\bblock(?:ed)?\b|pre-?auth"#, lower), matches(#"\breleased\b|\bunblocked\b"#, lower) else { return nil }
+        return amounts(in: text)?.rupees
+    }
+
+    /// The loan account an EMI SMS names ("EMI for Loan A/c XX4321", "loan account no. 123456784321"): its last
+    /// four digits.
+    static func loanDigits(in text: String) -> String? {
+        guard let found = firstMatch(#"(?i)\bloan\s*(?:a/?c|acct|account)?\s*(?:no\.?|number|#)?\s*:?\s*[x*•]*(\d{3,})"#, in: text) else { return nil }
+        return String(found.suffix(4))
     }
 
     /// Whether the alert names an account's or card's digits ("A/c XX0937", "card ending 1234").

@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { prisma } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 import { pushesSent } from '../lib/metrics.js';
-import type { PushJob } from '../lib/queue.js';
+import { pushLog, type PushJob } from '../lib/queue.js';
 
 type Env = 'sandbox' | 'production';
 const providers = new Map<Env, apn.Provider>();
@@ -70,7 +70,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
     if (tokens.length === 0) continue;
     const p = provider(env);
     if (!p) {
-      logger.info({ title: job.title, body: job.body, devices: tokens.length }, 'push (APNs not set up, logged only)');
+      logger.info({ ...pushLog(job), devices: tokens.length }, 'push (APNs not set up, logged only)');
       continue;
     }
     const note = new apn.Notification();
@@ -90,7 +90,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
       .map((f) => f.device);
     if (dead.length) await prisma.device.deleteMany({ where: { token: { in: dead } } });
     for (const f of result.failed) logger.warn({ status: f.status, reason: f.response?.reason, error: f.error?.message }, 'push failed');
-    logger.info({ title: job.title, environment: env, sent: result.sent.length, failed: result.failed.length }, 'push sent');
+    logger.info({ ...pushLog(job), environment: env, sent: result.sent.length, failed: result.failed.length }, 'push sent');
     pushesSent.inc({ environment: env, result: 'sent' }, result.sent.length);
     pushesSent.inc({ environment: env, result: 'failed' }, result.failed.length);
   }

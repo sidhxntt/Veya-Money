@@ -112,37 +112,30 @@ extension AppStore {
     /// If a new payment is a bill, EMI, subscription or monthly entry, ticks it off and links them.
     /// Returns a line for the toast, or nil when nothing matched. `emi`: the bank called it an EMI, so
     /// an unpaid EMI of almost the same amount (within 2%) is it, whatever name the bank wrote.
-    func linkRecurring(_ id: String, emi isEMI: Bool = false) -> String? {
+    /// `loan`: the loan account digits an EMI SMS named (`AlertParser.loanDigits`).
+    func linkRecurring(_ id: String, emi isEMI: Bool = false, loan: String? = nil) -> String? {
         guard let t = txn(id), t.kind == .expense, t.groupID == nil, t.billID == nil, t.recurringID == nil else { return nil }
         if t.monthsAgo == 1 { return linkLastMonth(t, emi: isEMI) }
         guard t.monthsAgo == 0 else { return nil }
 
-        if let index = bills.firstIndex(where: { !$0.paid && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) }) {
-            let bill = bills[index]
-            bills[index].paid = true
-            let changed = bill.amount != t.total
-            if changed { bills[index].amount = t.total }
-            updateTxn(id) {
-                $0.billID = bill.id
-                $0.title = bill.name
-                $0.category = bill.category
-                $0.status = .logged
-                $0.notSpending = bill.notSpending
-                if bill.notSpending { $0.excludeReason = "Bill payment" }
-            }
-            if planner.investmentBills.contains(bill.id) {
-                planner.savings.append(SavingsEntry(id: "bill-\(bill.id)", title: bill.name, amount: t.total, day: today))
-            }
-            feedGoals(fromBill: bill.id, amount: t.total, bank: t.fromAlert)
-            let fund = drawOnFund(for: bill.id, amount: t.total).map { " · " + $0 } ?? ""
-            return "\(bill.name) paid · ticked off in Bills" + (changed ? " · amount is now \(inr(t.total))" : "") + fund
+        // A bill by its name, or a name the bank used for it before: the name is trusted, whatever the amount (a
+        // summer electricity bill, a phone bill with roaming).
+        if let index = bills.firstIndex(where: { !$0.paid && isBill($0, named: t.title) }) {
+            return tickBill(index, with: id)
         }
 
-        if let index = planner.emis.firstIndex(where: { !$0.paidThisMonth && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) })
-            ?? (isEMI ? planner.emis.firstIndex(where: { !$0.paidThisMonth && Ledger.close(t.total, $0.amount, percent: 2) }) : nil) {
+        let key = recurringKey(t.title)
+        if let index = (loan.flatMap { digits in planner.emis.firstIndex { !$0.paidThisMonth && $0.loanDigits == digits } })
+            ?? planner.emis.firstIndex(where: { !$0.paidThisMonth && sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) })
+            ?? (isEMI ? planner.emis.firstIndex(where: { emi in
+                !emi.paidThisMonth && Ledger.close(t.total, emi.amount, percent: 2)
+                    // Another loan's EMI, by its digits, isn't this one.
+                    && (emi.loanDigits == nil || loan == nil || emi.loanDigits == loan)
+            }) : nil) {
             let emi = planner.emis[index]
             planner.emis[index].paidThisMonth = true
             planner.emis[index].monthsLeft = max(0, emi.monthsLeft - 1)
+            if let loan, emi.loanDigits == nil { planner.emis[index].loanDigits = loan }
             updateTxn(id) {
                 $0.billID = "emi-\(emi.id)"
                 $0.title = "\(emi.name) EMI"
@@ -152,7 +145,8 @@ extension AppStore {
             return "\(emi.name) EMI paid · \(planner.emis[index].monthsLeft) to go"
         }
 
-        if let index = subscriptions.firstIndex(where: { sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) }) {
+        if let index = subscriptions.firstIndex(where: { sameThing($0.name, t.title) && closeAmount(t.total, $0.amount) })
+            ?? storeBilledSubscription(for: t, key: key) {
             let sub = subscriptions[index]
             let changed = sub.amount != t.total
             if changed { subscriptions[index].amount = t.total }
@@ -184,25 +178,94 @@ extension AppStore {
         return nil
     }
 
-    /// A payment that didn't stand (the bank sent it back, B12): the bill or EMI it ticked off this month is due
-    /// again. Returns what's unpaid again ("Bajaj Finance EMI"), or nil when it ticked nothing off.
+    /// Whether a payment's name is this bill's: its own name, or one the bank used for it before.
+    func isBill(_ bill: Bill, named title: String) -> Bool {
+        sameThing(bill.name, title) || (bill.aliases ?? []).contains(recurringKey(title))
+    }
+
+    /// Ticks a bill off with this payment. Returns the toast line.
+    private func tickBill(_ index: Int, with id: String) -> String? {
+        guard let t = txn(id) else { return nil }
+        let bill = bills[index]
+        bills[index].paid = true
+        let changed = bill.amount != t.total
+        if changed { bills[index].amount = t.total }
+        updateTxn(id) {
+            $0.billID = bill.id
+            $0.title = bill.name
+            $0.category = bill.category
+            $0.status = .logged
+            $0.notSpending = bill.notSpending
+            if bill.notSpending { $0.excludeReason = "Bill payment" }
+        }
+        if planner.investmentBills.contains(bill.id) {
+            planner.savings.append(SavingsEntry(id: "bill-\(bill.id)", title: bill.name, amount: t.total, day: today))
+        }
+        feedGoals(fromBill: bill.id, amount: t.total, bank: t.fromAlert)
+        let fund = drawOnFund(for: bill.id, amount: t.total).map { " · " + $0 } ?? ""
+        return "\(bill.name) paid · ticked off in Bills" + (changed ? " · amount is now \(inr(t.total))" : "") + fund
+    }
+
+    /// L2: "This is my Electricity bill", said in review: ticks it off and remembers the bank's name for it, so the
+    /// next one ticks itself.
+    func linkToBill(_ id: String, billID: String) {
+        guard let t = txn(id), let index = bills.firstIndex(where: { $0.id == billID }) else { return }
+        let key = recurringKey(t.title)
+        if !key.isEmpty, !sameThing(bills[index].name, t.title), !(bills[index].aliases ?? []).contains(key) {
+            bills[index].aliases = (bills[index].aliases ?? []) + [key]
+        }
+        if bills[index].paid {
+            // Ticked already (by hand): just link the payment.
+            updateTxn(id) {
+                $0.billID = billID
+                $0.title = self.bills[index].name
+                $0.category = self.bills[index].category
+                $0.status = .logged
+            }
+            showToast("\(bills[index].name) · linked")
+        } else if let line = tickBill(index, with: id) {
+            showToast(line)
+        }
+    }
+
+    /// Bills a payment could be: this month's unpaid ones first.
+    func billChoices(for t: Txn) -> [Bill] {
+        guard t.kind == .expense, t.billID == nil, t.groupID == nil, t.monthsAgo == 0 else { return [] }
+        return bills.sorted { ($0.paid ? 1 : 0, $0.due) < ($1.paid ? 1 : 0, $1.due) }
+    }
+
+    /// L8: a payment to Apple or Google (the app store, not the app): the subscription billed through it with this
+    /// amount, or else the closest within 15%.
+    private func storeBilledSubscription(for t: Txn, key: String) -> Int? {
+        let via: String
+        if key.contains("apple") || key.contains("itunes") { via = "apple" } else if key.contains("google") { via = "google" } else { return nil }
+        let billed = subscriptions.indices.filter { subscriptions[$0].billedVia == via }
+        return billed.first { subscriptions[$0].amount == t.total }
+            ?? billed.filter { closeAmount(t.total, subscriptions[$0].amount) }
+                .min { abs(subscriptions[$0].amount - t.total) < abs(subscriptions[$1].amount - t.total) }
+    }
+
+    /// A payment that didn't stand (the bank sent it back, B12, or it was returned, L11): the bill or EMI it ticked
+    /// off this month is due again, and the goals it filled give the amount back. The row lets go of the bill either
+    /// way. Returns what's unpaid again ("Bajaj Finance EMI"), or nil when it ticked nothing off this month.
+    @discardableResult
     func untickRecurring(_ id: String) -> String? {
-        guard let t = txn(id), let billID = t.billID, t.monthsAgo == 0 else { return nil }
-        if billID.hasPrefix("emi-"), let index = planner.emis.firstIndex(where: { "emi-\($0.id)" == billID }) {
+        guard let t = txn(id), let billID = t.billID else { return nil }
+        updateTxn(id) { $0.billID = nil }
+        guard t.monthsAgo == 0 else { return nil }
+        if billID.hasPrefix("emi-") {
+            guard let index = planner.emis.firstIndex(where: { "emi-\($0.id)" == billID }) else { return nil }
             if planner.emis[index].paidThisMonth {
                 planner.emis[index].paidThisMonth = false
                 planner.emis[index].monthsLeft += 1
             }
-            updateTxn(id) { $0.billID = nil }
             return "\(planner.emis[index].name) EMI"
         }
-        if let index = bills.firstIndex(where: { $0.id == billID }) {
-            bills[index].paid = false
-            planner.savings.removeAll { $0.id == "bill-\(billID)" }
-            updateTxn(id) { $0.billID = nil }
-            return bills[index].name
-        }
-        return nil
+        guard let index = bills.firstIndex(where: { $0.id == billID }) else { return nil }
+        bills[index].paid = false
+        unfeedGoals(fromBill: billID)
+        planner.savings.removeAll { $0.id == "bill-\(billID)" }
+        return bills[index].name
     }
 
     // MARK: - This month's recurring things
@@ -281,8 +344,9 @@ extension AppStore {
     /// Merchants paid in two or more of the last four months for about the same amount,
     /// that aren't a bill, EMI, subscription or monthly entry yet.
     var recurringSuggestions: [RecurringSuggestion] {
+        // Rows still waiting in review count too: a payment you haven't sorted yet still came.
         let candidates = txns.filter {
-            $0.monthsAgo <= 3 && $0.status == .logged && $0.kind == .expense && !$0.notSpending
+            $0.monthsAgo <= 3 && ($0.status == .logged || ($0.status == .review && !$0.inDoubt)) && $0.kind == .expense && !$0.notSpending
                 && $0.groupID == nil && $0.billID == nil && $0.recurringID == nil
         }
         let groupsByKey = Dictionary(grouping: candidates) { recurringKey($0.title) }
@@ -321,6 +385,18 @@ extension AppStore {
             runRecurring(quiet: true)
         }
         showToast("\(suggestion.title) now repeats on the \(suggestion.day) of every month")
+    }
+
+    /// L12: subscriptions whose renewal day passed more than three days ago with no payment this month, though one
+    /// came last month or the month before: maybe cancelled, or the card changed.
+    var missedRenewals: [Subscription] {
+        subscriptions.filter { sub in
+            guard let day = renewalDay(sub), day + 3 < today else { return false }
+            let paid = { (ago: Int) in
+                self.txns.contains { $0.monthsAgo == ago && $0.kind == .expense && !$0.inDoubt && self.sameThing(sub.name, $0.title) }
+            }
+            return !paid(0) && (paid(1) || paid(2))
+        }
     }
 
     func dismissRecurring(_ suggestion: RecurringSuggestion) {

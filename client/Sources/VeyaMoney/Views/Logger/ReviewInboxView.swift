@@ -304,7 +304,7 @@ private struct ReviewDeck: View {
             if let person = txn.personID {
                 ForEach(store.debtsOwedToMe(by: person), id: \.groupID) { owed in
                     Button("\(store.groups[owed.groupID]?.name ?? "Group") · owes \(store.inr(owed.amount))") {
-                        withAnimation(Self.rise) { store.markPaidBack(txn.id, groupID: owed.groupID, person: person) }
+                        withAnimation(Self.rise) { store.settleOwed(txn.id, groupID: owed.groupID, person: person, toMe: true) }
                         sorted += 1
                     }
                 }
@@ -315,7 +315,7 @@ private struct ReviewDeck: View {
             if let person = txn.personID {
                 ForEach(store.debtsIOwe(to: person), id: \.groupID) { owed in
                     Button("\(store.groups[owed.groupID]?.name ?? "Group") · you owe \(store.inr(owed.amount))") {
-                        withAnimation(Self.rise) { store.markPaidThem(txn.id, groupID: owed.groupID, person: person) }
+                        withAnimation(Self.rise) { store.settleOwed(txn.id, groupID: owed.groupID, person: person, toMe: false) }
                         sorted += 1
                     }
                 }
@@ -354,7 +354,7 @@ private struct ReviewDeck: View {
             if let person = txn.personID, !owe.isEmpty {
                 let settle = owe.count == 1
                     ? ReviewChoice(word: "Paid back", title: "I paid them back", symbol: "arrow.uturn.right") {
-                        store.markPaidThem(txn.id, groupID: owe[0].groupID, person: person)
+                        store.settleOwed(txn.id, groupID: owe[0].groupID, person: person, toMe: false)
                     }
                     : ReviewChoice(word: "Paid back", title: "I paid them back", symbol: "arrow.uturn.right", leaves: false) { settleFor = txn }
                 return (settle, personal, more)
@@ -366,7 +366,7 @@ private struct ReviewDeck: View {
             let right: ReviewChoice
             if let person = txn.personID, owed.count == 1, let only = owed.first {
                 right = ReviewChoice(word: "Paid back", title: "Paid me back", symbol: "arrow.uturn.left") {
-                    store.markPaidBack(txn.id, groupID: only.groupID, person: person)
+                    store.settleOwed(txn.id, groupID: only.groupID, person: person, toMe: true)
                 }
             } else if !owed.isEmpty {
                 right = ReviewChoice(word: "Paid back", title: "Paid me back", symbol: "arrow.uturn.left", leaves: false) { paybackFor = txn }

@@ -15,6 +15,8 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
     case fun = "Fun"
     case health = "Health"
     case gifts = "Gifts"
+    /// Money sent to parents, a spouse or family at home: spending, its own line (edge case I24).
+    case family = "Family"
     case other = "Other"
 
     var id: String { rawValue }
@@ -34,6 +36,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return "ticket.fill"
         case .health: return "cross.case.fill"
         case .gifts: return "gift.fill"
+        case .family: return "house.fill"
         case .other: return "square.grid.2x2.fill"
         }
     }
@@ -52,6 +55,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return Color(hex: 0xC8F169)
         case .health: return Color(hex: 0x2DD4BF)
         case .gifts: return Color(hex: 0xE879F9)
+        case .family: return Color(hex: 0xF5C451)
         case .other: return Color(hex: 0x9AA0A9)
         }
     }
@@ -70,6 +74,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return Swatch(bg: Color(hex: 0xEEF9D6), fg: Color(hex: 0x3F6212))
         case .health: return Swatch(bg: Color(hex: 0xD5F6F1), fg: Color(hex: 0x115E59))
         case .gifts: return Swatch(bg: Color(hex: 0xF9E1FD), fg: Color(hex: 0x701A75))
+        case .family: return Swatch(bg: Color(hex: 0xFDF1CF), fg: Color(hex: 0x6B4E00))
         case .other: return Swatch(bg: Color(hex: 0xE4E6EA), fg: Color(hex: 0x22252B))
         }
     }
@@ -778,6 +783,13 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// held back from saving, until the amount is fixed.
     var tooBigToSave: Bool { total > Self.saveLimit || share > Self.saveLimit || parts.contains { $0.amount > Self.saveLimit } }
     static let tooBigNote = "More than \u{20B9}10 crore, which is more than your account can save. Check the amount: until it\u{2019}s fixed, this stays on this iPhone only."
+    /// A card hold (a hotel, fuel, a cab), not charged yet: when it came, in seconds since 1970. The charge's SMS
+    /// takes its place; with none after three days, it's asked about in review (edge case N4).
+    var heldAt: Double? = nil
+    /// A hold younger than three days: kept out of review until the charge has had time to come.
+    func heldQuietly(now: Date = Date()) -> Bool {
+        heldAt.map { now.timeIntervalSince1970 - $0 < 3 * 86_400 } ?? false
+    }
 
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.
@@ -815,6 +827,8 @@ struct Bill: Codable, Identifiable, Hashable, Sendable {
     var fromMonth: String? = nil
     /// Skipped for this month only: it stops counting as due. Cleared when the month changes (`MonthRoll`).
     var skipped: Bool? = nil
+    /// Names the bank has used for this bill (`AppStore.recurringKey`), learnt when you said a payment was it.
+    var aliases: [String]? = nil
 }
 
 struct Subscription: Codable, Identifiable, Hashable, Sendable {
@@ -825,6 +839,9 @@ struct Subscription: Codable, Identifiable, Hashable, Sendable {
     var groupID: String?
     /// Renews once a year, in the month `renews` names, instead of every month.
     var yearly: Bool? = nil
+    /// Billed through Apple or Google ("apple", "google"): the bank names the store, never the app, so it's matched
+    /// by amount among these.
+    var billedVia: String? = nil
 }
 
 enum LentDirection: String, Codable, Hashable, Sendable { case lent, borrowed }

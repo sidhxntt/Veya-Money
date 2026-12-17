@@ -99,16 +99,26 @@ struct BillsView: View {
                 if day == nil {
                     FormCard(title: "Subscriptions") {
                         if store.subscriptions.isEmpty { emptyText("No subscriptions added yet.") }
+                        let missed = Set(store.missedRenewals.map(\.id))
                         ForEach(store.subscriptions) { sub in
                             let group = sub.groupID.flatMap { store.groups[$0] }
+                            let via = sub.billedVia.map { $0 == "apple" ? " · through Apple" : " · through Google" } ?? ""
+                            let subtitle = missed.contains(sub.id) ? "No payment since it was due on the \(sub.renews). Cancelled?"
+                                : group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? store.subscriptionLine(sub) + via
                             PlanRow(initial: String(sub.name.prefix(1)), swatch: Theme.subSwatch, title: sub.name,
-                                    subtitle: group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? store.subscriptionLine(sub),
-                                    subtitleColor: group == nil ? Till.ink2 : Till.good,
+                                    subtitle: subtitle,
+                                    subtitleColor: missed.contains(sub.id) ? Till.bad : group == nil ? Till.ink2 : Till.good,
                                     amount: store.inr(sub.amount),
                                     button: group == nil ? ("Split?", SmallButtonStyle.dark) : ("Unsplit", SmallButtonStyle.done),
                                     open: nil, act: {
                                         if group == nil { store.sheet = .splitSubscription(sub.id) } else { store.setSubscriptionGroup(sub.id, groupID: nil) }
                                     })
+                            .contextMenu {
+                                // The bank names the store, not the app: these are matched by amount.
+                                Button("Billed through Apple") { store.setSubscriptionBilledVia(sub.id, "apple") }
+                                Button("Billed through Google Play") { store.setSubscriptionBilledVia(sub.id, "google") }
+                                if sub.billedVia != nil { Button("Billed directly") { store.setSubscriptionBilledVia(sub.id, nil) } }
+                            }
                             if sub.id != store.subscriptions.last?.id { RowDivider() }
                         }
                     }

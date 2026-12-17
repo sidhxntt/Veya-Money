@@ -61,17 +61,21 @@ struct RootView: View {
                 .environment(store)
         }
         .alert(store.confirm?.title ?? "", isPresented: $store.confirmPresented, presenting: store.confirm) { request in
-            Button(request.actionLabel, role: request.otherLabel == nil ? .destructive : nil) {
-                request.action()
-                store.confirm = nil
-            }
-            if let otherLabel = request.otherLabel, let other = request.other {
-                Button(otherLabel) {
-                    other()
+            if request.readOnly {
+                Button(request.actionLabel, role: .cancel) { store.confirm = nil }
+            } else {
+                Button(request.actionLabel, role: request.otherLabel == nil ? .destructive : nil) {
+                    request.action()
                     store.confirm = nil
                 }
+                if let otherLabel = request.otherLabel, let other = request.other {
+                    Button(otherLabel) {
+                        other()
+                        store.confirm = nil
+                    }
+                }
+                Button("Cancel", role: .cancel) { store.confirm = nil }
             }
-            Button("Cancel", role: .cancel) { store.confirm = nil }
         } message: { request in
             Text(request.message)
         }
