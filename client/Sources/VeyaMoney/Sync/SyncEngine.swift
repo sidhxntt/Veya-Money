@@ -16,6 +16,9 @@ final class SyncEngine {
 
     enum Phase: Equatable {
         case signedOut, loading, ready
+        /// Opened on this iPhone's copy for an automation in the background, without asking the server.
+        /// Coming to the front loads in full.
+        case onCopy
         case failed(String)
     }
 
@@ -27,8 +30,20 @@ final class SyncEngine {
     /// This iPhone has a session (the account may not be loaded yet).
     var isSignedIn: Bool { api.isSignedIn }
 
-    @ObservationIgnored private let api = APIClient.shared
-    @ObservationIgnored private var store: AppStore { AppStore.shared }
+    @ObservationIgnored private let api: APIClient
+    @ObservationIgnored private let ownStore: AppStore?
+    @ObservationIgnored private var store: AppStore { ownStore ?? AppStore.shared }
+
+    /// Whether the phone has been unlocked since it restarted.
+    @ObservationIgnored private let protectedDataAvailable: @MainActor () -> Bool
+
+    /// Tests hand in their own client and store; the app uses the shared ones.
+    init(api: APIClient = .shared, store: AppStore? = nil,
+         protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }) {
+        self.api = api
+        ownStore = store
+        self.protectedDataAvailable = protectedDataAvailable
+    }
 
     /// What the server has, as fingerprints, so a save only sends what changed.
     @ObservationIgnored private var sentRecords: [String: Data] = [:]
@@ -96,7 +111,9 @@ final class SyncEngine {
     func start(sendFirst: Bool = true) async {
         guard phase != .loading else { return }
         guard api.isSignedIn else {
-            store.logOut()
+            // Before the first unlock after a restart the Keychain can't be read, so the session only looks
+            // gone: logging out then would delete this iPhone's copy and the changes in it.
+            if protectedDataAvailable() { store.logOut() }
             return
         }
         phase = .loading
@@ -150,7 +167,12 @@ final class SyncEngine {
     /// made here in the last moment is lost when the store is refilled.
     /// `ifStale`: coming back to the app. A load in the last 30 seconds is fresh enough, so it only saves.
     func refresh(ifStale: Bool = false) async {
-        guard loaded, phase != .loading else { return }
+        guard phase != .loading else { return }
+        // Never loaded in this run (an automation started the app and found nothing to log): load now.
+        guard loaded else {
+            if api.isSignedIn { await start() }
+            return
+        }
         saveTask?.cancel()
         await save()
         if ifStale, phase == .ready, let lastLoad, lastLoad.timeIntervalSinceNow > -30 { return }
@@ -288,7 +310,7 @@ final class SyncEngine {
     /// Before logging out: saves what the server hasn't got, then ends this session there and stops push to
     /// this iPhone. Best effort: offline, the session still ends here, and the server lets it lapse.
     func endSession() async {
-        if phase == .ready {
+        if phase == .ready || phase == .onCopy {
             saveTask?.cancel()
             await save()
         }
@@ -631,9 +653,10 @@ final class SyncEngine {
 
     // MARK: - Offline copy
 
-    /// Writes the server's copy as last pulled, plus the personal changes it hasn't got yet.
-    private func keepOfflineCopy() {
-        guard loaded, let userID = api.userID, meCache != nil else { return }
+    /// Writes the server's copy as last pulled, plus the personal changes it hasn't got yet. True once it's on disk.
+    @discardableResult
+    private func keepOfflineCopy() -> Bool {
+        guard loaded, let userID = api.userID, meCache != nil else { return false }
         var pending: JSON = [:]
         // The save just before worked every record out; reuse that unless anything has changed since.
         let snapshot = recordSnapshot.flatMap { $0.revision == storeRevision ? $0 : nil }
@@ -652,7 +675,7 @@ final class SyncEngine {
             groups[id] = ["group": cache.group ?? NSNull(), "members": cache.members, "expenses": cache.expenses,
                           "settlements": cache.settlements, "cursor": cache.cursor]
         }
-        OfflineCache.write([
+        return OfflineCache.write([
             "me": meCache ?? [:], "records": recordCache, "cursor": recordCursor, "groupSummaries": groupSummaries,
             "people": peopleCache, "groups": groups, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0, "pending": pending,
         ], userID: userID)
@@ -774,13 +797,30 @@ final class SyncEngine {
     /// nothing loaded. Load the account first (from the server, or this iPhone's copy when offline), so the
     /// payment is checked against your rules and earlier payments, and then saved. False when signed out,
     /// or when there's no account to log into (the server can't be reached and there's no copy here).
-    func ensureLoaded() async -> Bool {
+    /// In the background (an automation started the app) it opens on this iPhone's copy and doesn't wait for
+    /// the server: iOS gives an automation about 30 seconds, and one request can take 20. What's logged goes
+    /// up with the save that follows, or when the app next opens.
+    func ensureLoaded(inBackground: Bool = UIApplication.shared.applicationState == .background) async -> Bool {
         guard api.isSignedIn else { return false }
         // A load under way refills the store: wait for it, so the payment lands in what it loads.
         for _ in 0..<150 where phase == .loading { try? await Task.sleep(for: .milliseconds(100)) }
+        if inBackground, !loaded, phase != .loading, await openOnCopy() { return true }
         // Still open from last month: load again first, so this payment counts for (and ticks off) this month.
         if !loaded || DayCalendar.anchor != DayCalendar.index(of: Date()), phase != .loading { await start() }
         return loaded
+    }
+
+    /// Fills the store from this iPhone's copy only, for an automation in the background. False when there's
+    /// no copy (a new install): then the server has to be asked. The next time the app opens it loads in full.
+    private func openOnCopy() async -> Bool {
+        let started = ContinuousClock.now
+        guard (try? await load(sendFirst: false, copyOnly: true)) == true else { return false }
+        Log.sync.info("Opened on this iPhone's copy for an automation in \(Log.ms(since: started), privacy: .public) ms")
+        // Not .ready: coming to the front loads from the server (`refresh(ifStale:)`, ContentView).
+        phase = .onCopy
+        AppLock.shared.follow(store.settings.faceID)
+        watch()
+        return true
     }
 
     /// Sends what changed now, without the usual pause: iOS may suspend the app as soon as a Shortcut ends.
@@ -792,19 +832,37 @@ final class SyncEngine {
     }
 
     @ObservationIgnored private var loggingQueued = false
+    /// What logging each queued capture said, until `Capture.log` picks up its own.
+    @ObservationIgnored private var queuedResults: [UUID: String] = [:]
 
-    /// Payments Shortcuts handed over before the account could load (signed out, onboarding, no account
-    /// here): logged now, oldest first, and forgotten once saved, or kept in the offline copy when offline.
+    /// Every capture is written to the queue before anything else (`Capture.log`), and logged from it here,
+    /// oldest first: one handed over just now, and any that waited (signed out, onboarding, no account here,
+    /// or iOS stopped the app last time before the save). Each leaves the queue once the account holding it is
+    /// saved on this iPhone, before the server is asked; failing that, once the server has it.
     func logQueued() async {
         let queue = CaptureQueue.shared
-        let items = queue.items
-        guard loaded, !loggingQueued, !items.isEmpty else { return }
+        // Another run is logging: wait for it, then log what came in meanwhile, so nothing handed over now is
+        // left for the next run.
+        for _ in 0..<300 where loggingQueued { try? await Task.sleep(for: .milliseconds(100)) }
+        guard loaded, !loggingQueued else { return }
         loggingQueued = true
         defer { loggingQueued = false }
-        Log.capture.info("Logging \(items.count, privacy: .public) queued captures")
-        for item in items { item.log(in: store) }
-        await saveNow()
-        queue.remove(Set(items.map(\.id)))
+        var tried: Set<UUID> = []
+        while loaded {
+            let ids = Set(queue.items.map(\.id)).subtracting(tried)
+            guard !ids.isEmpty else { return }
+            tried.formUnion(ids)
+            Log.capture.info("Logging \(ids.count, privacy: .public) queued captures")
+            let logged = queue.logWaiting(in: store) { keepOfflineCopy() }
+            queuedResults.merge(logged.results) { $1 }
+            await saveNow()
+            if !logged.removed, !offline, !rejected { queue.remove(ids) }
+        }
+    }
+
+    /// The line logging this capture gave, once it's been logged from the queue.
+    func takeQueuedResult(_ id: UUID) -> String? {
+        queuedResults.removeValue(forKey: id)
     }
 
     /// Rows that repeat another: the same bank SMS or email logged on two iPhones before either had synced
@@ -869,6 +927,8 @@ final class SyncEngine {
         if saveAgain {
             saveAgain = false
             await save()
+        } else if UIApplication.shared.applicationState == .background {
+            // An automation: no reload now (it would wait on the server). Opening the app reloads.
         } else if rejected, !offline {
             // Put back the server's copy of what it turned down.
             await start(sendFirst: false)

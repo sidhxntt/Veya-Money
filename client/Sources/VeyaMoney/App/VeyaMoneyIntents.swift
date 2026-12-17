@@ -26,14 +26,40 @@ enum ScreenshotReader {
 // MARK: - Logging from a closed app
 
 /// What every logging action does around the payment. A Shortcut usually runs with the app closed: iOS
-/// starts it in the background with nothing loaded. So the account is loaded first (this iPhone's copy when
-/// offline), the payment goes into it (and so isn't replaced when the app opens), and it's saved before the
-/// action ends, as iOS may suspend the app straight after.
+/// starts it in the background with nothing loaded, and may stop it about 30 seconds in, or straight after.
+/// So the payment is written to the waiting queue on this iPhone before anything else; then the account is
+/// loaded (in the background, this iPhone's copy, without waiting for the server), the payment goes into it,
+/// and it leaves the queue only once the account holding it is saved.
 @MainActor
 enum Capture {
     enum Readiness { case ready, signedOut, unavailable }
 
     static let signInFirst = "Open Veya Money and sign in first."
+    static let lockedLine = "Your iPhone hasn\u{2019}t been unlocked since it restarted, so this payment couldn\u{2019}t be logged. Add it by hand."
+
+    /// What logging needs from the rest of the app; tests swap in their own.
+    struct Host {
+        /// The phone has been unlocked since it restarted: the Keychain, settings and files can be read.
+        var protectedDataAvailable: @MainActor () -> Bool
+        var queue: CaptureQueue
+        var prepare: @MainActor () async -> Readiness
+        /// Logs what's waiting in the queue into the loaded account and saves it.
+        var logWaiting: @MainActor () async -> Void
+        /// The line logging one capture gave, once it's been logged.
+        var result: @MainActor (UUID) -> String?
+        var notify: @MainActor (_ title: String, _ body: String) -> Void
+        var inBackground: @MainActor () -> Bool
+
+        @MainActor static var live: Host {
+            Host(protectedDataAvailable: { UIApplication.shared.isProtectedDataAvailable },
+                 queue: .shared,
+                 prepare: { await Capture.prepare() },
+                 logWaiting: { await SyncEngine.shared.logQueued() },
+                 result: { SyncEngine.shared.takeQueuedResult($0) },
+                 notify: { Notifications.shared.post("capture-waiting", title: $0, body: $1, link: "veyamoney://review") },
+                 inBackground: { UIApplication.shared.applicationState == .background })
+        }
+    }
 
     /// Signed in, through onboarding, and the account loaded. Also logs anything that was waiting for it.
     static func prepare() async -> Readiness {
@@ -55,26 +81,36 @@ enum Capture {
     /// Logs a payment an automation handed over and saves it at once. When there's no account to log it
     /// into yet, it's kept on this iPhone, logged the next time the account loads, and a notification says so
     /// (an automation's reply may never be seen).
-    static func log(_ kind: PendingCapture.Kind) async -> String {
+    static func log(_ kind: PendingCapture.Kind, host: Host = .live) async -> String {
         let item = PendingCapture(kind: kind)
         let channel = kind.channel
-        let background = UIApplication.shared.applicationState == .background
-        Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public)")
-        let readiness = await prepare()
-        guard readiness != .ready else {
-            let result = item.log(in: AppStore.shared)
-            Log.capture.info("Logged item \(item.id, privacy: .public); saving")
-            await SyncEngine.shared.saveNow()
-            return result
+        let background = host.inBackground()
+        // After a restart, before the first unlock, nothing can be read or written: not the session, not the
+        // settings, not the queue. Stop here rather than log into an account that looks empty.
+        guard host.protectedDataAvailable() else {
+            Log.capture.notice("A \(channel, privacy: .public) capture came before the first unlock: not logged")
+            host.notify("A payment wasn\u{2019}t logged", lockedLine)
+            return lockedLine
         }
-        CaptureQueue.shared.add(item)
-        Log.capture.notice("Queued item \(item.id, privacy: .public) (\(readiness == .signedOut ? "signed out" : "account unavailable", privacy: .public)); \(CaptureQueue.shared.items.count, privacy: .public) waiting")
+        // On disk first: if iOS stops the action while the account loads or saves, the next run logs it.
+        host.queue.add(item)
+        Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public), queued")
+        let readiness = await host.prepare()
+        if readiness == .ready {
+            // Usually logged already, by the load; if not (another run was logging), now.
+            if let result = host.result(item.id) { return result }
+            await host.logWaiting()
+            if let result = host.result(item.id) { return result }
+        }
+        let waiting = host.queue.items
+        guard waiting.contains(where: { $0.id == item.id }) else { return "Logged." }
+        Log.capture.notice("Item \(item.id, privacy: .public) waits (\(readiness == .signedOut ? "signed out" : "account unavailable", privacy: .public)); \(waiting.count, privacy: .public) waiting")
         // Signed out is expected; an account that won't load while an automation runs is worth knowing about.
         if readiness == .unavailable, background { Diagnostics.report(area: "capture", phase: "load", channel: channel) }
         let line = readiness == .signedOut
             ? "\(signInFirst) This payment will be logged then."
             : "Couldn\u{2019}t load your account, so this payment is kept on this iPhone. It\u{2019}ll be logged when Veya Money next opens."
-        Notifications.shared.post("capture-waiting", title: "A payment is waiting", body: line, link: "veyamoney://review")
+        host.notify("A payment is waiting", line)
         return line
     }
 
@@ -117,7 +153,10 @@ struct LogBankAlertIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         guard !fromEmail else { return .result(value: "Veya Money logs from bank SMS only now. You can delete this automation.") }
-        CaptureLog.shared.markSMS(message)
+        // Before the first unlock after a restart the settings can't be read, and writing them would replace
+        // what's saved: the counters are left alone then.
+        let unlocked = UIApplication.shared.isProtectedDataAvailable
+        if unlocked { CaptureLog.shared.markSMS(message) }
         // Read without your accounts (they may not be loaded yet): only to tell a payment from anything else.
         // A card statement or due reminder goes through too: it teaches the card's dues and limit.
         guard AlertParser.parse(message) != nil || AlertParser.cardDues(in: message) != nil else {
@@ -127,7 +166,7 @@ struct LogBankAlertIntent: AppIntent {
         let result = await Capture.log(.alert(text: message, fromEmail: false))
         // Only what it could read keeps "gone quiet" away (an OTP doesn't; nor does an empty message). After
         // logging: the settings are loaded by then, and the session is fresh for sending the count.
-        await CaptureLog.shared.arrived(.sms)
+        if unlocked { await CaptureLog.shared.arrived(.sms) }
         return .result(value: result)
     }
 }

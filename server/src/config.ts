@@ -44,6 +44,8 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().default(15 * 60),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(60),
+  /** How long after a rotation the previous refresh token is still taken (a retry after a lost reply). */
+  REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().min(0).max(600).default(300),
 
   /**
    * `POST /v1/auth/dev`: sign in as a phone number (or the demo account) with no check at all, for the

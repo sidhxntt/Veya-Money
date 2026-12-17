@@ -31,6 +31,13 @@ final class APIClient {
     let baseURL: URL
     private var session: Session?
     private var refreshing: Task<Void, Error>?
+    /// Reads the saved session from the Keychain, and says whether the phone's protected data can be read.
+    private let loadSession: () -> Session?
+    private let protectedDataAvailable: () -> Bool
+    /// Whether the app is running in the background (an automation started it), where it never renews.
+    private let inBackground: () -> Bool
+    /// The Keychain was read while the phone's data could be read, so "no session" there means signed out.
+    private var readWhileUnlocked: Bool
 
     struct Session: Codable {
         var accessToken: String
@@ -38,14 +45,40 @@ final class APIClient {
         var userID: String
     }
 
-    init() {
+    init(loadSession: @escaping () -> Session? = SessionStore.load,
+         protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+         inBackground: @escaping () -> Bool = { UIApplication.shared.applicationState == .background }) {
         let configured = (Bundle.main.object(forInfoDictionaryKey: "VeyaMoneyAPIURL") as? String) ?? ""
         baseURL = URL(string: configured.isEmpty ? "http://localhost:3000" : configured) ?? URL(string: "http://localhost:3000")!
-        session = SessionStore.load()
+        self.loadSession = loadSession
+        self.protectedDataAvailable = protectedDataAvailable
+        self.inBackground = inBackground
+        readWhileUnlocked = protectedDataAvailable()
+        session = loadSession()
     }
 
-    var isSignedIn: Bool { session != nil }
-    var userID: String? { session?.userID }
+    /// An automation that runs after a restart, before the first unlock, starts the app while the Keychain
+    /// can't be read: it would look signed out for as long as it stays in memory. Read it again once it can.
+    private func reloadIfLocked() {
+        guard session == nil, !readWhileUnlocked, protectedDataAvailable() else { return }
+        readWhileUnlocked = true
+        session = loadSession()
+        if session != nil { Log.auth.info("Session read after the first unlock") }
+    }
+
+    var isSignedIn: Bool {
+        reloadIfLocked()
+        return session != nil
+    }
+    var userID: String? {
+        reloadIfLocked()
+        return session?.userID
+    }
+
+    /// Whether a 401 may renew the session. Never from the background: iOS can suspend the app between the
+    /// server issuing new tokens and the app keeping them, and the next renewal then reads as a stolen
+    /// token and signs out every device. The change waits for the app to open.
+    nonisolated static func mayRenew(asked: Bool, inBackground: Bool) -> Bool { asked && !inBackground }
 
     // MARK: Requests
 
@@ -57,10 +90,17 @@ final class APIClient {
     /// in the background, which iOS can suspend halfway through a renewal (see `CaptureLog.flush`).
     func send(_ method: String, _ path: String, _ body: Any? = nil, idempotencyKey: String? = nil,
               renewing: Bool = true) async throws -> JSON {
+        reloadIfLocked()
         let token = session?.accessToken
         do {
             return try await perform(method, path, body, idempotencyKey: idempotencyKey)
-        } catch let error as APIError where renewing && error.isUnauthorized && session != nil && !path.hasPrefix("/v1/auth/") {
+        } catch let error as APIError where error.isUnauthorized && session != nil && !path.hasPrefix("/v1/auth/") {
+            guard Self.mayRenew(asked: renewing, inBackground: inBackground()) else {
+                // Not signed out: the session is only due for renewal, which waits for the app to open. Reads as
+                // no connection, so the change stays on this iPhone and goes up then.
+                Log.auth.info("401 on \(Log.route(path), privacy: .public) in the background: renewing when the app opens")
+                throw URLError(.userAuthenticationRequired)
+            }
             Log.auth.info("401 on \(Log.route(path), privacy: .public): refreshing the session")
             try await refresh(replacing: token)
             return try await perform(method, path, body, idempotencyKey: idempotencyKey)
@@ -207,7 +247,7 @@ final class APIClient {
 }
 
 /// Keeps the session in the Keychain so it survives relaunches.
-private enum SessionStore {
+enum SessionStore {
     private static var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

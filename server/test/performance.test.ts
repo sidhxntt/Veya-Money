@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { config } from '../src/config.js';
 import { prisma } from '../src/lib/db.js';
 import { nets } from '../src/services/balances.js';
 import { api, signIn, uuid } from './helpers.js';
@@ -87,7 +88,7 @@ describe('group changes in one request', () => {
 });
 
 describe('sessions', () => {
-  it('rotate on one row, and replaying the previous token signs every device out', async () => {
+  it('rotate on one row, and replaying the previous token after the grace period signs every device out', async () => {
     const s = await signIn();
     let token = s.refreshToken;
     for (let i = 0; i < 3; i++) {
@@ -98,6 +99,8 @@ describe('sessions', () => {
 
     const before = token;
     const r = await api().post('/v1/auth/refresh').send({ refreshToken: before }).expect(200);
+    const past = new Date(Date.now() - (config.REFRESH_REUSE_GRACE_SECONDS + 5) * 1000);
+    await prisma.session.updateMany({ where: { userId: s.userId }, data: { rotatedAt: past } });
     await api().post('/v1/auth/refresh').send({ refreshToken: before }).expect(401);
     await api().post('/v1/auth/refresh').send({ refreshToken: r.body.refreshToken }).expect(401);
     await api().get('/v1/me').set(s.auth).expect(401);

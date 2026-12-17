@@ -8,7 +8,7 @@ import { unauthorized } from '../lib/errors.js';
 import { verifyGoogleToken } from '../lib/google.js';
 import { logger } from '../lib/logger.js';
 import { normalisePhone } from '../lib/phone.js';
-import { seal } from '../lib/seal.js';
+import { seal, unseal } from '../lib/seal.js';
 import { newRefreshToken, sha256, signAccessToken } from '../lib/tokens.js';
 import { body } from '../lib/validate.js';
 import { me, requireAuth } from '../middleware/auth.js';
@@ -107,27 +107,48 @@ authRouter.post('/google', async (req, res) => {
 
 // ---------------------------------------------------------------- tokens
 
-/** Swaps a refresh token for a new pair. Reusing an old refresh token signs out every device. */
+/** Whether the token before the current one may be taken again: it was replaced only moments ago. */
+export function withinReuseGrace(rotatedAt: Date | null, now = new Date()): boolean {
+  return rotatedAt !== null && now.getTime() - rotatedAt.getTime() <= config.REFRESH_REUSE_GRACE_SECONDS * 1000;
+}
+
+/**
+ * Swaps a refresh token for a new pair. Reusing an old refresh token signs out every device, except the one
+ * just replaced, for a short grace period: a phone whose reply was lost (iOS suspended the app, the
+ * connection dropped) sends the same token again. It gets back the refresh token that rotation issued,
+ * unchanged, so a retry mints nothing new and the row's current token stays the only live one.
+ */
 authRouter.post('/refresh', async (req, res) => {
   const { refreshToken } = body(req, z.object({ refreshToken: z.string().min(20) }));
   const hash = sha256(refreshToken);
   const session = await prisma.session.findFirst({ where: { OR: [{ refreshHash: hash }, { previousHash: hash }] } });
   if (!session) throw unauthorized();
-  // The token before the current one, or a session that was ended: someone is replaying an old token,
-  // so assume it was stolen and sign out every device.
-  if (session.revokedAt || session.previousHash === hash) {
+  const issued = !session.revokedAt && session.previousHash === hash && withinReuseGrace(session.rotatedAt) && session.graceRefresh
+    ? unseal(session.graceRefresh) : null;
+  const retry = issued !== null && sha256(issued) === session.refreshHash;
+  // The token before the current one (past the grace period), or a session that was ended: someone is
+  // replaying an old token, so assume it was stolen and sign out every device.
+  if (session.revokedAt || (session.previousHash === hash && !retry)) {
     const live = await prisma.session.findMany({ where: { userId: session.userId, revokedAt: null }, select: { id: true } });
     await prisma.session.updateMany({ where: { userId: session.userId, revokedAt: null }, data: { revokedAt: new Date() } });
     await forgetSessions(live.map((s) => s.id));
     throw unauthorized('Signed out for safety. Sign in again.');
   }
   if (session.expiresAt < new Date()) throw unauthorized('Session expired');
+  if (retry) {
+    logger.info({ sessionId: session.id }, 'refresh token retried within the grace period');
+    res.json({ accessToken: await signAccessToken(session.userId, session.id), refreshToken: issued, expiresIn: config.ACCESS_TOKEN_TTL_SECONDS });
+    return;
+  }
 
   // Rotate on the same row; the old hash stays as `previousHash` so a replay of it is spotted.
   const next = newRefreshToken();
   await prisma.session.update({
     where: { id: session.id },
-    data: { refreshHash: sha256(next), previousHash: hash, expiresAt: new Date(Date.now() + refreshTtlMs()) },
+    data: {
+      refreshHash: sha256(next), previousHash: hash, expiresAt: new Date(Date.now() + refreshTtlMs()),
+      rotatedAt: new Date(), graceRefresh: seal(next),
+    },
   });
   res.json({ accessToken: await signAccessToken(session.userId, session.id), refreshToken: next, expiresIn: config.ACCESS_TOKEN_TTL_SECONDS });
 });

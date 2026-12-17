@@ -286,18 +286,48 @@ final class CaptureQueue {
     }
 
     /// One this version can't read (an Apple Pay tap kept by an older version) is skipped, not the whole file.
-    var items: [PendingCapture] {
-        guard let data = try? Data(contentsOf: file),
-              let rows = try? JSONDecoder().decode([Lossy<PendingCapture>].self, from: data) else { return [] }
+    var items: [PendingCapture] { (try? read()) ?? [] }
+
+    /// Throws when the file is there but can't be read, so a write never replaces captures it couldn't see.
+    private func read() throws -> [PendingCapture] {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        let rows = try JSONDecoder().decode([Lossy<PendingCapture>].self, from: Data(contentsOf: file))
         return rows.compactMap(\.value).filter { $0.received.timeIntervalSinceNow > -30 * 86_400 }
     }
 
+    /// The captures already kept, or, when the file can't be read, none: it's moved aside first (never written
+    /// over), so what it holds isn't lost.
+    private func current() -> [PendingCapture] {
+        do { return try read() } catch {
+            let aside = file.deletingLastPathComponent().appending(path: "unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: file, to: aside)
+            Log.capture.error("The capture queue couldn't be read; kept it aside: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
+            Diagnostics.report(area: "capture", phase: "queue-read")
+            return []
+        }
+    }
+
     func add(_ item: PendingCapture) {
-        write(Array((items + [item]).suffix(200)))
+        write(Array((current() + [item]).suffix(200)))
     }
 
     func remove(_ ids: Set<UUID>) {
-        write(items.filter { !ids.contains($0.id) })
+        write(current().filter { !ids.contains($0.id) })
+    }
+
+    /// Logs everything waiting into the account, oldest first, and lets go of it only once `kept` says the
+    /// account is saved on this iPhone. Until then a payment is in both, which is safe: logging the same
+    /// message again is spotted (`AppStore.duplicate`), so if iOS stops the app before the save, the next run
+    /// logs it from here. Returns the line for each, and whether they were let go.
+    @discardableResult
+    func logWaiting(in store: AppStore, kept: () -> Bool) -> (results: [UUID: String], removed: Bool) {
+        let waiting = items
+        guard !waiting.isEmpty else { return ([:], true) }
+        var results: [UUID: String] = [:]
+        for item in waiting { results[item.id] = item.log(in: store) }
+        guard kept() else { return (results, false) }
+        remove(Set(waiting.map(\.id)))
+        return (results, true)
     }
 
     func clear() {

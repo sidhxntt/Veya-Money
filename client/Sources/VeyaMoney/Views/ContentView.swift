@@ -12,7 +12,13 @@ struct ContentView: View {
             } else if didOnboard {
                 RootView()
                     .overlay(alignment: .top) { SyncStatusBanner() }
-                    .task { if sync.phase == .signedOut { await sync.start() } }
+                    // Not loaded yet, or opened on this iPhone's copy for an automation. Only in front: started in
+                    // the background for an automation, the app doesn't wait on the server (and before the first
+                    // unlock it can't read the session); coming to the front loads (VeyaMoneyApp's scenePhase).
+                    .task {
+                        guard UIApplication.shared.applicationState != .background else { return }
+                        if sync.phase == .signedOut || sync.phase == .onCopy { await sync.start() }
+                    }
                     // The server can't be reached: an error toast with Retry, which stays up with the
                     // reason if it still can't.
                     .onChange(of: sync.phase) { _, phase in
@@ -62,7 +68,7 @@ private struct SyncStatusBanner: View {
             // Nothing to show yet (the first time on this iPhone). Otherwise it refreshes quietly.
             case .loading where !sync.loaded:
                 label(Text("Loading your data…"))
-            case .signedOut, .loading, .ready, .failed:
+            case .signedOut, .loading, .ready, .onCopy, .failed:
                 EmptyView()
             }
         }
