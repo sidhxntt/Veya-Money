@@ -7,6 +7,7 @@ struct PlanHomeView: View {
     /// A pot is held on the Knead canvas: the page stays put under the finger.
     @State private var holding = false
     @State private var showPlans = false
+    @State private var showRank = false
 
     var body: some View {
         @Bindable var store = store
@@ -101,7 +102,10 @@ struct PlanHomeView: View {
         switch store.planMain {
         case .plan:
             guard let plan = store.plan else { return ("No money plan yet", "\(store.inr(store.monthlyIncome)) a month in") }
-            return ("\(plan.name) of \(store.inr(store.monthlyIncome))", "\(store.inr(store.savedThisMonth)) saved this month")
+            let partial = store.partialFirstMonth.map {
+                " · first month from \(Calendar(identifier: .gregorian).component(.day, from: $0)) \(store.monthShort), spending targets scaled"
+            } ?? ""
+            return ("\(plan.name) of \(store.inr(store.monthlyIncome))" + partial, "\(store.inr(store.savedThisMonth)) saved this month")
         case .goals:
             return ("\(store.goals.count) goal\(store.goals.count == 1 ? "" : "s")", "\(store.inr(store.goals.reduce(0) { $0 + $1.saved })) saved")
         case .bills:
@@ -117,6 +121,7 @@ struct PlanHomeView: View {
         VStack(alignment: .leading, spacing: 16) {
             if let plan = store.plan {
                 yourPlanCard
+                if let left = store.lastMonthLeftover { MonthEndCard(left: left) }
                 incomeCard
                 SectionLabel("Buckets · \(plan.buckets.count)").padding(.top, 2)
                 BucketsCard(plan: plan)
@@ -284,15 +289,55 @@ struct PlanHomeView: View {
             if store.goals.isEmpty {
                 GoalIdeasEntry()
             } else {
-                if !store.goals.contains(where: { $0.name.localizedCaseInsensitiveContains("emergency") }) {
+                if store.emergencyFund == nil {
                     emergencySuggestion
                 }
-                ForEach(store.goals) { goal in
+                let ranked = store.rankedGoals
+                if ranked.count > 1 {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(store.planner.goalsRanked == true ? "In your order: the first is funded first"
+                                                               : "Soonest date first: the first is funded first")
+                            .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        SmallButton(title: "Reorder", style: .outline, height: 28) { showRank = true }
+                    }
+                }
+                ForEach(ranked) { goal in
                     GoalSheetCard(goal: goal)
+                }
+                let finished = store.finishedGoals
+                if !finished.isEmpty {
+                    SectionLabel("Finished · \(finished.count)").padding(.top, 6)
+                    VStack(spacing: 0) {
+                        ForEach(finished) { goal in
+                            Button { store.push(.goal(goal.id)) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.green)
+                                        .frame(width: 36, height: 36)
+                                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.chip))
+                                    Text(goal.name).font(Knead.font(14, .medium)).foregroundStyle(Theme.subtle)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 8)
+                                    Text(store.inr(goal.saved)).font(Knead.font(14)).foregroundStyle(Theme.subtle).monospacedDigit()
+                                }
+                                .frame(minHeight: 50)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Back to goals", systemImage: "arrow.uturn.backward") { store.reopenGoal(goal.id) }
+                                Button("Delete goal", systemImage: "trash", role: .destructive) { store.askDeleteGoal(goal.id) }
+                            }
+                        }
+                    }
+                    .modifier(SheetCardStyle())
                 }
             }
         }
         .padding(.top, 10)
+        .sheet(isPresented: $showRank) { GoalRankSheet() }
     }
 
     private var emergencySuggestion: some View {
@@ -524,6 +569,8 @@ private struct IncomeLine: View {
 
     var body: some View {
         let when = income.frequency == .weekly ? "Every week"
+            : income.frequency == .fortnightly ? "Every two weeks"
+            : income.frequency.landsInSomeMonths ? income.cadence + (income.monthlyAmount == 0 ? " · not this month" : "")
             : income.frequency == .once ? "This month only" : "On the \(Planner.ordinalDay(income.day))"
         HStack(spacing: 12) {
             Button { store.sheet = .income(income.id) } label: {
@@ -740,6 +787,9 @@ private struct GoalSheetCard: View {
         let onTrack = schedule.map { $0.thisMonth >= $0.perMonth } ?? true
         let status: (text: String, symbol: String, tint: Color) = {
             if reached { return ("Reached", "checkmark", Till.good) }
+            if store.isOverdue(goal), let schedule {
+                return ("Date passed in \(Planner.monthYear(schedule.date)) · pick a new one", "exclamationmark.circle.fill", Till.bad)
+            }
             guard let schedule else { return ("\(store.inr(goal.target - goal.saved)) to go", "flag.fill", Till.ink2) }
             if onTrack { return ("On track · \(store.inr(schedule.perMonth)) a month till \(Planner.monthYear(schedule.date))", "checkmark", Till.good) }
             return ("\(store.inr(schedule.perMonth - schedule.thisMonth)) to add this month", "clock.fill", Color(hex: 0xFFB547))

@@ -469,6 +469,28 @@ groupsRouter.post('/:groupId/settlements', async (req, res) => {
   res.status(201).json({ settlement: { ...settlement, amount: Number(settlement.amount) } });
 });
 
+/**
+ * A settle-up's app-owned details changed: today only "confirmed by bank" (the payer's phone saw the bank SMS for
+ * it). Who paid whom and how much can't change; that's a delete and a new one.
+ */
+groupsRouter.patch('/:groupId/settlements/:settlementId', async (req, res) => {
+  const userId = me(req);
+  const { groupId, settlementId } = req.params as { groupId: string; settlementId: string };
+  await memberOf(groupId, userId);
+  const input = body(req, z.object({ extra }));
+  const s = await prisma.settlement.findFirst({ where: { id: settlementId, groupId, deleted: false } });
+  if (!s) throw notFound('Settlement not found');
+  const merged = { ...(s.extra as Record<string, unknown>), ...(input.extra as Record<string, unknown>) };
+  const updated = await groupTransaction(async (tx) => {
+    const row = await tx.settlement.update({ where: { id: settlementId }, data: { extra: merged as object } });
+    await bump(tx, 'settlements', settlementId);
+    await tx.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } });
+    await groupEvent(tx, groupId, userId, 'settlement.updated', { settlementId });
+    return row;
+  });
+  res.json({ settlement: { ...updated, amount: Number(updated.amount) } });
+});
+
 groupsRouter.delete('/:groupId/settlements/:settlementId', async (req, res) => {
   const userId = me(req);
   const { groupId, settlementId } = req.params as { groupId: string; settlementId: string };

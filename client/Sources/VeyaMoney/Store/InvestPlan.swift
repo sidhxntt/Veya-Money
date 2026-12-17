@@ -209,6 +209,10 @@ enum InvestQuestion: String, Codable, CodingKeyRepresentable, CaseIterable, Iden
 /// Your answers, as the picked option's index for each question.
 struct InvestAnswers: Codable, Hashable, Sendable {
     var picks: [InvestQuestion: Int] = [:]
+    /// When the answers were last saved, to ask again after a year. Nil for answers from before it was kept.
+    var answeredOn: Date? = nil
+    /// The EMIs there were then, to ask again when a new one appears.
+    var emisThen: [String]? = nil
 
     var isComplete: Bool { InvestQuestion.allCases.allSatisfy { picks[$0] != nil } }
 
@@ -278,6 +282,9 @@ extension AppStore {
     var investAnswers: InvestAnswers? { planner.invest }
 
     func saveInvestAnswers(_ answers: InvestAnswers) {
+        var answers = answers
+        answers.answeredOn = Date()
+        answers.emisThen = planner.emis.map(\.id)
         planner.invest = answers
     }
 
@@ -308,9 +315,7 @@ extension AppStore {
     }
 
     /// The emergency-fund goal, if you have one.
-    private var emergencyGoal: Goal? {
-        goals.first { $0.groupID == nil && $0.name.localizedCaseInsensitiveContains("emergency") }
-    }
+    private var emergencyGoal: Goal? { emergencyFund }
 
     // MARK: Answers the picture gives
 
@@ -402,7 +407,8 @@ extension AppStore {
     /// The monthly split of what you keep into asset classes, tailored to you. Nil until the questions are answered
     /// and there's an amount to split.
     var investPlan: InvestPlan? {
-        guard let answers = planner.invest, answers.isComplete, let amount = investAmount else { return nil }
+        // Age is asked, never assumed (`InvestView` asks for it when it's been cleared, U8).
+        guard let answers = planner.invest, answers.isComplete, let amount = investAmount, let years = age else { return nil }
         let p = picture
         let monthly = amount.monthly
         let source = amount.source
@@ -422,7 +428,6 @@ extension AppStore {
         let drop = answers.pick(.drop)               // 0 sell all … 3 buy more
         let experience = answers.pick(.experience)   // 0 never … 3 shares
         let priority = answers.pick(.priority)       // 0 safety … 2 growth
-        let years = age ?? 30
         let income = pictureIncome
         let emiTotal = planner.emis.filter { $0.monthsLeft > 0 }.reduce(0) { $0 + $1.amount }
         let emiShare = income > 0 ? emiTotal * 100 / income : 0
@@ -478,11 +483,11 @@ extension AppStore {
             left -= amount
         }
 
-        // 3. Goals with a date, by how soon they're due.
+        // 3. Goals with a date, by how soon they're due or in your own order (`rankedGoals`).
         var shortfall = 0
         var undated: [String] = []
         let emergencyID = emergencyGoal?.id
-        for goal in goals where goal.progress < 1 && goal.id != emergencyID {
+        for goal in rankedGoals where goal.progress < 1 && goal.id != emergencyID {
             guard let schedule = goalSchedule(goal) else { undated.append(goal.name); continue }
             var people = 1
             if let groupID = goal.groupID {

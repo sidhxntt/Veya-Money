@@ -178,4 +178,7 @@ struct ConfirmRequest: Identifiable {
     let message: String
     let actionLabel: String
     let action: @MainActor () -> Void
+    /// A second, gentler answer besides the main one and Cancel ("Add it anyway").
+    var otherLabel: String? = nil
+    var other: (@MainActor () -> Void)? = nil
 }

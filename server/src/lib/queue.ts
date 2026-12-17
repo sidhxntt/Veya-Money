@@ -13,6 +13,8 @@ export interface PushJob {
   collapseId?: string;
   /** Which switch in the app's notification settings governs this push (e.g. "Groups" → notifyGroups). */
   topic?: 'Groups' | 'Bills';
+  /** The group it's about, so someone who muted that one group doesn't get it (settings `mutedGroups`). */
+  groupId?: string;
 }
 
 export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup', magazine: 'magazine' } as const;

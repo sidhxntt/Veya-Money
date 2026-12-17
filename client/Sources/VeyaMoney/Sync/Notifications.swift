@@ -159,11 +159,21 @@ extension Notifications: UNUserNotificationCenterDelegate {
     /// UIKit's handler, carried to the main actor and called once.
     private struct Finish<Answer>: @unchecked Sendable { let call: (Answer) -> Void }
 
-    /// Group activity from other people still shows while the app is open.
+    /// Group activity from other people still shows while the app is open, and the group refreshes with it, so an
+    /// open screen shows the change without leaving and coming back.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let finish = Finish(call: completionHandler)
-        Task { @MainActor in finish.call([.banner, .sound]) }
+        let refresh = Self.isGroupActivity(notification.request.content.userInfo["link"] as? String)
+        Task { @MainActor in
+            finish.call([.banner, .sound])
+            if refresh { await SyncEngine.shared.refresh() }
+        }
+    }
+
+    /// A push about a group (`veyamoney://group/<id>`): something changed there.
+    nonisolated static func isGroupActivity(_ link: String?) -> Bool {
+        link?.hasPrefix("veyamoney://group/") == true
     }
 
     /// Tapping one opens what it's about: `link` is a veyamoney:// link.

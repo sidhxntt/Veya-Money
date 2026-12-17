@@ -149,7 +149,7 @@ extension AppStore {
             return txns.contains { $0.monthsAgo == 0 && $0.source == "Card" && $0.status == .logged } ? "you pay by card" : nil
         case "loans": return planner.emis.first.map { "your \($0.name) EMI" }
         case "salary": return planner.incomes.first.map { "your \($0.name)" }
-        case "emergency-fund": return goals.first { $0.name.localizedCaseInsensitiveContains("emergency") }.map { "your \($0.name) goal" }
+        case "emergency-fund": return emergencyFund.map { "your \($0.name) goal" }
         case "saving": return goals.first { $0.progress < 1 }.map { "your \($0.name) goal" }
         case "mutual-funds", "shares": return investLine(.equity)
         case "gold": return investLine(.gold)

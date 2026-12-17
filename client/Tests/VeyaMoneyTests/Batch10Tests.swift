@@ -26,6 +26,8 @@ struct Batch10Tests {
     private func store(salary: [Int] = [50_000, 50_000, 50_000], spend: Int = 30_000) -> AppStore {
         let store = AppStore()
         store.deletedAlerts = [:]
+        // The Invest plan waits for an age (U8): these tests are about the money, at 30.
+        store.setAge(30)
         for (index, amount) in salary.enumerated() {
             store.txns.append(row("Salary", amount, .other, ago: index + 1, kind: .income, day: 1))
             store.txns.append(row("Groceries", spend, .groceries, ago: index + 1))
@@ -250,6 +252,7 @@ struct Batch10Tests {
     /// U2: no money plan is needed: a typed monthly amount, or the real saving rate.
     @Test func u2WorksWithoutAMoneyPlan() {
         let empty = AppStore()
+        empty.setAge(30)
         empty.saveInvestAnswers(allAnswers)
         #expect(empty.investPlan == nil)
         empty.setInvestTyped(6_000)

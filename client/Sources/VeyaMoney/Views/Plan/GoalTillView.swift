@@ -18,6 +18,9 @@ struct GoalTillView: View {
     @State private var sale: TillSale?
     @State private var saleCount = 0
     @State private var lensTick = 0
+    /// "Keep saving": asking for the new target.
+    @State private var raising = false
+    @State private var newTarget = ""
 
     private var goal: Goal? { store.goals.first { $0.id == goalID } }
 
@@ -42,6 +45,13 @@ struct GoalTillView: View {
             if visible { syncTank() }
         }
         .sensoryFeedback(.selection, trigger: lensTick)
+        .alert("Keep saving", isPresented: $raising) {
+            TextField("New target (₹)", text: $newTarget).keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Raise target") { store.keepSaving(goalID, newTarget: rupees(newTarget)) }
+        } message: {
+            Text("A new target above \(store.inr(goal?.saved ?? 0)), what's saved so far.")
+        }
     }
 
     private func screen(_ goal: Goal) -> some View {
@@ -115,7 +125,8 @@ struct GoalTillView: View {
         let count = goal.contributions.count
         for (k, c) in goal.contributions.enumerated() {
             out.append(TillMarble(id: "c\(k)", amount: c.amount, kind: Till.band(c.amount), shared: c.who != "You",
-                                  repeats: k >= count - thisMonth, title: c.who, detail: goal.name))
+                                  repeats: c.date == nil ? k >= count - thisMonth : store.addedThisMonth(goal, at: k),
+                                  title: c.who, detail: goal.name))
         }
         return out
     }
@@ -185,6 +196,19 @@ struct GoalTillView: View {
             }
             Menu {
                 Button("Edit goal", systemImage: "pencil") { store.push(.editGoal(goal.id)) }
+                if goal.groupID == nil && !goal.isArchived {
+                    if store.emergencyFund?.id == goal.id {
+                        Button("Not my emergency fund", systemImage: "cross.case") { store.setEmergencyFund(goal.id, false) }
+                    } else {
+                        Button("This is my emergency fund", systemImage: "cross.case.fill") { store.setEmergencyFund(goal.id, true) }
+                    }
+                }
+                if goal.isArchived {
+                    Button("Back to goals", systemImage: "arrow.uturn.backward") { store.reopenGoal(goal.id) }
+                } else if goal.target > 0 && goal.saved >= goal.target {
+                    Button("I spent it", systemImage: "checkmark.seal") { store.spentGoal(goal.id) }
+                    Button("Keep saving", systemImage: "arrow.up.forward") { newTarget = ""; raising = true }
+                }
                 Button("Delete goal", systemImage: "trash", role: .destructive) {
                     store.askDeleteGoal(goal.id, leaving: true)
                 }
@@ -315,6 +339,7 @@ struct GoalTillView: View {
         let recorded = goal.contributions.reduce(0) { $0 + $1.amount }
         let earlier = max(0, goal.saved - recorded)
         return VStack(alignment: .leading, spacing: 0) {
+            followThrough(goal)
             // When it should be reached, a month at a time.
             HStack(spacing: 12) {
                 Image(systemName: "calendar")
@@ -342,7 +367,8 @@ struct GoalTillView: View {
                     store.setGoalDate(goal.id, earlier < AppCalendar.startOfMonth(store.todayDate) ? nil : earlier)
                 }
                 stepButton("plus", "A month later") {
-                    let start = schedule?.date ?? store.todayDate
+                    // A date that has passed moves on from this month, not from the old date.
+                    let start = max(schedule?.date ?? store.todayDate, AppCalendar.startOfMonth(store.todayDate))
                     store.setGoalDate(goal.id, calendar.date(byAdding: .month, value: 1, to: start))
                 }
             }
@@ -382,7 +408,7 @@ struct GoalTillView: View {
                 ForEach(Array(goal.contributions.enumerated().reversed()), id: \.offset) { k, c in
                     if k != goal.contributions.count - 1 { TillRowDivider() }
                     amountRow(c.amount, title: c.who == "You" ? "You added" : "\(c.who) added",
-                              detail: k >= goal.contributions.count - thisMonthCount(goal) ? "This month" : "Earlier")
+                              detail: store.addedOn(c) ?? (store.addedThisMonth(goal, at: k) ? "This month" : "Earlier"))
                 }
                 if earlier > 0 {
                     if !goal.contributions.isEmpty { TillRowDivider() }
@@ -396,6 +422,76 @@ struct GoalTillView: View {
         .padding(.horizontal, 16)
         .padding(.top, 40)
         .padding(.bottom, 60)
+    }
+
+    /// What a goal needs next: a date that passed, the two ways a reached goal ends, the finished note, and for a
+    /// goal years away, saving as cash against investing with prices rising.
+    @ViewBuilder
+    private func followThrough(_ goal: Goal) -> some View {
+        let reached = goal.target > 0 && goal.saved >= goal.target
+        if goal.isArchived {
+            noteCard(symbol: "checkmark.seal.fill", title: "Finished: you spent it",
+                     detail: "Kept here for the record. It's out of your goals, the plan and the Invest tab.") {
+                SmallButton(title: "Back to goals", style: .outline, height: 32) { store.reopenGoal(goal.id) }
+            }
+        } else if reached {
+            noteCard(symbol: "flag.checkered", title: "You got there",
+                     detail: "Spent it? Finish the goal. Still going? Raise the target.") {
+                HStack(spacing: 8) {
+                    SmallButton(title: "I spent it", style: .dark, height: 32) { store.spentGoal(goal.id) }
+                    SmallButton(title: "Keep saving", style: .outline, height: 32) { newTarget = ""; raising = true }
+                }
+            }
+        } else if store.isOverdue(goal), let date = store.planner.goalDates[goal.id] {
+            noteCard(symbol: "exclamationmark.circle.fill", title: "The date passed in \(Planner.monthYear(date))",
+                     detail: "\(store.inr(max(0, goal.target - goal.saved))) is still to go. Pick a new date to spread it out again.") {
+                HStack(spacing: 8) {
+                    ForEach([3, 6, 12], id: \.self) { months in
+                        SmallButton(title: months == 12 ? "In a year" : "In \(months) months", style: .outline, height: 32) {
+                            store.moveGoalDate(goal.id, monthsFromNow: months)
+                        }
+                    }
+                }
+            }
+        }
+        if let outlook = store.longGoalOutlook(goal) {
+            let inflation = Int(GoalMath.inflation * 100), growth = Int(GoalMath.growth * 100)
+            noteCard(symbol: "chart.line.uptrend.xyaxis", title: "Years away, two ways to look at it",
+                     detail: "Kept as cash at today's prices: \(store.inr(outlook.plain)) a month. If prices rise \(inflation)% a year, "
+                        + "it will cost about \(store.inr(outlook.futureCost)); invested in a mix that grows \(growth)% a year, about "
+                        + "\(store.inr(outlook.invested)) a month gets there. Both rates are assumptions, not promises, and this "
+                        + "isn't investment advice.") { EmptyView() }
+        }
+    }
+
+    private func noteCard<Actions: View>(symbol: String, title: String, detail: String,
+                                         @ViewBuilder actions: () -> Actions) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Till.ink)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(.white.opacity(0.08)))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .tracking(-0.15)
+                        .foregroundStyle(Till.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detail)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Till.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            actions()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Till.tile))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 0.5))
+        .padding(.bottom, 8)
     }
 
     /// What it takes a month to get there, or how long it takes at the pace so far.

@@ -286,6 +286,16 @@ struct LoggerHomeView: View {
             }
             .padding(.horizontal, 8)
 
+            // Over the plan, review rows counted, money friends owe you: said under it, never taken from it.
+            if hasPlan, let note = store.safeToSpendNote {
+                Text(note)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(store.overspent > 0 ? Till.bad : Till.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+            }
+
             TillSlide(title: "Slide to log a payment", doneText: "Opening a new payment") {
                 store.push(.addExpense)
             }

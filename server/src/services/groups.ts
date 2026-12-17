@@ -120,6 +120,7 @@ export async function groupEvent(
     link: `veyamoney://group/${groupId}`,
     collapseId: `group-${groupId}`,
     topic: 'Groups',
+    groupId,
   };
   const waiting = outbox.get(db);
   if (waiting) waiting.push(job);

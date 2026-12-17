@@ -359,3 +359,26 @@ describe('invite codes', () => {
     expect(new Set(codes).size).toBe(codes.length);
   });
 });
+
+describe('settle-ups confirmed by the bank (edge case R19)', () => {
+  it('a settle-up can be marked confirmed by bank; who paid and how much stay as they were', async () => {
+    const asha = await signIn(undefined, 'Asha');
+    const g = uuid();
+    const m = { asha: uuid(), bilal: uuid() };
+    await api().post('/v1/groups').set(asha.auth).send({ id: g, myMemberId: m.asha, name: 'Flat', members: [{ id: m.bilal, name: 'Bilal' }] }).expect(201);
+    const s = uuid();
+    await api().post(`/v1/groups/${g}/settlements`).set(asha.auth).send({
+      id: s, fromMember: m.asha, toMember: m.bilal, amount: 50_000, method: 'UPI', extra: { kind: 'settle', day: 3, monthsAgo: 0 },
+    }).expect(201);
+    const before = await api().get(`/v1/groups/${g}/changes?since=0`).set(asha.auth).expect(200);
+
+    await api().patch(`/v1/groups/${g}/settlements/${s}`).set(asha.auth).send({ extra: { bankConfirmed: true }, amount: 1 }).expect(200);
+    const after = await api().get(`/v1/groups/${g}/changes?since=${before.body.cursor}`).set(asha.auth).expect(200);
+    expect(after.body.settlements).toHaveLength(1);
+    expect(after.body.settlements[0]).toMatchObject({ amount: 50_000, extra: { kind: 'settle', day: 3, monthsAgo: 0, bankConfirmed: true } });
+
+    const outsider = await signIn();
+    await api().patch(`/v1/groups/${g}/settlements/${s}`).set(outsider.auth).send({ extra: {} }).expect(403);
+    await api().patch(`/v1/groups/${g}/settlements/${uuid()}`).set(asha.auth).send({ extra: {} }).expect(404);
+  });
+});

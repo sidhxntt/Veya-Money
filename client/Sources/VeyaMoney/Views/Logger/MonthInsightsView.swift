@@ -739,6 +739,14 @@ struct MonthInsightsView: View {
                 if store.plan != nil {
                     RowDivider()
                     InfoRow(label: "Safe to spend a day", value: store.inr(store.safePerDay), valueColor: Till.good)
+                    if store.overspent > 0 {
+                        RowDivider()
+                        InfoRow(label: "Over the plan this month", value: store.inr(store.overspent), valueColor: Till.bad)
+                    }
+                    if store.owedToYou > 0 {
+                        RowDivider()
+                        InfoRow(label: "You're owed (not counted until it's back)", value: store.inr(store.owedToYou))
+                    }
                 }
                 RowDivider()
                 NoteRow(text: "\(monthName) should end near \(store.inr(projected)): fixed costs counted once, and day-to-day spending at its current pace.")

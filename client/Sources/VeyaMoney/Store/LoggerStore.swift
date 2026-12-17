@@ -229,6 +229,14 @@ extension AppStore {
         // The real alert for one that came in doubt first (someone forwarded the bank's text): this one stands.
         txns.removeAll { $0.doubtful == true && $0.status == .review && ($0.rawHash == hash || $0.rawText == alert.raw) }
 
+        // A settle-up you recorded by hand, now seen at the bank: it's marked confirmed instead of logged again (R19).
+        // Before the duplicate check, which would take the settle-up's row for a payment typed in.
+        if deletedAlerts[hash] == nil, !txns.contains(where: { $0.rawHash == hash || $0.rawText == alert.raw }) {
+            let at = placement(of: alert, source: source, channel: channel)
+            if let confirmed = confirmSettlement(by: alert, hash: hash, day: at.day, monthsAgo: at.monthsAgo) { return confirmed }
+            // An EMI ticked by hand this month whose SMS comes days later joins that row (S13).
+            if at.monthsAgo == 0, let joined = absorbIntoTickedEMI(alert, hash: hash, source: source) { return joined }
+        }
         // The same payment seen twice (a bank SMS and an email, or an SMS and a screenshot), or something you
         // typed in that the bank has now confirmed.
         if let existing = duplicate(of: alert, source: source, channel: channel) {
@@ -1280,6 +1288,10 @@ extension AppStore {
 
     /// The settle-up row keeps the alert it came from, so the same alert isn't logged again.
     private func keepAlert(of t: Txn, onSettlement settlementID: String) {
+        // Made from a bank alert, so the bank has confirmed it.
+        if t.rawText != nil || t.rawHash != nil, let s = settlements.firstIndex(where: { $0.id == settlementID }) {
+            settlements[s].bankConfirmed = true
+        }
         guard let index = txns.firstIndex(where: { $0.settlementID == settlementID }) else { return }
         txns[index].rawText = t.rawText
         txns[index].rawHash = t.rawHash

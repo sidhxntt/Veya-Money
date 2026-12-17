@@ -78,18 +78,23 @@ extension AppStore {
 
     // MARK: - Month-end estimate
 
-    /// Fixed costs once (what's paid plus what's still due) and day-to-day spending at today's pace.
+    /// Fixed costs once (what's paid plus what's still due) and day-to-day spending at today's pace, or at last
+    /// month's before the 5th (`PlanMath.projectedFlexible`).
     var projectedMonthSpend: Int {
-        let fraction = Double(today) / Double(daysInMonth(ago: 0))
-        return fixedSpend(monthsAgo: 0) + fixedStillDue + Int(Double(flexibleSpend(monthsAgo: 0)) / max(0.01, fraction))
+        let last: Int? = pastLoggedMonths.contains(1) ? flexibleSpend(monthsAgo: 1) : nil
+        let flexible = PlanMath.projectedFlexible(spent: flexibleSpend(monthsAgo: 0), day: today, days: daysInMonth(ago: 0),
+                                                  lastMonth: last, lastMonthDays: daysInMonth(ago: 1))
+        return fixedSpend(monthsAgo: 0) + fixedStillDue + flexible
     }
 
     /// The same estimate for one category, for budgets.
     func projectedSpend(_ category: Category) -> Int {
-        let fraction = Double(today) / Double(daysInMonth(ago: 0))
         let spent = spendByCategory(monthsAgo: 0)[category] ?? 0
         let fixed = min(spent, fixedByCategory(monthsAgo: 0)[category] ?? 0)
         let due = upcomingFixed.filter { $0.category == category }.reduce(0) { $0 + $1.amount }
-        return fixed + due + Int(Double(spent - fixed) / max(0.01, fraction))
+        let lastSpent = spendByCategory(monthsAgo: 1)[category] ?? 0
+        let last: Int? = pastLoggedMonths.contains(1) ? max(0, lastSpent - (fixedByCategory(monthsAgo: 1)[category] ?? 0)) : nil
+        return fixed + due + PlanMath.projectedFlexible(spent: spent - fixed, day: today, days: daysInMonth(ago: 0),
+                                                        lastMonth: last, lastMonthDays: daysInMonth(ago: 1))
     }
 }

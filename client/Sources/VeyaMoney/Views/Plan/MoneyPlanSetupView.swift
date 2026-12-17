@@ -99,7 +99,7 @@ struct MoneyPlanSetupView: View {
             FormCard(title: "Income") {
                 ForEach(store.planner.incomes) { income in
                     NavRow(label: income.name, value: store.inr(income.monthlyAmount),
-                           subtitle: income.frequency == .monthly ? "Monthly, on the \(Planner.ordinalDay(income.day))" : income.frequency.rawValue) {
+                           subtitle: income.frequency == .monthly ? "Monthly, on the \(Planner.ordinalDay(income.day))" : income.cadence) {
                         store.sheet = .income(income.id)
                     }
                     RowDivider()

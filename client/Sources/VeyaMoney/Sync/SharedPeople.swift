@@ -172,6 +172,11 @@ struct SharedPeople {
         var presence: [String: DayRange] = [:]
         for (id, range) in extra.presence { if let here = self.person(id, who: who) { presence[here] = range } }
         extra.presence = presence
+        if let defaults = extra.defaults {
+            var here: [String: Int] = [:]
+            for (id, value) in defaults { if let person = self.person(id, who: who) { here[person] = value } }
+            extra.defaults = here
+        }
         extra.who = nil
         return extra
     }
@@ -181,6 +186,7 @@ struct SharedPeople {
         var body = row
         var extra = row["extra"] as? JSON ?? [:]
         let named = (extra["memberOrder"] as? [String] ?? []) + (extra["presence"] as? JSON ?? [:]).keys
+            + (extra["defaults"] as? JSON ?? [:]).keys
         let who = Self.who(named, in: members)
         if !who.isEmpty { extra["who"] = who }
         body["extra"] = extra

@@ -6,7 +6,13 @@ import SwiftUI
 enum IncomeFrequency: String, Codable, CaseIterable, Hashable, Sendable {
     case monthly = "Monthly"
     case weekly = "Weekly"
+    case fortnightly = "Every two weeks"
+    case quarterly = "Every quarter"
+    case yearly = "Once a year"
     case once = "Just this month"
+
+    /// Quarterly and yearly money lands in some months only (a bonus, a dividend): it's asked which.
+    var landsInSomeMonths: Bool { self == .quarterly || self == .yearly }
 }
 
 /// Money coming in: salary, freelance, rent received.
@@ -20,13 +26,39 @@ struct Income: Codable, Identifiable, Hashable, Sendable {
     /// The sender in the bank SMS, once confirmed. Later credits from them log themselves.
     var sender: String? = nil
     var receivedThisMonth = false
+    /// For quarterly and yearly income: the month it lands in, 1 to 12 (a quarterly one also lands every third
+    /// month after it). Nil for the rest.
+    var month: Int? = nil
 
-    /// What it adds up to over a month.
-    var monthlyAmount: Int {
+    /// What it adds up to this month.
+    var monthlyAmount: Int { amount(inMonth: Calendar(identifier: .gregorian).component(.month, from: Date())) }
+
+    /// What it adds up to in a calendar month (1 to 12). Quarterly and yearly money counts only in the months it
+    /// lands in, not spread over the year.
+    func amount(inMonth calendarMonth: Int) -> Int {
         switch frequency {
         case .monthly, .once: return amount
         case .weekly: return amount * 52 / 12
+        case .fortnightly: return amount * 26 / 12
+        case .quarterly: return lands(inMonth: calendarMonth) ? amount : 0
+        case .yearly: return lands(inMonth: calendarMonth) ? amount : 0
         }
+    }
+
+    /// Whether it comes in that calendar month.
+    func lands(inMonth calendarMonth: Int) -> Bool {
+        switch frequency {
+        case .quarterly: return ((calendarMonth - (month ?? calendarMonth)) % 3 + 3) % 3 == 0
+        case .yearly: return calendarMonth == (month ?? calendarMonth)
+        default: return true
+        }
+    }
+
+    /// "Every quarter from Mar", "Once a year in Oct", "Monthly".
+    var cadence: String {
+        guard frequency.landsInSomeMonths, let month, (1...12).contains(month) else { return frequency.rawValue }
+        let name = Planner.monthNames[month - 1]
+        return frequency == .quarterly ? "Every quarter from \(name)" : "Once a year in \(name)"
     }
 }
 
@@ -109,6 +141,24 @@ struct PlannerState: Sendable {
     var invest: InvestAnswers? = nil
     /// What you told the financial picture (Picture.swift): holdings, loan details, corrections.
     var picture = PictureAnswers()
+    /// The day the money plan was first turned on. A plan started after the 1st has a partial first month.
+    var planStarted: Date? = nil
+    /// Goals are in your own order (dragged on the rank sheet), not soonest date first.
+    var goalsRanked: Bool? = nil
+    /// The month ("2026-12") the idle-cash note was last put away, so it says it at most once a month.
+    var idleCashSeen: String? = nil
+    /// What was done with last month's unspent money, this month (`PlanMath` month-end step).
+    var monthEnd: MonthEndChoice? = nil
+}
+
+/// Last month's unspent money, dealt with once at the start of a month: rolled into this month's spending,
+/// sent to a goal, or left.
+struct MonthEndChoice: Codable, Hashable, Sendable {
+    enum Kind: String, Codable, Hashable, Sendable { case rollOver, goal, leave }
+    /// The month it was decided in, "2026-12".
+    var month: String
+    var kind: Kind
+    var amount: Int
 }
 
 /// Presets, default category buckets and colours for the money plan.
@@ -217,7 +267,13 @@ extension AppStore {
 
     var monthlyIncome: Int { planner.incomes.reduce(0) { $0 + $1.monthlyAmount } }
 
-    func target(_ bucket: PlanBucket) -> Int { monthlyIncome * bucket.percent / 100 }
+    /// A bucket's target this month. In a plan's first month, when it started after the 1st, spending buckets
+    /// are scaled to the days the plan covers: only what was logged since then is counted against them.
+    func target(_ bucket: PlanBucket) -> Int {
+        let full = monthlyIncome * bucket.percent / 100
+        guard !bucket.isSavings else { return full }
+        return PlanMath.scaled(full, by: planStartFraction)
+    }
 
     func bucket(_ id: String) -> PlanBucket? { plan?.buckets.first { $0.id == id } }
 
@@ -254,8 +310,14 @@ extension AppStore {
         return spent(in: bucket.id) + (bucket.id == firstSavings ? savedThisMonth : 0)
     }
 
-    /// Where a bucket should be by today if spending were spread evenly over the month.
-    func expectedByToday(_ bucket: PlanBucket) -> Int { target(bucket) * today / daysInMonth(ago: 0) }
+    /// Where a bucket should be by today: its fixed costs as they fall due, and everyday spending spread evenly
+    /// over the rest of the month, so rent on the 1st doesn't put the bucket far ahead (`PlanMath.expected`).
+    func expectedByToday(_ bucket: PlanBucket) -> Int {
+        let held = Set(categories(in: bucket.id))
+        let paid = fixedByCategory(monthsAgo: 0).filter { held.contains($0.key) }.values.reduce(0, +)
+        let due = upcomingFixed.filter { held.contains($0.category) }.reduce(0) { $0 + $1.amount }
+        return PlanMath.expected(target: target(bucket), fixedPaid: paid, fixedDue: due, day: today, days: daysInMonth(ago: 0))
+    }
 
     /// Categories a bucket holds, in the app's category order.
     func categories(in bucketID: String) -> [Category] {
@@ -277,13 +339,20 @@ extension AppStore {
         return bills + emis + subs
     }
 
-    /// What's left to spend this month: the spending buckets' targets, minus what's spent and what's still due.
-    var safeToSpend: Int {
+    /// What's left to spend this month: the spending buckets' targets, minus what's spent, what's still due and
+    /// payments still waiting in To review (they're money that's gone, decided or not).
+    var safeToSpend: Int { max(0, spendingRoom) }
+
+    /// The same before it stops at zero: below zero is how far over the plan the month is.
+    var spendingRoom: Int {
         guard let plan else { return 0 }
         let spending = plan.buckets.filter { !$0.isSavings }
         let room = spending.reduce(0) { $0 + target($1) } - spending.reduce(0) { $0 + spent(in: $1.id) }
-        return max(0, room - stillDue)
+        return room - stillDue - waitingSpend + rolledOver
     }
+
+    /// How much this month is over the plan's spending buckets. 0 when it isn't.
+    var overspent: Int { max(0, -spendingRoom) }
 
     var safePerDay: Int { safeToSpend / daysLeft }
 
@@ -366,6 +435,7 @@ extension AppStore {
     func savePlan(_ plan: MoneyPlan) {
         let fresh = planner.plan == nil
         planner.plan = plan
+        if fresh { planner.planStarted = todayDate }
         // Hand-picked buckets that no longer exist go back to their category's bucket.
         planner.overrides = planner.overrides.filter { _, id in plan.buckets.contains { $0.id == id } }
         showToast(fresh ? "Money plan on · \(plan.name)" : "Money plan saved")
@@ -375,6 +445,7 @@ extension AppStore {
         planner.plan = nil
         planner.style = .percent
         planner.overrides = [:]
+        planner.planStarted = nil
         showToast("Money plan turned off")
     }
 
@@ -384,11 +455,12 @@ extension AppStore {
             action: "Turn off") { [weak self] in self?.removePlan() }
     }
 
-    /// Deletes a goal, its date and everything added to it.
+    /// Deletes a goal, its date and everything added to it, this month's amounts in saved this month included.
     func deleteGoal(_ id: String) {
         guard let goal = goals.first(where: { $0.id == id }) else { return }
         goals.removeAll { $0.id == id }
         planner.goalDates[id] = nil
+        planner.savings.removeAll { $0.goalID == id }
         showToast("\(goal.name) deleted")
     }
 
@@ -396,7 +468,7 @@ extension AppStore {
     func askDeleteGoal(_ id: String, leaving: Bool = false) {
         guard let goal = goals.first(where: { $0.id == id }) else { return }
         let detail = goal.saved > 0
-            ? "The \(inr(goal.saved)) saved and every amount added to it go with it. This can't be undone."
+            ? "The \(inr(goal.saved)) saved and every amount added to it go with it, and this month's amounts stop counting as saved. This can't be undone."
             : "This can't be undone."
         ask("Delete \(goal.name)?", detail, action: "Delete") { [weak self] in
             guard let self else { return }
@@ -405,16 +477,18 @@ extension AppStore {
         }
     }
 
-    func saveIncome(id: String?, name: String, amount: Int, day: Int, frequency: IncomeFrequency) {
+    func saveIncome(id: String?, name: String, amount: Int, day: Int, frequency: IncomeFrequency, month: Int? = nil) {
+        let lands = frequency.landsInSomeMonths ? month : nil
         if let id, let index = planner.incomes.firstIndex(where: { $0.id == id }) {
             planner.incomes[index].name = name
             planner.incomes[index].amount = amount
             planner.incomes[index].day = day
             planner.incomes[index].frequency = frequency
+            planner.incomes[index].month = lands
             showToast("\(name) updated")
         } else {
             planner.incomes.append(Income(id: plannerID("in"), name: name, amount: amount, day: day, frequency: frequency,
-                                          receivedThisMonth: day <= today))
+                                          receivedThisMonth: day <= today, month: lands))
             showToast("\(name) added · \(inr(monthlyIncome)) a month in total")
         }
     }
