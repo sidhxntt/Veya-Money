@@ -107,6 +107,8 @@ struct PlannerState: Sendable {
     var styleSettings = PlanStyleSettings()
     /// Answers to the Invest tab's questions. Nil until they've been answered.
     var invest: InvestAnswers? = nil
+    /// What you told the financial picture (Picture.swift): holdings, loan details, corrections.
+    var picture = PictureAnswers()
 }
 
 /// Presets, default category buckets and colours for the money plan.
@@ -285,12 +287,11 @@ extension AppStore {
 
     var safePerDay: Int { safeToSpend / daysLeft }
 
-    /// Average spend in a category over up to three earlier months that have something logged.
+    /// Average spend in a category over up to three earlier months that have something logged, from the financial
+    /// picture: rows waiting in review count, one-off spikes (a laptop, a wedding gift) are left out.
     func averageSpend(_ category: Category) -> Int? {
-        let months = pastLoggedMonths.filter { $0 <= 3 }
-        guard !months.isEmpty else { return nil }
-        let total = months.reduce(0) { $0 + (spendByCategory(monthsAgo: $1)[category] ?? 0) }
-        return total / months.count
+        guard let usual = usualSpend(months: 3, fixed: true) else { return nil }
+        return usual.byCategory[category] ?? 0
     }
 
     /// How income is really being used, as needs / wants / left over percentages.
@@ -317,12 +318,19 @@ extension AppStore {
         return (n, w, 100 - n - w, past.count)
     }
 
-    /// The three-part preset closest to how money is used today.
+    /// The three-part preset closest to how money is used today, from the financial picture: Needs never below
+    /// fixed costs plus everyday essentials (when a preset allows it), savings starting at the real saving rate,
+    /// nudged up.
     var suggestedPreset: SplitPreset? {
         guard let now = currentSplit else { return nil }
-        return Planner.presets.filter { $0.parts.count == 3 && $0.names.isEmpty }.min { a, b in
-            abs(a.parts[0] - now.needs) + abs(a.parts[1] - now.wants) < abs(b.parts[0] - now.needs) + abs(b.parts[1] - now.wants)
+        let plain = Planner.presets.filter { $0.parts.count == 3 && $0.names.isEmpty }
+        let floor = needsFloor ?? 0
+        let fitting = plain.filter { $0.parts[0] >= floor }
+        let save = suggestedSavePercent
+        let cost = { (preset: SplitPreset) -> Int in
+            abs(preset.parts[0] - now.needs) + abs(preset.parts[1] - now.wants) + (save.map { abs(preset.parts[2] - $0) } ?? 0)
         }
+        return (fitting.isEmpty ? plain : fitting).min { cost($0) < cost($1) }
     }
 
     /// For a goal with a date: months left (this one included), what it needs each month, and what went in this month.

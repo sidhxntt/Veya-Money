@@ -31,6 +31,16 @@ export const ENTITIES = {
   /** The Invest tab's answers: question id → picked option index. */
   invest: z.object({ picks: z.record(z.string(), z.number().int().min(0).max(9)) }).passthrough(),
   settings: z.object({}).passthrough(),
+  /**
+   * The financial picture's answers (`docs/edge-cases.md` section V): rough holdings by type, each loan's amount
+   * outstanding and rate, corrections to the app's figures. Sensitive and the user's own: never shared.
+   */
+  picture: z.object({
+    holdings: z.record(z.string(), z.object({ amount: money }).passthrough()).optional(),
+    loans: z.record(z.string(), z.object({ amount: money, rate: z.number().min(0).max(100).nullish() }).passthrough()).optional(),
+    corrections: z.record(z.string(), z.object({ amount: money }).passthrough()).optional(),
+    retireAge: z.number().int().min(18).max(100).nullish(),
+  }).passthrough(),
 } as const;
 
 export type Entity = keyof typeof ENTITIES;

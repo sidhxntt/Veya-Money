@@ -50,6 +50,31 @@ describe('extras', () => {
       .send({ changes: [{ entity: 'invest', id: 'me', op: 'upsert', data: { picks: { income: 'lots' } } }] }).expect(400);
   });
 
+  it('keeps the financial picture as the user\'s own record', async () => {
+    const s = await signIn();
+    const picture = {
+      holdings: { equityFunds: { amount: 25_000_000, date: '2026-12-01T00:00:00Z' } },
+      holdingsAsked: '2026-12-01T00:00:00Z',
+      loans: { emi1: { amount: 30_000_000, rate: 9.5, date: '2026-12-01T00:00:00Z' } },
+      corrections: { income: { amount: 8_000_000, date: '2026-12-01T00:00:00Z' } },
+      retireAge: 55,
+    };
+    await api().post('/v1/sync/push').set(s.auth)
+      .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data: picture }] }).expect(200);
+    const pulled = await api().get('/v1/sync/pull').set(s.auth).expect(200);
+    const row = pulled.body.changes.find((c: { entity: string }) => c.entity === 'picture');
+    expect(row.data).toMatchObject(picture);
+    // Money stays whole paise; a rate can't be silly.
+    await api().post('/v1/sync/push').set(s.auth)
+      .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data: { holdings: { gold: { amount: 10.5 } } } }] }).expect(400);
+    await api().post('/v1/sync/push').set(s.auth)
+      .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data: { loans: { a: { amount: 100, rate: 400 } } } }] }).expect(400);
+    // Someone else never sees it.
+    const other = await signIn();
+    const theirs = await api().get('/v1/sync/pull').set(other.auth).expect(200);
+    expect(theirs.body.changes.some((c: { entity: string }) => c.entity === 'picture')).toBe(false);
+  });
+
   it('queues a test push in development', async () => {
     const s = await signIn();
     const res = await api().post('/v1/devices/test').set(s.auth).expect(200);

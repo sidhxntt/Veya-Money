@@ -88,6 +88,8 @@ enum Route: Hashable, Sendable {
     case goal(String)
     /// Change an existing goal: its name, amount, date and who it's shared with.
     case editGoal(String)
+    /// Your financial picture: what you have, owe, earn, spend and keep.
+    case picture
     // Profile
     case profile
     case help
@@ -133,6 +135,12 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case income(String?)
     /// Add (nil) or edit an EMI.
     case emi(String?)
+    /// What you hold, by type of asset.
+    case holdings
+    /// A loan's amount outstanding and rate, by EMI id.
+    case loanDetail(String)
+    /// Put your own figure in place of one the picture worked out.
+    case correctFigure(PictureFigure)
 
     var id: String {
         switch self {
@@ -153,6 +161,9 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .refund(let id): return "refund-\(id)"
         case .income(let id): return "income-\(id ?? "new")"
         case .emi(let id): return "emi-\(id ?? "new")"
+        case .holdings: return "holdings"
+        case .loanDetail(let id): return "loan-\(id)"
+        case .correctFigure(let figure): return "correct-\(figure.rawValue)"
         }
     }
 }

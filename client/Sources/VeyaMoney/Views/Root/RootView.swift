@@ -191,6 +191,7 @@ struct RouteView: View {
         case .bill(let id): BillDetailView(billID: id)
         case .goals: GoalsView()
         case .goal(let id): GoalTillView(goalID: id)
+        case .picture: PictureView()
         case .editGoal(let id):
             ScrollView {
                 GoalComposer(editing: store.goals.first { $0.id == id })
@@ -276,6 +277,9 @@ struct SheetHost: View {
         case .refund(let id): RefundSheet(expenseID: id)
         case .income(let id): IncomeSheet(incomeID: id).environment(\.till, true)
         case .emi(let id): EMISheet(emiID: id).environment(\.till, true)
+        case .holdings: HoldingsSheet().environment(\.till, true)
+        case .loanDetail(let id): LoanDetailSheet(emiID: id).environment(\.till, true)
+        case .correctFigure(let figure): CorrectFigureSheet(figure: figure).environment(\.till, true)
         }
     }
 }
