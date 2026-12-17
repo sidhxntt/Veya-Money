@@ -147,6 +147,27 @@ extension AppStore {
         return nil
     }
 
+    /// A payment that didn't stand (the bank sent it back, B12): the bill or EMI it ticked off this month is due
+    /// again. Returns what's unpaid again ("Bajaj Finance EMI"), or nil when it ticked nothing off.
+    func untickRecurring(_ id: String) -> String? {
+        guard let t = txn(id), let billID = t.billID, t.monthsAgo == 0 else { return nil }
+        if billID.hasPrefix("emi-"), let index = planner.emis.firstIndex(where: { "emi-\($0.id)" == billID }) {
+            if planner.emis[index].paidThisMonth {
+                planner.emis[index].paidThisMonth = false
+                planner.emis[index].monthsLeft += 1
+            }
+            updateTxn(id) { $0.billID = nil }
+            return "\(planner.emis[index].name) EMI"
+        }
+        if let index = bills.firstIndex(where: { $0.id == billID }) {
+            bills[index].paid = false
+            planner.savings.removeAll { $0.id == "bill-\(billID)" }
+            updateTxn(id) { $0.billID = nil }
+            return bills[index].name
+        }
+        return nil
+    }
+
     // MARK: - This month's recurring things
 
     var recurringThisMonth: [RecurringItem] {

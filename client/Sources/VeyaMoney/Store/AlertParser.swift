@@ -51,6 +51,9 @@ struct ParsedAlert: Hashable, Sendable {
     var isCashDeposit = false
     /// Money sent back: a returned NEFT or IMPS, an ATM that didn't give the cash.
     var isReturned = false
+    /// The bank taking back a temporary or provisional credit it gave during a dispute: money out, and it undoes
+    /// that credit (`docs/edge-cases.md` J7).
+    var isTakenBack = false
     /// Income tax refund.
     var isTaxRefund = false
     /// Money from abroad (inward remittance).
@@ -156,6 +159,8 @@ enum AlertParser {
             alert.name = "Income tax refund"
         } else if alert.isFee {
             alert.name = feeName(lower)
+        } else if alert.isTakenBack {
+            alert.name = named.map { "Taken back · \($0)" } ?? "Temporary credit taken back"
         } else if alert.isReturned {
             alert.name = named ?? "Returned transfer"
         } else if alert.isInterest && direction == .credit {
@@ -203,6 +208,15 @@ enum AlertParser {
         // Failed or declined, unless this is the money coming back.
         if matches(#"\b(?:failed|declined|unsuccessful|not\s+successful|could\s+not\s+be\s+(?:processed|completed)|(?:was|has\s+been)\s+rejected)\b|असफल|विफल"#, core),
            !matches(#"(?:has\s+been|is|was|been)\s+(?:reversed|refunded|credited)|credited\s+(?:back|to\s+your)|(?:reversed|refunded)\s+to\s+your|\breversal\b"#, core) {
+            return true
+        }
+        // A debit that bounced (an EMI's NACH or ECS, a cheque "returned unpaid"): nothing left the account.
+        if isBounced(lower) { return true }
+        // A transfer only started ("NEFT of Rs 25,000 to RAHUL initiated"): the debit or the "credited to
+        // beneficiary" SMS is the payment. One that says it was debited is the payment itself.
+        if matches(#"\binitiated\b"#, core), matches(#"\b(?:neft|imps|rtgs|transfer|payment|txn|transaction|remittance)\b"#, core),
+           !matches(#"\brefunds?\b"#, core),
+           !matches(#"\b(?:debited|deducted|spent|withdrawn|charged|transferred|paid|sent)\b|credited\s+to\s+(?:the\s+)?(?:beneficiary|benef|payee)"#, core) {
             return true
         }
         // Advance notices: the real debit comes later with its own alert.
@@ -259,6 +273,17 @@ enum AlertParser {
         return false
     }
 
+    /// A debit that didn't go through because it couldn't be paid (B12): an EMI's NACH or ECS, an auto-debit or a
+    /// cheque "returned unpaid", "dishonoured" or "bounced". Nothing moved, so nothing is logged and the EMI stays
+    /// unpaid. Not the bank's charge for it (that's its own SMS, and a fee), nor money sent back ("credited back").
+    static func isBounced(_ lower: String) -> Bool {
+        let core = lower.replacingOccurrences(of: #"\bif\b[^.;!\n]*"#, with: " ", options: .regularExpression)
+        return matches(#"returned\s+unpaid|\bunpaid\s+(?:due\s+to|for|as)\b|\bdishono?u?red\b|\bbounced\b|\b(?:has\s+been|have\s+been|was|is|got)\s+returned\b|\breturned\s+(?:due\s+to|for|as|with)\b"#, core)
+            && matches(#"\b(?:nach|e-?nach|ecs|ach|cheque|chq|mandate|emi|si|standing\s+instruction|auto[- ]?debit|autopay)\b|ach\s*d[- ]"#, core)
+            && !matches(#"\b(?:credited|refunded|reversed)\b|credited\s+back"#, core)
+            && !matches(#"\b(?:charges?|fee|penalty|gst)\b[^.]{0,40}\b(?:debited|deducted|recovered|charged)\b|\b(?:debited|deducted|recovered|charged)\b[^.]{0,40}\b(?:charges?|fee|penalty|gst)\b"#, core)
+    }
+
     /// Whether the alert names an account's or card's digits ("A/c XX0937", "card ending 1234").
     static func namesAccount(_ lower: String) -> Bool {
         matches(#"(?:a/?c|acct|account|card|खाते|खाता)[^.]{0,20}?(?:[x*•]+|ending\s*(?:in|with)?\s*|no\.?\s*)\d{3,}|\b[x*]{2,}\d{3,}"#, lower)
@@ -272,12 +297,21 @@ enum AlertParser {
         // Words that hold "debit", "credit" or "refund" without saying which way the money went.
         let text = lower.replacingOccurrences(of: #"non[- ]?refundable|debit[- ]?card|credit[- ]?card|डेबिट\s*कार्ड|क्रेडिट\s*कार्ड"#,
                                               with: " ", options: .regularExpression)
+            // "Bal Rs 500 Cr": the balance's side, not the payment's.
+            .replacingOccurrences(of: #"\b(?:bal(?:ance)?|avl|avbl)\b[^.;]{0,30}?\d\s*\(?\s*(?:dr|cr)\b"#, with: " ", options: .regularExpression)
         if matches(#"credited\s+to\s+(?:the\s+)?(?:beneficiary|benef|payee)"#, text) { return .debit }
+        // A temporary credit from a dispute, taken back (J7): money out, though it says "credit" and "reversed".
+        if isTakenBack(text) { return .debit }
         if matches(#"(?:transferred|credited|deposited|added|paid|received|sent|remitted)\s+(?:in|into|to)\s+your\b|\bsent\s+you\b|\bpaid\s+you\b|\byou\s+(?:have\s+|'ve\s+)?received\b|\bcredited\s+with\b"#, text) { return .credit }
+        // A payment reversed or refunded is money back, whichever side the SMS tells it from (D8: "Transaction of
+        // Rs 450 at SWIGGY has been reversed").
+        if matches(#"\b(?:reversed|refunded)\b|\bcredited\s+back\b"#, text) { return .credit }
         if matches(#"\b(?:from|out\s+of)\s+your\s+(?:a/?c|acct|account|card|bank)"#, text) { return .debit }
 
-        let credit = firstLocation(#"\bcredited\b|\bcredit\s+of\b|\breceived\b|\bdeposited\b|\bcash\s+deposit\b|\brefund(?:ed)?\b|\breversed\b|\breversal\b|\bcashback\b|\bcharge\s*-?back\b|\bdisbursed\b|\bremittance\b|\bmatured\b|क्रेडिट|जमा|प्राप्त"#, in: text)
-        let debit = firstLocation(#"\bdebited\b|\bdebit\b|\bspent\b|\bwithdrawn\b|\bwithdrawal\b|\bpaid\b|\bsent\b|\bpurchase\b|\btransferred\b|\bpayment\s+of\b|\btxn\s+of\b|\btransaction\s+of\b|\bused\s+(?:at|for)\b|\bdeducted\b|\bcharged\b|\blevied\b|\bbilled\b|डेबिट|निकाल|निकासी|भेजे|भुगतान|कटौती|खर्च"#, in: text)
+        // "Dr" and "Cr" (D7: "Rs 450 Dr. from A/C XX1234 and Cr. to shop@ybl") after a figure or before from, to, a/c.
+        let after = #"(?=\.?\s+(?:to|in|into|from|by|on|at|for|via|a/?c|acct|account)\b)"#
+        let credit = firstLocation(#"\bcredited\b|\bcredit\s+of\b|\breceived\b|\bdeposited\b|\bcash\s+deposit\b|\brefund(?:ed)?\b|\breversed\b|\breversal\b|\bcashback\b|\bcharge\s*-?back\b|\bdisbursed\b|\bremittance\b|\bmatured\b|क्रेडिट|जमा|प्राप्त|(?<=\d)\s{0,2}cr\b|\bcr\b"# + after, in: text)
+        let debit = firstLocation(#"\bdebited\b|\bdebit\b|\bspent\b|\bwithdrawn\b|\bwithdrawal\b|\bpaid\b|\bsent\b|\bpurchase\b|\btransferred\b|\bpayment\s+of\b|\btxn\s+of\b|\btransaction\s+of\b|\bused\s+(?:at|for)\b|\bdeducted\b|\bcharged\b|\blevied\b|\bbilled\b|डेबिट|निकाल|निकासी|भेजे|भुगतान|कटौती|खर्च|(?<=\d)\s{0,2}dr\b|\bdr\b"# + after, in: text)
         switch (credit, debit) {
         case let (c?, d?): return c < d ? .credit : .debit
         case (_?, nil): return .credit
@@ -300,6 +334,12 @@ enum AlertParser {
         matches(#"\b(?:received|receipt\s+of)\s+(?:your\s+|a\s+|the\s+)?payment|\bpayment\s+(?:of\s+.{0,40}?\s)?(?:has\s+been\s+|was\s+|is\s+)?(?:successfully\s+)?received\b"#, lower)
             && matches(billerWords + #"|(?:for|towards|against)\s+(?:your\s+)?[^.]{0,30}\bbill\b"#, lower)
             && !matches(#"\bcard\b|credited\s+(?:to|in)\s+(?:your\s+)?(?:a/?c|account)"#, lower)
+    }
+
+    /// The bank taking back a temporary credit it gave while a dispute was open (J7: "temporary credit of Rs 4,999
+    /// reversed"): money out.
+    static func isTakenBack(_ lower: String) -> Bool {
+        matches(#"(?:temporary|temp|provisional|interim)\s+credit[^.]{0,60}\b(?:reversed|withdrawn|taken\s+back|debited|recovered)\b|\b(?:reversal|recovery|withdrawal)\s+of\s+(?:the\s+|your\s+)?(?:temporary|temp|provisional|interim)\s+credit|charge\s*-?back\s+(?:credit\s+)?(?:has\s+been\s+|was\s+|is\s+)?(?:reversed|withdrawn|taken\s+back)\b"#, lower)
     }
 
     /// Marks what kind of payment this is (card bill, ATM, fee, EMI, investment…) and corrects the direction
@@ -358,6 +398,9 @@ enum AlertParser {
         alert.isRefund = has(#"\brefund(?:ed|s)?\b|\breversal\b|\breversed\b"#)
         alert.isChargeback = credit && has(#"charge\s*-?back|temporary\s+credit|provisional\s+credit|\bdispute\b"#)
         if alert.isChargeback { alert.isRefund = true }
+        // A temporary credit taken back is money out that undoes that credit, not a refund.
+        alert.isTakenBack = debit && isTakenBack(lower)
+        if alert.isTakenBack { alert.isRefund = false }
         alert.isTaxRefund = credit && has(#"income\s*-?\s*tax\s+refund|\bit\s+refund|tax\s+refund|\bitd\b|\bcpc\b|\bintax\b"#)
         if alert.isTaxRefund { alert.isRefund = false }
         alert.isRemittance = credit && has(#"remittance|\bswift\b|\birm\b|inward\s+(?:wire|transfer)|western\s+union|from\s+abroad"#)
@@ -378,8 +421,8 @@ enum AlertParser {
         if alert.isFee { alert.isATM = false }
 
         // Savings and investments, both ways. Interest and dividends paid out are income, not an investment.
-        alert.isInvestment = !alert.isFee && !(credit && (alert.isInterest || has(#"\bdividend\b"#)))
-            && has(#"\bsip\b|mutual\s+fund|\bmf\b|zerodha|groww|kuvera|upstox|paytm\s+money|\bbse\b|\bnse\b|\biccl\b|indian\s+clearing|clearing\s+corp|\bcams\b|camsonline|kfin|karvy|\bnps\b|\bppf\b|sukanya|\bfd\b|fixed\s+deposit|term\s+deposit|\brd\b|recurring\s+deposit|sweep|swept|flexi\s*deposit|money\s*multiplier|redemption|redeemed|\bmatur"#)
+        alert.isInvestment = !alert.isFee && !alert.isTakenBack && !(credit && (alert.isInterest || has(#"\bdividend\b"#)))
+            && saysInvestment(lower, payee: counterparty(in: alert.raw, direction: alert.direction))
 
         // Loans: EMIs going out, the loan itself coming in.
         let emiWords = has(#"\bemi\b|loan\s+(?:a/?c|account|repayment|instal|emi|recovery)|repayment|\binstal(?:l)?ment\b"#)
@@ -387,6 +430,42 @@ enum AlertParser {
         let lender = has(#"financ|finserv|\bfin\b|loan|capital|bajaj|\bhdb\b|housing|lending|fullerton|muthoot|manappuram|kreditbee|moneyview|\bnavi\b|cashe|home\s+credit|shriram"#)
         alert.isEMI = debit && !alert.isInvestment && !alert.isFee && !alert.isCardBill && (emiWords || (mandate && lender))
         alert.isLoan = credit && !emiWords && has(#"disburs|loan\s+amount|(?:personal|home|car|gold|education|business|two\s+wheeler)\s+loan"#)
+    }
+
+    /// Names that only mean savings or investments, wherever they are in the SMS.
+    static let investmentNames = #"mutual\s+fund|zerodha|groww|kuvera|upstox|paytm\s+money|\biccl\b|indian\s+clearing|clearing\s+corp|\bcams\b|camsonline|kfin|karvy|\bnps\b|\bppf\b|sukanya|fixed\s+deposit|term\s+deposit|recurring\s+deposit|flexi\s*deposit|money\s*multiplier"#
+
+    /// Whether the SMS is about savings or investments (I20, I21). The names above count anywhere. The short codes
+    /// (SIP, MF, FD, RD, NSE, BSE) and "sweep", "redeemed" and "matured" count only next to a deposit or fund word,
+    /// or as the payee: "Spent at CAFE MG RD" is a café, and "reward points redeemed" isn't a fund.
+    static func saysInvestment(_ lower: String, payee: String?) -> Bool {
+        if matches(investmentNames, lower) { return true }
+        let deposit = #"\b(?:fd|rd)\b"#
+        let fundOrDeposit = #"\b(?:fd|rd|sip|mf|deposits?|funds?|units?|nav|folio|scheme|investments?|bonds?|policy)\b"#
+        let near: [String] = [
+            // "FD No XX9876", "RD a/c 1234", "FD XX9876": a deposit's own number.
+            deposit + #"\s*(?:no\.?|number|#|a/?c|acct|account|id)\s*[:#.-]?\s*[x*]*\d{3,}|"# + deposit + #"\s+[x*]+\d{3,}"#,
+            // "FD booking", "FD has been booked", "RD instalment", "FD renewed".
+            deposit + #"[\s-]+(?:[a-z]+\s+){0,2}(?:book\w*|open\w*|created|placed|renew\w*|instal\w*|deposit\w*|matur\w*|closed|closure|premature\w*|liquidat\w*|interest)\b"#,
+            // "towards RD", "your FD", "opening FD 123456", "sweep to FD.", "from FD XX5555".
+            #"\b(?:towards|new|monthly|open(?:ed|ing)?|book(?:ed|ing)?|renew(?:ed|al)?|your)\s+(?:(?:an?|the|your|new|monthly)\s+)?\b(?:fd|rd|sip|mf)\b"#,
+            #"\b(?:to|into|from|in)\s+(?:(?:your|the|new)\s+)?"# + deposit + #"(?=\s*(?:$|[.,;:)(]|[x*]*\d|a/?c\b|account\b))"#,
+            // "SIP of Rs 500", "MF units", "SIP instalment".
+            #"\b(?:sip|mf)\b[\s-]+(?:[a-z]+\s+){0,2}(?:of|for|amount|instal\w*|purchase\w*|units?|nav|folio|scheme|redemption|redeem\w*|investment|contribution|debit\w*|transaction|txn|order|registered|processed)\b"#,
+            // "NSE Clearing", "BSE Ltd", "BSE Star MF".
+            #"\b(?:nse|bse)\b[\s-]*(?:clearing|ltd|limited|star|ipo|broking|iccl|nsccl|mf)\b"#,
+            // Sweeps between your account and its FD.
+            #"auto[- ]?sweep|\bsweep\s*-?\s*(?:in|out)\b|\bswept\s+(?:in|out|into|to|from)\b|\bsweep\b[^.]{0,20}\b(?:fd|deposit)\b|\b(?:fd|deposit)\b[^.]{0,20}\bsweep"#,
+            // A redemption or maturity of a fund or deposit.
+            #"(?:redemption|redeemed?)[^.]{0,40}"# + fundOrDeposit + #"|"# + fundOrDeposit + #"[^.]{0,40}(?:redemption|redeemed?)"#,
+            #"matur\w*[^.]{0,30}\b(?:deposit|fd|rd|policy|bonds?|proceeds)\b|\b(?:deposit|fd|rd|policy|bonds?)\b[^.]{0,30}matur|maturity\s+(?:proceeds|amount|value)"#,
+        ]
+        if near.contains(where: { matches($0, lower) }) { return true }
+        // As the payee: "to HDFC MF", "NACH-SIP", "towards RD". ("NSE Road Tea Stall" is a shop.)
+        guard let payee else { return false }
+        let words = withoutRail(payee).lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        if words.count == 1, ["sip", "mf", "fd", "rd", "nse", "bse"].contains(words[0]) { return true }
+        return words.count <= 4 && words.count > 1 && words.last == "mf"
     }
 
     /// What paid, from the words in the alert, when the account reader doesn't say.

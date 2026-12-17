@@ -130,6 +130,8 @@ extension AppStore {
         let from = SMSSender(sender)
         if from == .promotional { return "A promotional message, so nothing was logged." }
         guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from) else {
+            // A debit that bounced (B12): nothing left the account, so nothing is logged and the EMI stays unpaid.
+            if from?.isPerson != true, AlertParser.isBounced(text.lowercased()) { return say(bounced(text)) }
             if from?.isPerson != true, learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
             // Only a balance (or a Re 1 check): it refreshes that account's balance, and is checked like any other.
             if from?.isPerson != true, var only = AlertParser.balanceOnly(in: text, ownDigits: accountDigits, sender: from) {
@@ -152,6 +154,17 @@ extension AppStore {
         case .sms, .paste: source = bank.map { "\($0) SMS" } ?? "Bank SMS"
         }
         return ingest(alert, source: source, channel: channel, received: received)
+    }
+
+    /// What to say about a bounced debit: which EMI it was, when one of the plan's unpaid EMIs is that amount.
+    func bounced(_ text: String) -> String {
+        guard let amount = AlertParser.amounts(in: text)?.rupees, amount > 0 else {
+            return "A payment bounced, so nothing was logged. The bank's charge for it is logged when its SMS comes."
+        }
+        if let emi = planner.emis.first(where: { !$0.paidThisMonth && Ledger.close(amount, $0.amount, percent: 2) }) {
+            return "\(emi.name) EMI of \(inr(amount)) bounced, so nothing was logged and it's still unpaid"
+        }
+        return "A payment of \(inr(amount)) bounced, so nothing was logged"
     }
 
     /// Text read from a payment screenshot you picked.
@@ -226,6 +239,7 @@ extension AppStore {
         if (alert.isReturned || alert.isATM), alert.direction == .credit, let cancelled = cancelReturned(alert, hash: hash, when: when) {
             return cancelled
         }
+        if alert.isTakenBack, let cancelled = cancelTakenBack(alert, hash: hash, when: when) { return cancelled }
 
         var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount, category: .other, source: source,
                     day: when.day, minute: when.minute, status: .review, monthsAgo: when.monthsAgo, rawText: alert.raw)
@@ -264,7 +278,7 @@ extension AppStore {
         }
         if t.kind == .expense, !t.notSpending { recategoriseRefunds(for: t) }
         // A bill, EMI, subscription or monthly entry being paid: tick it off instead of asking.
-        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, let linked = linkRecurring(t.id, emi: alert.isEMI) {
+        if t.kind == .expense, !t.notSpending, !alert.isTakenBack, autoSplitGroup == nil, let linked = linkRecurring(t.id, emi: alert.isEMI) {
             return say(linked)
         }
         if let autoSplitGroup, groups[autoSplitGroup] != nil {
@@ -302,7 +316,11 @@ extension AppStore {
     /// splits it with straight away.
     private func fillMoneyOut(_ t: inout Txn, _ alert: ParsedAlert) -> String? {
         let bank = alert.account?.shortName ?? "Bank"
-        if alert.isATM {
+        if alert.isTakenBack {
+            // A temporary credit taken back with no credit logged to undo: it waits for a look.
+            t.status = .review
+            t.note = "Your bank took back a temporary credit, and Veya Money has no credit of this amount to undo. Check it"
+        } else if alert.isATM {
             t.kind = .atm
             t.share = 0
             t.status = .logged
@@ -680,7 +698,30 @@ extension AppStore {
         } else {
             txns[index].note = "Returned by the bank"
         }
-        return say("\(title) \(inr(alert.amount)) came back from the bank · no longer counted")
+        // A bill or EMI it ticked off wasn't paid after all (B12).
+        let due = untickRecurring(txns[index].id)
+        return say("\(title) \(inr(alert.amount)) came back from the bank · no longer counted" + (due.map { " · \($0) is unpaid again" } ?? ""))
+    }
+
+    /// A temporary credit the bank took back (J7) undoes that credit: the refund or chargeback of the same amount
+    /// logged before, up to four months back (a dispute can take that long). Nil when there's none to undo.
+    private func cancelTakenBack(_ alert: ParsedAlert, hash: String, when: Ledger.Placement) -> String? {
+        let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
+        let candidates = txns.indices.filter { i in
+            let t = txns[i]
+            return t.kind == .refund && t.pairedHash == nil && !t.inDoubt && t.total == alert.amount && (-1...120).contains(day - dayNumber(t))
+        }
+        // The dispute's own credit, or else the only refund of that amount. With several and none from a dispute,
+        // which one is unclear: the take-back waits in review instead.
+        let dispute = candidates.first { txns[$0].note == "Chargeback" || AlertParser.matches(#"temporary|provisional|dispute|charge\s*-?back"#, txns[$0].rawText ?? "") }
+        guard let index = dispute ?? (candidates.count == 1 ? candidates.first : nil) else { return nil }
+        let title = txns[index].title
+        txns[index].pairedHash = hash
+        txns[index].kind = .transfer
+        txns[index].arriving = true
+        txns[index].status = .logged
+        txns[index].note = "A temporary credit your bank took back. It no longer comes off your spending"
+        return say("\(title) \(inr(alert.amount)) was a temporary credit, and your bank took it back · no longer counted")
     }
 
     /// The purchase a refund or chargeback gives money back on: the same shop, or else the same amount, up to
