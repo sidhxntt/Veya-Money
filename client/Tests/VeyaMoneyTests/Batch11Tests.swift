@@ -478,6 +478,15 @@ struct Batch11Tests {
         // The emergency fund is the cushion, not a goal to place.
         #expect(store.growPlan.goals.isEmpty && store.growPlan.undated.isEmpty)
 
+        // The one-tap start: a goal at six months of costs, marked as the emergency fund.
+        let fresh = makeStore()
+        fresh.balances = [:]
+        planned(fresh)
+        fresh.startEmergencyFund()
+        #expect(fresh.emergencyFund?.target == 300_000)
+        #expect(fresh.emergencyFund?.isEmergency == true)
+        #expect(fresh.goals.count == 1)
+
         let other = makeStore()
         other.balances = [:]
         var answers = InvestAnswers()

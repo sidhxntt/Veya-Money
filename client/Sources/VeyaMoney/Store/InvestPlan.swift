@@ -427,13 +427,17 @@ extension AppStore {
                         goalsNeed: goalsNeed, emergencyTarget: cushionTarget, emergencyHave: have, holdings: p.holdings)
     }
 
-    /// Starts an emergency fund goal at six months of costs. The name marks it as the emergency fund.
+    /// Starts an emergency fund goal at six months of costs, marked as the emergency fund.
     func startEmergencyFund() {
         let target = growPlan.emergencyTarget
         guard target > 0, emergencyFund == nil else {
             push(.goals)
             return
         }
-        addGoal(name: "Emergency fund", target: target, groupID: nil)
+        let id = nextID("go")
+        var goal = Goal(id: id, name: "Emergency fund", target: target, saved: 0, groupID: nil, contributions: [])
+        goal.isEmergency = true
+        goals.append(goal)
+        showToast("Emergency fund goal created")
     }
 }

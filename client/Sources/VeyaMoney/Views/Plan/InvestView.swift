@@ -300,7 +300,7 @@ struct InvestView: View {
                     .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
                 Text("Needs \(store.inr(goal.perMonth)) a month" + (goal.shared ? " from the group" : ""))
                     .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                Text(onTrack ? "On track" : "Behind: \(store.inr(goal.behindBy)) to add this month")
+                Text(onTrack ? "On track" : "Behind by \(store.inr(goal.behindBy)) this month")
                     .font(Knead.font(12, .semibold)).foregroundStyle(onTrack ? Theme.green : Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -330,6 +330,7 @@ struct InvestView: View {
     private func holdingsCard(_ grow: GrowPlan) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         let held = HoldingType.allCases.compactMap { type in grow.holdings[type].map { (type: type, holding: $0) } }
+        let given: Date? = held.map { $0.holding.date }.max()
         return VStack(alignment: .leading, spacing: 8) {
             SectionLabel("What you already hold")
             VStack(alignment: .leading, spacing: 12) {
@@ -350,7 +351,7 @@ struct InvestView: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    Text("Shown as you gave it.")
+                    Text(given.map { "Shown as you gave it in \(Planner.monthYear($0))." } ?? "Shown as you gave it.")
                         .font(Knead.font(12)).foregroundStyle(Theme.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
