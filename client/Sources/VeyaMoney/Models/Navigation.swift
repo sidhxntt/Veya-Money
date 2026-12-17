@@ -164,4 +164,6 @@ struct ConfirmRequest: Identifiable {
     let message: String
     let actionLabel: String
     let action: @MainActor () -> Void
+    /// Only something to read: one button, `actionLabel`, that closes it (`AppStore.tell`).
+    var readOnly = false
 }

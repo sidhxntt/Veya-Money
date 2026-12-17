@@ -164,7 +164,7 @@ struct TransactionDetailView: View {
                             Menu {
                                 ForEach(owed, id: \.groupID) { item in
                                     Button("\(store.groups[item.groupID]?.name ?? "Group") · owes \(store.inr(item.amount))") {
-                                        store.markPaidBack(txn.id, groupID: item.groupID, person: person)
+                                        store.settleOwed(txn.id, groupID: item.groupID, person: person, toMe: true)
                                         store.pop()
                                     }
                                 }
@@ -176,6 +176,7 @@ struct TransactionDetailView: View {
                     }
                 }
             }
+            moneyBack(txn)
             if txn.groupExpenseID != nil {
                 ActionRow(label: "Edit in \(group?.name ?? "the group")") { store.push(.editGroupExpense(txn.groupExpenseID ?? "")) }
                 RowDivider()
@@ -236,6 +237,78 @@ struct TransactionDetailView: View {
                     store.deleteTxn(txn.id)
                 }
             }
+        }
+    }
+
+    /// Money that belongs with a payment already logged (`MoneyBack.swift`): the payment the bank returned, a
+    /// reimbursement, a friend repaying a bill, part of what someone owes you, or money sent back that came by
+    /// mistake. Only for rows not already settled or in a group.
+    @ViewBuilder
+    private func moneyBack(_ txn: Txn) -> some View {
+        let credit = txn.groupID == nil && txn.settlementID == nil && txn.pairedHash == nil
+            && (txn.kind == .income || (txn.kind == .refund && txn.status == .review) || (txn.kind == .transfer && txn.status == .review))
+        if credit {
+            let returned = store.returnCandidates(amount: txn.total, day: store.dayNumber(txn)).filter { $0.id != txn.id }
+            if txn.kind == .transfer, !returned.isEmpty {
+                Menu {
+                    ForEach(returned) { payment in
+                        Button("\(payment.title) · \(store.inr(payment.total)) · \(payment.day)") {
+                            store.markReturned(txn.id, payment: payment.id)
+                            store.pop()
+                        }
+                    }
+                } label: { menuLabel("Which payment came back?") }
+                RowDivider()
+            }
+            let paid = store.paybackCandidates(for: txn)
+            if txn.kind != .transfer {
+                Menu {
+                    ForEach(paid) { payment in
+                        Button("\(payment.title) · \(store.inr(payment.total)) · \(payment.day)") { store.markReimbursement(txn.id, for: payment.id) }
+                    }
+                    Button("None of these") { store.markReimbursement(txn.id, for: nil) }
+                } label: { menuLabel("It\u{2019}s a reimbursement") }
+                RowDivider()
+                if !paid.isEmpty {
+                    Menu {
+                        ForEach(paid) { payment in
+                            Button("\(payment.title) · \(store.inr(payment.total)) · \(payment.day)") { store.markRepays(txn.id, payment: payment.id) }
+                        }
+                    } label: { menuLabel("It pays me back for a payment") }
+                    RowDivider()
+                }
+                if let index = store.lentFromSamePerson(txn) {
+                    let item = store.lent[index]
+                    ActionRow(label: "Pays back part of \(store.inr(item.amount)) \(item.name) owes") {
+                        store.markPartPaidBack(txn.id, lentID: item.id)
+                    }
+                    RowDivider()
+                }
+            }
+        } else if txn.kind == .expense, txn.groupID == nil, !txn.notSpending, let mistaken = store.mistakenCredit(for: txn) {
+            ActionRow(label: "I sent back \(store.inr(mistaken.total)) that came by mistake") {
+                store.cancelMistake(payment: txn.id, credit: mistaken.id)
+            }
+            RowDivider()
+        }
+        if txn.status == .review, txn.personID == nil, txn.groupID == nil, txn.kind == .income || txn.kind == .expense, !store.groupPeople.isEmpty {
+            // A friend paying from a parent's account or a new UPI ID: said once, remembered for them.
+            Menu {
+                ForEach(store.groupPeople) { person in
+                    Button(person.name) { store.assignPerson(txn.id, person: person.id) }
+                }
+            } label: { menuLabel(txn.kind == .income ? "It\u{2019}s from someone in my groups" : "It\u{2019}s to someone in my groups") }
+            RowDivider()
+        }
+        let bills = store.billChoices(for: txn)
+        if !bills.isEmpty {
+            // The bank's name for a bill you named yourself ("Electricity"): said once, remembered after.
+            Menu {
+                ForEach(bills) { bill in
+                    Button("\(bill.name) · \(store.inr(bill.amount))" + (bill.paid ? " · paid" : "")) { store.linkToBill(txn.id, billID: bill.id) }
+                }
+            } label: { menuLabel("It\u{2019}s one of my bills") }
+            RowDivider()
         }
     }
 

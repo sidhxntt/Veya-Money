@@ -50,7 +50,7 @@
 └──────────────────────────────┘                                      └───────────────────────────────┘
 ```
 
-- **A thick client.** Most of the product runs on the phone: reading bank alerts, categories and rules, all the money-plan maths, the Invest engine, insights and how splits are shown. SMS and transaction details never leave the device.
+- **A thick client.** Most of the product runs on the phone: reading bank alerts, categories and rules, all the money-plan maths, the Invest engine, insights and how splits are shown. Your SMS never leave the iPhone; the payments they describe (amount, name, date, category) sync to your account, with only a fingerprint of the message.
 - **A small backend.** Personal data syncs as records the server mostly doesn't read: the newest edit wins, deletions are tombstones, and devices pull changes by cursor. Groups are the one place with shared logic (balances, settle-ups, invites), because everyone in a group needs one source of truth.
 - **Works offline.** The app loads everything from the backend and saves each change back. It also keeps the last copy on the phone (`Sync/OfflineCache.swift`, deleted on sign-out), so offline it opens on that copy and sends personal changes when it's back online.
 

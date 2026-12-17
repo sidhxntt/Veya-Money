@@ -25,7 +25,7 @@ Most of the product runs on the phone. The iOS app is about 30,000 lines of Swif
 
 **Why it's built this way:**
 - Fast, and works offline.
-- Private: SMS and transaction details never leave the device, which keeps DPDP Act exposure small and trust high.
+- Private: your SMS never leave the iPhone (only a fingerprint of each syncs); the payments they describe do sync to your account. Keeps DPDP Act exposure small and trust high.
 - The server stays small and cheap.
 
 **The trade-offs:**

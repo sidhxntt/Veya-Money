@@ -764,6 +764,8 @@ struct Bill: Codable, Identifiable, Hashable, Sendable {
     var repeats: String
     var category: Category
     var notSpending: Bool = false
+    /// Names the bank has used for this bill (`AppStore.recurringKey`), learnt when you said a payment was it.
+    var aliases: [String]? = nil
 }
 
 struct Subscription: Codable, Identifiable, Hashable, Sendable {
@@ -772,6 +774,9 @@ struct Subscription: Codable, Identifiable, Hashable, Sendable {
     var amount: Int
     var renews: String
     var groupID: String?
+    /// Billed through Apple or Google ("apple", "google"): the bank names the store, never the app, so it's matched
+    /// by amount among these.
+    var billedVia: String? = nil
 }
 
 enum LentDirection: String, Codable, Hashable, Sendable { case lent, borrowed }

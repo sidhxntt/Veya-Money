@@ -239,6 +239,8 @@ struct SettingsExtras: Codable {
     var groupOrder: [String] = []
     /// Alerts whose rows you deleted (hash → when), so no iPhone logs them again. Capped (`AppStore.capped`).
     var deletedAlerts: [String: Date]? = nil
+    /// Names and UPI IDs that are someone from your groups (`AppStore.personAliases`).
+    var personAliases: [String: String]? = nil
 
     init() {}
 
@@ -256,6 +258,7 @@ struct SettingsExtras: Codable {
         dismissedRecurring = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedRecurring) ?? []
         groupOrder = try c.decodeIfPresent([String].self, forKey: .groupOrder) ?? []
         deletedAlerts = try? c.decodeIfPresent([String: Date].self, forKey: .deletedAlerts)
+        personAliases = try? c.decodeIfPresent([String: String].self, forKey: .personAliases)
     }
 }
 

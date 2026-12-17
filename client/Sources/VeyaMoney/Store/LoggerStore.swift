@@ -131,6 +131,13 @@ extension AppStore {
         if from == .promotional { return "A promotional message, so nothing was logged." }
         guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from) else {
             if from?.isPerson != true, learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
+            // A Re 1 check that refunds the Re 1 a mandate check took: the two cancel out.
+            if from?.isPerson != true, let rupees = AlertParser.testCredit(in: text) {
+                let at = placement(of: ParsedAlert(direction: .credit, amount: rupees, name: "", raw: text), source: "Bank SMS", channel: channel)
+                if let line = cancelCheckCharge(amount: rupees, hash: Txn.alertHash(text), day: Ledger.dayNumber(month: DayCalendar.anchor - at.monthsAgo, day: at.day)) {
+                    return line
+                }
+            }
             // Only a balance (or a Re 1 check): it refreshes that account's balance, and is checked like any other.
             if from?.isPerson != true, var only = AlertParser.balanceOnly(in: text, ownDigits: accountDigits, sender: from) {
                 if let received, let read = only.date, abs(read.timeIntervalSinceNow) < 120, received < read,
@@ -223,6 +230,10 @@ extension AppStore {
         }
         let when = placement(of: alert, source: source, channel: channel)
         if let paired = pairOtherSide(alert, hash: hash, when: when) { return paired }
+        if alert.direction == .credit, let cancelled = cancelCheckCharge(amount: alert.amount, hash: hash,
+                                                                      day: Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)) {
+            return cancelled
+        }
         if (alert.isReturned || alert.isATM), alert.direction == .credit, let cancelled = cancelReturned(alert, hash: hash, when: when) {
             return cancelled
         }
@@ -255,6 +266,18 @@ extension AppStore {
         } else {
             fillMoneyIn(&t, alert, thisMonth: thisMonth)
         }
+        // The same amount back to whoever sent it in the last week: maybe money that came by mistake. Asked.
+        if t.kind == .expense, !t.notSpending, let credit = mistakenCredit(for: t) {
+            t.status = .review
+            autoSplitGroup = nil
+            t.note = "\(inr(t.total)) came from \(credit.title) on the \(credit.day). If it came by mistake and you sent it back, open it to cancel both."
+        }
+        // The same amount as something you typed under another name: maybe the same payment. It waits for you.
+        if [.expense, .income, .refund].contains(t.kind), let twin = typedLookalike(of: alert, source: source, channel: channel) {
+            t.status = .review
+            autoSplitGroup = nil
+            t.note = "Same amount as \u{201C}\(twin.title)\u{201D} you added. If it\u{2019}s the same payment, delete one."
+        }
         txns.insert(t, at: 0)
         if Ledger.channel(of: source) == .sms { AlertPrints.remember(t.id, alert.raw, sender: alert.sender?.header) }
 
@@ -264,10 +287,24 @@ extension AppStore {
         }
         if t.kind == .expense, !t.notSpending { recategoriseRefunds(for: t) }
         // A bill, EMI, subscription or monthly entry being paid: tick it off instead of asking.
-        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil, let linked = linkRecurring(t.id, emi: alert.isEMI) {
+        if t.kind == .expense, !t.notSpending, autoSplitGroup == nil,
+           let linked = linkRecurring(t.id, emi: alert.isEMI, loan: alert.isEMI ? AlertParser.loanDigits(in: alert.raw) : nil) {
             return say(linked)
         }
         if let autoSplitGroup, groups[autoSplitGroup] != nil {
+            // Someone in the group already added a bill of this amount a day either side: maybe the same one.
+            let day = dayNumber(t)
+            if let twin = groupExpenses.first(where: { e in
+                e.groupID == autoSplitGroup && e.amount == t.total
+                    && abs(Ledger.dayNumber(month: DayCalendar.anchor - e.monthsAgo, day: e.day) - day) <= 1
+            }) {
+                updateTxn(t.id) {
+                    $0.status = .review
+                    $0.suggestedGroupID = autoSplitGroup
+                    $0.note = "\u{201C}\(twin.title)\u{201D} for \(self.inr(twin.amount)) is already in \(self.groups[autoSplitGroup]?.name ?? "the group"). Split it only if it\u{2019}s another bill."
+                }
+                return say("\(t.title) \(inr(t.total)) added to review: \(groups[autoSplitGroup]?.name ?? "the group") may have it already")
+            }
             splitTxn(t.id, with: autoSplitGroup)
             return "\(t.title) \(inr(t.total)) split with \(groups[autoSplitGroup]?.name ?? "your group")"
         }
@@ -376,6 +413,13 @@ extension AppStore {
             t.status = .logged
             t.title = alert.isATM ? "ATM cash put back" : "Returned · \(alert.name)"
             t.note = "Money the bank sent back. Not income"
+            let atm = alert.isATM || alert.raw.lowercased().contains("atm")
+            let candidates = returnCandidates(amount: alert.amount, day: dayNumber(t), atm: atm)
+            if candidates.count > 1 {
+                // More than one payment of that amount, and no name to tell which: asked.
+                t.status = .review
+                t.note = "Which payment came back? You made \(candidates.count) payments of \(inr(alert.amount)) in the ten days before. Open it to choose."
+            }
         } else if alert.isSelfTransfer || (alert.isWalletLoad && !Ledger.isUPILite(alert)) {
             t.kind = .transfer
             t.status = .logged
@@ -430,6 +474,11 @@ extension AppStore {
             // A shop's money back on a credit card, without the word "refund". Nothing that lands on one is income.
             t.kind = .refund
             t.category = originalPurchase(for: alert, day: dayNumber(t))?.category ?? MerchantNames.category(for: alert.name) ?? .shopping
+        } else if let original = shopPaidRecently(alert, day: dayNumber(t)) {
+            // Money back from a shop you paid lately ("credited from FLIPKART"), without the word refund: most
+            // likely a refund. It waits in review as one; "It's income" is the other answer.
+            t.kind = .refund
+            t.category = original.category
         } else {
             t.kind = .income
             let dividend = alert.raw.lowercased().contains("dividend")
@@ -455,6 +504,9 @@ extension AppStore {
                 // From your employer, but not the amount the plan expects (a bonus, a reimbursement).
                 t.status = .logged
                 t.personID = nil
+            } else if t.status == .review, let index = lentFromSamePerson(t) {
+                // From someone who owes you, but not the amount on your Lent list: part of it, or rounded.
+                t.note = "\(lent[index].name) owes you \(inr(lent[index].amount)) on your Lent list. Open it if this pays back part of it."
             }
         }
     }
@@ -585,14 +637,29 @@ extension AppStore {
             return seen
         }
 
-        // Added by hand or in a group first: the same amount within a day, or a little more or less (a tip,
-        // rounding) at the same place. Cash you typed in never has a bank alert.
-        let typed = txns.filter { t in
-            !t.fromAlert && t.recurringID == nil && t.kind.isMoneyIn == moneyIn && t.kind != .transfer && t.kind != .atm
+        // Added by hand or in a group first: the same amount within a day and a name that fits, or a little more or
+        // less (a tip, rounding) at the same place. Another name at the same amount is asked about instead
+        // (`typedLookalike`). Cash you typed in never has a bank alert.
+        let typed = typedRows(near: day, moneyIn: moneyIn)
+        return typed.first { $0.total == alert.amount && Ledger.compatible($0.title, alert.name) }
+            ?? typed.first { Ledger.close(alert.amount, $0.total, percent: 10) && MerchantNames.sameMerchant($0.title, alert.name) }
+    }
+
+    /// Rows added by hand or in a group, a day either side, that a bank alert could confirm.
+    private func typedRows(near day: Int, moneyIn: Bool) -> [Txn] {
+        txns.filter { t in
+            !t.fromAlert && !t.inDoubt && t.recurringID == nil && t.kind.isMoneyIn == moneyIn && t.kind != .transfer && t.kind != .atm
                 && t.source != "Cash" && abs(dayNumber(t) - day) <= 1
         }
-        return typed.first { $0.total == alert.amount }
-            ?? typed.first { Ledger.close(alert.amount, $0.total, percent: 10) && MerchantNames.sameMerchant($0.title, alert.name) }
+    }
+
+    /// A row you typed of the same amount, a day either side, under a name that doesn't fit the alert's: it may be
+    /// the same payment, or another one. Asked in review rather than swallowed.
+    func typedLookalike(of alert: ParsedAlert, source: String, channel: AlertChannel? = nil) -> Txn? {
+        guard alert.amount > 0 else { return nil }
+        let when = placement(of: alert, source: source, channel: channel)
+        let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
+        return typedRows(near: day, moneyIn: alert.direction == .credit).first { $0.total == alert.amount }
     }
 
     /// A row typed in by hand that looks like one already logged, for the warning on the Add screen.
@@ -662,10 +729,14 @@ extension AppStore {
             return t.pairedHash == nil && !t.inDoubt && t.total == alert.amount && (-1...10).contains(day - dayNumber(t))
                 && (atm ? t.kind == .atm : t.kind == .expense || t.kind == .transfer)
         }
-        guard let index = candidates.first(where: { MerchantNames.sameMerchant(txns[$0].title, alert.name) }) ?? candidates.first else {
+        // With no name to go by and more than one payment of that amount, it's asked instead (`fillMoneyIn`).
+        guard let index = candidates.first(where: { MerchantNames.sameMerchant(txns[$0].title, alert.name) })
+                ?? (candidates.count == 1 ? candidates.first : nil) else {
             return nil
         }
         let title = txns[index].title
+        // A bill, EMI or SIP it ticked off isn't paid after all.
+        untickRecurring(for: txns[index])
         txns[index].pairedHash = hash
         txns[index].status = .logged
         if atm {
@@ -683,6 +754,21 @@ extension AppStore {
         return say("\(title) \(inr(alert.amount)) came back from the bank · no longer counted")
     }
 
+    /// L10: a ₹1 or ₹2 charge to check a mandate or card (AutoPay, e-NACH), refunded within three days: the charge
+    /// stops counting and the refund is noted on it, so neither waits in review. Nil when there's no such charge.
+    func cancelCheckCharge(amount: Int, hash: String, day: Int) -> String? {
+        guard amount > 0, amount <= 2 else { return nil }
+        guard let index = txns.firstIndex(where: { t in
+            t.kind == .expense && t.total == amount && t.pairedHash == nil && !t.notSpending && !t.inDoubt
+                && (0...3).contains(day - dayNumber(t))
+        }) else { return nil }
+        txns[index].pairedHash = hash
+        txns[index].status = .logged
+        txns[index].notSpending = true
+        txns[index].excludeReason = "Check charge, refunded"
+        return say("The \(inr(amount)) check charge came back · neither counts")
+    }
+
     /// The purchase a refund or chargeback gives money back on: the same shop, or else the same amount, up to
     /// four months before.
     func originalPurchase(for alert: ParsedAlert, day: Int) -> Txn? {
@@ -692,6 +778,18 @@ extension AppStore {
         let latest: (Txn, Txn) -> Bool = { self.dayNumber($0) < self.dayNumber($1) }
         return earlier.filter { MerchantNames.sameMerchant($0.title, alert.name) }.max(by: latest)
             ?? earlier.filter { $0.total == alert.amount }.max(by: latest)
+    }
+
+    /// A shop (not a person) you paid in the 120 days before a credit from it: the purchase that credit most
+    /// likely refunds. Salary, interest, a sender the plan knows or someone from your groups is never one.
+    func shopPaidRecently(_ alert: ParsedAlert, day: Int) -> Txn? {
+        guard alert.direction == .credit, !Ledger.isGeneric(alert.name), !alert.isSalary, !alert.isInterest, !alert.isCashback,
+              !alert.isRemittance, !knownSender(alert), person(matching: alert) == nil else { return nil }
+        let shop = MerchantNames.category(for: alert.name) != nil
+        return txns.filter { t in
+            t.kind == .expense && t.personID == nil && t.total >= alert.amount && (0...120).contains(day - dayNumber(t))
+                && MerchantNames.sameMerchant(t.title, alert.name) && (shop || t.category != .other)
+        }.max { dayNumber($0) < dayNumber($1) }
     }
 
     /// A refund that arrived before its purchase (alerts out of order) takes the purchase's category once it's in.
@@ -723,6 +821,10 @@ extension AppStore {
     /// name. A first name alone counts only when one person has it, so two Rahuls never get mixed up.
     func person(matching alert: ParsedAlert) -> String? {
         let others = people.values.filter { $0.id != "me" && !isKitty($0.id) && !$0.isGuest }.sorted { $0.id < $1.id }
+        // Someone paying from another account, as you said in review before (M3).
+        for key in [Ledger.aliasKey(alert.counterparty), Ledger.aliasKey(alert.name)] where !key.isEmpty {
+            if let id = personAliases[key], others.contains(where: { $0.id == id }) { return id }
+        }
         let counterparty = alert.counterparty.lowercased()
         if !counterparty.isEmpty, let byUPI = others.first(where: { person in
             Ledger.upiIDs(person.upi).contains { Ledger.mentions(counterparty, vpa: $0) }
@@ -1185,6 +1287,14 @@ enum Ledger {
         let lower = alert.raw.lowercased()
         return alert.direction == .credit
             || ((lower.contains("received") || AlertParser.matches(AlertParser.creditOnCard, lower)) && !lower.contains("debited"))
+    }
+
+    /// How a payer's name or UPI ID is kept in `AppStore.personAliases`: a UPI ID as written (lowercased), a name
+    /// squashed (`MerchantNames.key`). Empty for the names alerts fall back to.
+    static func aliasKey(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if trimmed.contains("@") { return trimmed }
+        return isGeneric(trimmed) ? "" : MerchantNames.key(trimmed)
     }
 
     /// Letters-only words of a name, lowercased.

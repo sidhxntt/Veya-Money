@@ -295,7 +295,8 @@ struct PendingCapture: Codable, Equatable, Sendable {
 
 /// The captures waiting for the account, oldest first, in a small file in Application Support: readable once
 /// the phone has been unlocked since it started (automations run on a locked phone), left out of backups.
-/// At most 200 are kept, none older than 30 days. Logging out here clears it.
+/// At most 200 are kept, none older than 30 days; what goes unlogged is counted (`Dropped`) and said at the next
+/// sign-in. Logging out here clears it.
 @MainActor
 final class CaptureQueue {
     static let shared = CaptureQueue(file: URL.applicationSupportDirectory.appending(path: "Capture/pending.json"))
@@ -306,20 +307,33 @@ final class CaptureQueue {
         self.file = file
     }
 
-    /// One this version can't read (an Apple Pay tap kept by an older version) is skipped, not the whole file.
-    var items: [PendingCapture] { (try? read()) ?? [] }
+    /// The most kept, and for how long.
+    nonisolated static let limit = 200
+    nonisolated static let maxAge: TimeInterval = 30 * 86_400
 
-    /// Throws when the file is there but can't be read, so a write never replaces captures it couldn't see.
-    private func read() throws -> [PendingCapture] {
-        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
-        let rows = try JSONDecoder().decode([Lossy<PendingCapture>].self, from: Data(contentsOf: file))
-        return rows.compactMap(\.value).filter { $0.received.timeIntervalSinceNow > -30 * 86_400 }
+    /// One this version can't read (an Apple Pay tap kept by an older version) is skipped, not the whole file.
+    var items: [PendingCapture] { ((try? readAll()) ?? []).filter { !Self.expired($0) } }
+
+    nonisolated static func expired(_ item: PendingCapture, now: Date = Date()) -> Bool {
+        now.timeIntervalSince(item.received) >= maxAge
     }
 
-    /// The captures already kept, or, when the file can't be read, none: it's moved aside first (never written
-    /// over), so what it holds isn't lost.
+    /// Throws when the file is there but can't be read, so a write never replaces captures it couldn't see.
+    /// Expired ones too: `current` notes them as dropped before they go.
+    private func readAll() throws -> [PendingCapture] {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        let rows = try JSONDecoder().decode([Lossy<PendingCapture>].self, from: Data(contentsOf: file))
+        return rows.compactMap(\.value)
+    }
+
+    /// The captures already kept (expired ones noted as dropped), or, when the file can't be read, none: it's
+    /// moved aside first (never written over), so what it holds isn't lost.
     private func current() -> [PendingCapture] {
-        do { return try read() } catch {
+        do {
+            let all = try readAll()
+            noteDropped(all.filter { Self.expired($0) })
+            return all.filter { !Self.expired($0) }
+        } catch {
             let aside = file.deletingLastPathComponent().appending(path: "unreadable-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: file, to: aside)
             Log.capture.error("The capture queue couldn't be read; kept it aside: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
@@ -329,7 +343,59 @@ final class CaptureQueue {
     }
 
     func add(_ item: PendingCapture) {
-        write(Array((current() + [item]).suffix(200)))
+        let all = current() + [item]
+        // Past the limit the oldest go, and are noted so the next sign-in can say so.
+        noteDropped(Array(all.dropLast(Self.limit)))
+        write(Array(all.suffix(Self.limit)))
+    }
+
+    // MARK: Dropped without being logged
+
+    /// Captures let go unlogged (more than 200 waiting, or older than 30 days): how many, and the dates they
+    /// arrived between. Never their text. Said once at the next sign-in (`takeDropped`).
+    struct Dropped: Codable, Equatable, Sendable {
+        var count: Int
+        var first: Date
+        var last: Date
+
+        /// "3 bank SMS that came while you were signed out couldn't be kept (from 2 Nov to 20 Nov)…"
+        var message: String {
+            let format = Date.FormatStyle().day().month(.abbreviated)
+            let from = first.formatted(format), to = last.formatted(format)
+            let when = from == to ? "from \(from)" : "from \(from) to \(to)"
+            let what = count == 1 ? "1 bank SMS that came while you were signed out wasn\u{2019}t logged"
+                                  : "\(count) bank SMS that came while you were signed out weren\u{2019}t logged"
+            return "\(what) (\(when)): only 200 are kept, for 30 days. Check those days in your bank app."
+        }
+    }
+
+    private var droppedFile: URL { file.deletingLastPathComponent().appending(path: "dropped.json") }
+
+    /// What has been dropped since it was last said.
+    var dropped: Dropped? {
+        (try? Data(contentsOf: droppedFile)).flatMap { try? JSONDecoder().decode(Dropped.self, from: $0) }
+    }
+
+    private func noteDropped(_ items: [PendingCapture]) {
+        guard let first = items.map(\.received).min(), let last = items.map(\.received).max() else { return }
+        var note = dropped ?? Dropped(count: 0, first: first, last: last)
+        note.count += items.count
+        note.first = min(note.first, first)
+        note.last = max(note.last, last)
+        do {
+            try FileManager.default.createDirectory(at: droppedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(note).write(to: droppedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            Log.capture.error("Couldn't note \(items.count, privacy: .public) dropped captures: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
+        }
+    }
+
+    /// Lets go of expired captures (noting them), then hands back what was dropped since it was last said, once.
+    func takeDropped() -> Dropped? {
+        if let all = try? readAll(), all.contains(where: { Self.expired($0) }) { write(current()) }
+        guard let note = dropped else { return nil }
+        try? FileManager.default.removeItem(at: droppedFile)
+        return note
     }
 
     func remove(_ ids: Set<UUID>) {
@@ -353,6 +419,12 @@ final class CaptureQueue {
 
     func clear() {
         try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Logging out: what was dropped for this account isn't the next person's to hear about.
+    func clearAll() {
+        clear()
+        try? FileManager.default.removeItem(at: droppedFile)
     }
 
     private func write(_ items: [PendingCapture]) {

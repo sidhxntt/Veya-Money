@@ -63,6 +63,9 @@ struct EMI: Codable, Identifiable, Hashable, Sendable {
     var day: Int
     var monthsLeft: Int
     var paidThisMonth = false
+    /// The loan account's digits, learnt from the first EMI SMS that paid it: later ones go to it by them, whatever
+    /// the amount (a floating rate).
+    var loanDigits: String? = nil
 
     /// Roughly what's still to pay (EMIs left × amount; interest isn't split out).
     var leftToPay: Int { amount * monthsLeft }

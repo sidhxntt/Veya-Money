@@ -88,6 +88,8 @@ enum AlertParser {
         guard !raw.isEmpty else { return nil }
         let lower = raw.lowercased()
         guard !isNotAPayment(lower), let money = amounts(in: raw), let found = direction(in: lower) else { return nil }
+        // A broker or app putting Re 1 in to check the account is yours: not money in (its balance still counts).
+        if found == .credit, isTestCredit(lower, rupees: money.rupees, currency: money.currency) { return nil }
 
         var alert = ParsedAlert(direction: found, amount: money.rupees, name: "", raw: raw)
         alert.currency = money.currency
@@ -257,6 +259,27 @@ enum AlertParser {
             return true
         }
         return false
+    }
+
+    /// Under ₹2 in, to check an account ("Re 1 credited by ZERODHA for bank account verification", a penny drop).
+    static func isTestCredit(_ lower: String, rupees: Int, currency: String?) -> Bool {
+        currency == nil && rupees < 2
+            && matches(#"verif|validat|penny[- ]?drop|test\s+(?:credit|deposit|transaction|txn|transfer)|account\s+check|a/?c\s+check"#, lower)
+    }
+
+    /// The amount of a test credit (`isTestCredit`), for setting it against the check charge it refunds.
+    static func testCredit(in text: String) -> Int? {
+        let lower = text.lowercased()
+        guard let money = amounts(in: text), direction(in: lower) == .credit,
+              isTestCredit(lower, rupees: money.rupees, currency: money.currency) else { return nil }
+        return money.rupees
+    }
+
+    /// The loan account an EMI SMS names ("EMI for Loan A/c XX4321", "loan account no. 123456784321"): its last
+    /// four digits.
+    static func loanDigits(in text: String) -> String? {
+        guard let found = firstMatch(#"(?i)\bloan\s*(?:a/?c|acct|account)?\s*(?:no\.?|number|#)?\s*:?\s*[x*•]*(\d{3,})"#, in: text) else { return nil }
+        return String(found.suffix(4))
     }
 
     /// Whether the alert names an account's or card's digits ("A/c XX0937", "card ending 1234").
