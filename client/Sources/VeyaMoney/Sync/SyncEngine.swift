@@ -656,6 +656,8 @@ final class SyncEngine {
         // Not on the copy: another phone may have logged this month's already.
         if !fromCopy {
             store.runRecurring(quiet: true)
+            // Group expenses that repeat monthly: this month's copy, on its day (R4).
+            store.runGroupRepeats()
             // Envelopes whose leftover goes to savings: last month's counts as saved this month.
             store.settleEnvelopeLeftover()
         }
@@ -1331,6 +1333,8 @@ final class SyncEngine {
                 extra.foreignAmount = e.foreignAmount
                 extra.reimbursed = e.reimbursed
                 extra.refunded = Paise.from(rupees: e.refunded)
+                extra.repeatMonthly = e.repeatMonthly
+                extra.repeatOf = e.repeatOf
                 let items = (Wire.object(e.items) as? [JSON] ?? []).map { item -> JSON in
                     var item = item
                     item["price"] = Paise.from(rupees: (item["price"] as? Int) ?? 0)

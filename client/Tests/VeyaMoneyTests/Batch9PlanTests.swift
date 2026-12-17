@@ -128,3 +128,48 @@ struct GroupHistoryTests {
         #expect(items[0].deletedAt != nil)
     }
 }
+
+/// A group expense that repeats every month (R4).
+@MainActor
+struct GroupRepeatTests {
+    private func store(members: [String] = ["me", "p1"]) -> AppStore {
+        let store = AppStore()
+        store.groups["flat"] = FinGroup(id: "flat", name: "Flat", colorIndex: 0, members: members, tripMode: false, simplifyDebts: true, meta: "")
+        var rent = GroupExpense(id: "rent", groupID: "flat", title: "Rent", amount: 30_000, paidBy: "me",
+                                splits: ["me": 15_000, "p1": 15_000], day: 1, category: .bills, monthsAgo: 1)
+        rent.repeatMonthly = true
+        store.groupExpenses = [rent]
+        return store
+    }
+
+    @Test func thisMonthsCopyIsAddedOnceWithTheSameSplit() {
+        let s = store()
+        s.runGroupRepeats()
+        s.runGroupRepeats()
+        let copies = s.groupExpenses.filter { $0.repeatOf == "rent" }
+        #expect(copies.count == 1)
+        #expect(copies.first?.id == AppStore.repeatID(of: "rent", month: DayCalendar.monthText(DayCalendar.anchor)))
+        #expect(copies.first?.splits == ["me": 15_000, "p1": 15_000] && copies.first?.monthsAgo == 0 && copies.first?.day == 1)
+        // Your share is on Home, like any group expense you paid.
+        #expect(s.txns.first { $0.groupExpenseID == copies.first?.id }?.share == 15_000)
+        // Another phone makes the same id, so the server keeps one.
+        #expect(AppStore.repeatID(of: "rent", month: "2027-01") == AppStore.repeatID(of: "rent", month: "2027-01"))
+        #expect(AppStore.repeatID(of: "rent", month: "2027-01") != AppStore.repeatID(of: "rent", month: "2027-02"))
+        #expect(AppStore.repeatID(of: "rent", month: "2027-01").range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"#, options: .regularExpression) != nil)
+    }
+
+    @Test func stopsWhenTurnedOffOrSomeoneLeft() {
+        let off = store()
+        off.setExpenseRepeats("rent", false)
+        #expect(off.groupExpenses.count == 1)
+        let left = store(members: ["me"])
+        left.runGroupRepeats()
+        #expect(left.groupExpenses.count == 1)
+        // Turning it on from a copy turns on its template.
+        let s = store()
+        s.runGroupRepeats()
+        let copy = s.groupExpenses.first { $0.repeatOf == "rent" }!
+        s.setExpenseRepeats(copy.id, false)
+        #expect(s.groupExpenses.first { $0.id == "rent" }?.repeatMonthly == nil)
+    }
+}

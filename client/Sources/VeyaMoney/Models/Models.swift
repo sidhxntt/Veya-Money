@@ -536,6 +536,10 @@ struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
     var reimbursed: Bool = false
     /// How much has been refunded so far (already taken off `amount` and the splits).
     var refunded: Int = 0
+    /// Added again on its day every month, with the same split (GroupRepeats.swift). Set on the first one.
+    var repeatMonthly: Bool? = nil
+    /// For a month's copy: the expense it repeats.
+    var repeatOf: String? = nil
 
     /// What each person paid towards this expense.
     var paidAmounts: [String: Int] {

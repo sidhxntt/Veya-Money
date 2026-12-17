@@ -342,6 +342,9 @@ struct ExpenseExtra: Codable {
     var foreignAmount: Double?
     var reimbursed = false
     var refunded = 0
+    /// Repeats monthly, and the expense a month's copy repeats (R4). Older apps ignore both.
+    var repeatMonthly: Bool? = nil
+    var repeatOf: String? = nil
     /// The member row of each person named in `paidBy`, `payments` and the items: their ids are the writing
     /// phone's own (see `SharedPeople`).
     var who: [String: String]? = nil

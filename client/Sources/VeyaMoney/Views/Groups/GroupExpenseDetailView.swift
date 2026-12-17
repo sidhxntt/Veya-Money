@@ -145,6 +145,13 @@ struct GroupExpenseDetailView: View {
                             store.push(.editGroupExpense(expense.id))
                         }
                         RowDivider()
+                        // Rent, Wi-Fi, the maid: added again on its day each month with the same split (R4).
+                        let template = store.repeatTemplate(of: expense)
+                        ToggleRow(label: "Repeat monthly",
+                                  subtitle: template.map { "Added on the \(Planner.ordinalDay($0.day)) of every month, split the same way" }
+                                      ?? "Add it again on the \(Planner.ordinalDay(expense.day)) of every month, split the same way",
+                                  isOn: Binding(get: { template?.repeatMonthly == true }, set: { store.setExpenseRepeats(expense.id, $0) }))
+                        RowDivider()
                         ActionRow(label: "Record a refund", color: Theme.ink) {
                             store.sheet = .refund(expense.id)
                         }

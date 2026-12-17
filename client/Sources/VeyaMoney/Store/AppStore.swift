@@ -864,7 +864,7 @@ final class AppStore {
 
     /// Keeps the Logger row for a group expense matching it: your share, how you paid, whether it counts.
     /// The Logger only holds this month, so older expenses only affect the group.
-    private func syncTxn(for expense: GroupExpense, source: String) {
+    func syncTxn(for expense: GroupExpense, source: String) {
         let mine = expense.splits["me"] ?? 0
         let iPaid = (expense.paidAmounts["me"] ?? 0) > 0
         let myMethod = expense.payments.first { $0.person == "me" }?.method ?? expense.method
