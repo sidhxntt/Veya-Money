@@ -1,8 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
-import { badRequest } from '../lib/errors.js';
-import { body, query } from '../lib/validate.js';
+import { body, MAX_PAISE, query } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
 import { ENTITIES, entityNames, type Entity } from '../services/records.js';
 
@@ -41,20 +40,38 @@ const change = z.object({
   baseVersion: z.number().int().min(1).optional(),
 });
 
+/** Why a record's data was turned down, in a few words the app can show ("total: an amount above ₹10 crore"). */
+function reasonFor(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return 'not valid';
+  const field = issue.path.join('.') || 'data';
+  if (issue.code === 'too_big' && typeof issue.maximum !== 'undefined' && Number(issue.maximum) === MAX_PAISE) {
+    return `${field}: an amount above ₹10 crore`;
+  }
+  return `${field}: ${issue.message}`;
+}
+
 /**
  * Push: up to 500 changes, applied in order in one transaction. Without baseVersion the last write
  * wins; with it, a change made elsewhere comes back as a conflict holding the server's copy.
+ * A record whose data isn't valid is skipped and listed in `rejected` with the reason; the rest are
+ * applied (one bad payment mustn't throw away every other change sent with it).
  */
 syncRouter.post('/push', async (req, res) => {
-  const { changes } = body(req, z.object({ changes: z.array(change).min(1).max(500) }));
+  const { changes: sent } = body(req, z.object({ changes: z.array(change).min(1).max(500) }));
   const userId = me(req);
 
   // Check every payload before writing anything.
-  changes.forEach((c, i) => {
-    if (c.op === 'delete') return;
-    if (!c.data) throw badRequest(`changes[${i}]: data is required for upsert`);
+  const rejected: { entity: string; id: string; reason: string }[] = [];
+  const changes = sent.filter((c) => {
+    if (c.op === 'delete') return true;
+    if (!c.data) {
+      rejected.push({ entity: c.entity, id: c.id, reason: 'data is required for upsert' });
+      return false;
+    }
     const ok = ENTITIES[c.entity].safeParse(c.data);
-    if (!ok.success) throw badRequest(`changes[${i}] (${c.entity}) is not valid`, ok.error.flatten());
+    if (!ok.success) rejected.push({ entity: c.entity, id: c.id, reason: reasonFor(ok.error) });
+    return ok.success;
   });
 
   const key = (c: { entity: string; id: string }) => `${c.entity}/${c.id}`;
@@ -63,7 +80,7 @@ syncRouter.post('/push', async (req, res) => {
   let toApply: typeof changes = [];
 
   // One read for the versions it checks, one write for the whole batch (not a round trip per change).
-  await prisma.$transaction(async (tx) => {
+  if (changes.length > 0) await prisma.$transaction(async (tx) => {
     const checked = changes.filter((c) => c.baseVersion !== undefined);
     const current = checked.length === 0 ? [] : await tx.$queryRaw<{ entity: string; id: string; data: unknown; deleted: boolean; version: number }[]>`
       SELECT r.entity, r.id, r.data, r.deleted, r.version FROM records r
@@ -101,5 +118,5 @@ syncRouter.post('/push', async (req, res) => {
   });
 
   const applied = toApply.map((c) => ({ entity: c.entity, id: c.id, version: versions.get(key(c))! }));
-  res.json({ applied, conflicts });
+  res.json({ applied, conflicts, rejected });
 });

@@ -12,7 +12,10 @@ export function parse<T extends ZodTypeAny>(schema: T, value: unknown): z.infer<
 export const body = <T extends ZodTypeAny>(req: Request, schema: T) => parse(schema, req.body);
 export const query = <T extends ZodTypeAny>(req: Request, schema: T) => parse(schema, req.query);
 
-/** Whole paise, never floats. Up to ₹1,00,00,00,000 per amount. */
-export const paise = z.number().int().nonnegative().max(10_000_000_000);
+/** The most one amount can be: ₹10,00,00,000 (₹10 crore), in paise. The app holds back anything above it. */
+export const MAX_PAISE = 10_000_000_000;
+
+/** Whole paise, never floats. Up to ₹10 crore per amount (`MAX_PAISE`). */
+export const paise = z.number().int().nonnegative().max(MAX_PAISE);
 export const uuid = z.string().uuid();
 export const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');

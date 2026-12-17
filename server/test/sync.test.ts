@@ -51,17 +51,30 @@ describe('sync', () => {
     expect(after.body.changes[0]).toMatchObject({ id: 'gone', deleted: true });
   });
 
-  it('rejects the whole batch if any change is invalid', async () => {
+  it('skips an invalid change, applies the rest, and says which and why (edge case C12)', async () => {
     const s = await signIn();
     const res = await api().post('/v1/sync/push').set(s.auth).send({
       changes: [
         { entity: 'bill', id: 'ok', op: 'upsert', data: bill() },
         { entity: 'bill', id: 'bad', op: 'upsert', data: { name: 'x', amount: 12.5, due: 40 } },
+        // ₹10 crore and one paisa: above the limit.
+        { entity: 'txn', id: 'huge', op: 'upsert', data: { total: 10_000_000_001, kind: 'expense' } },
+        { entity: 'txn', id: 'empty', op: 'upsert' },
+        { entity: 'txn', id: 'fine', op: 'upsert', data: { total: 10_000_000_000, kind: 'expense' } },
       ],
-    });
-    expect(res.status).toBe(400);
+    }).expect(200);
+    expect(res.body.applied.map((a: { id: string }) => a.id).sort()).toEqual(['fine', 'ok']);
+    expect(res.body.rejected.map((r: { id: string }) => r.id).sort()).toEqual(['bad', 'empty', 'huge']);
+    expect(res.body.rejected.find((r: { id: string }) => r.id === 'huge').reason).toBe('total: an amount above ₹10 crore');
     const pulled = await api().get('/v1/sync/pull?since=0').set(s.auth);
-    expect(pulled.body.changes).toHaveLength(0);
+    expect(pulled.body.changes.map((c: { id: string }) => c.id).sort()).toEqual(['fine', 'ok']);
+
+    // Every change invalid: nothing written, and still an answer the app can read.
+    const none = await api().post('/v1/sync/push').set(s.auth).send({
+      changes: [{ entity: 'txn', id: 'huge', op: 'upsert', data: { total: 20_000_000_000, kind: 'expense' } }],
+    }).expect(200);
+    expect(none.body).toMatchObject({ applied: [], conflicts: [] });
+    expect(none.body.rejected).toHaveLength(1);
   });
 
   it('replays the first response for a repeated Idempotency-Key', async () => {

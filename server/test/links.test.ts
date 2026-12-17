@@ -46,8 +46,12 @@ describe('extras', () => {
     const s = await signIn();
     await api().post('/v1/sync/push').set(s.auth)
       .send({ changes: [{ entity: 'invest', id: 'me', op: 'upsert', data: { picks: { income: 1, drop: 2 } } }] }).expect(200);
-    await api().post('/v1/sync/push').set(s.auth)
-      .send({ changes: [{ entity: 'invest', id: 'me', op: 'upsert', data: { picks: { income: 'lots' } } }] }).expect(400);
+    // Not valid: skipped and listed as rejected, and the stored answers stay.
+    const bad = await api().post('/v1/sync/push').set(s.auth)
+      .send({ changes: [{ entity: 'invest', id: 'me', op: 'upsert', data: { picks: { income: 'lots' } } }] }).expect(200);
+    expect(bad.body.rejected).toMatchObject([{ entity: 'invest', id: 'me' }]);
+    const pulled = await api().get('/v1/sync/pull?since=0').set(s.auth).expect(200);
+    expect(pulled.body.changes.find((c: { entity: string }) => c.entity === 'invest').data.picks).toEqual({ income: 1, drop: 2 });
   });
 
   it('queues a test push in development', async () => {
