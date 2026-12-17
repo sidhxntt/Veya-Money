@@ -11,7 +11,7 @@ export const shortcutGuides = z.string()
       return z.NEVER;
     }
   })
-  .pipe(z.partialRecord(z.enum(['smsRs', 'smsINR', 'smsAccount', 'email', 'screenshot']), z.strictObject({
+  .pipe(z.partialRecord(z.enum(['smsRs', 'smsINR', 'smsAccount', 'smsRupee', 'email', 'screenshot']), z.strictObject({
     link: z.string().regex(/^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}$/, 'An iCloud shortcut link').nullable().optional(),
     maxIOS: z.number().int().min(18).max(99).optional(),
     note: z.string().max(240).optional(),

@@ -10,7 +10,7 @@ import UIKit
 ///
 /// Bank SMS is the only way payments log themselves. Every payment sends one, whichever app or card paid.
 enum SetupGuide: String, CaseIterable, Identifiable {
-    case smsRs, smsINR, smsAccount
+    case smsRs, smsINR, smsAccount, smsRupee
 
     var id: String { rawValue }
 
@@ -20,6 +20,8 @@ enum SetupGuide: String, CaseIterable, Identifiable {
         case .smsRs: return "Rs"
         case .smsINR: return "INR"
         case .smsAccount: return "A/c"
+        // Alerts written with the sign and "Acct" have none of the other three words.
+        case .smsRupee: return "\u{20B9}"
         }
     }
 
@@ -32,6 +34,7 @@ enum SetupGuide: String, CaseIterable, Identifiable {
         case .smsRs: return .smsRs
         case .smsINR: return .smsINR
         case .smsAccount: return .smsAccount
+        case .smsRupee: return .smsRupee
         }
     }
 

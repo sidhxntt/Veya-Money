@@ -145,6 +145,30 @@ struct SenderTests {
         #expect(old.txns.count == 2)
     }
 
+    /// A8: an alert written with the rupee sign and "Acct" has none of the other three words; the fourth
+    /// automation catches it, and it's a payment.
+    @Test func a8RupeeSignHasItsOwnAutomation() {
+        let sms = "\u{20B9}450.00 spent on your Acct ending 0937 at SWIGGY on 02-12-26 -Axis Bank"
+        #expect(CaptureLog.smsChannels(in: sms) == [.smsRupee])
+        #expect(AlertParser.parse(sms)?.amount == 450)
+        #expect(SetupGuide.allCases.map(\.word) == ["Rs", "INR", "A/c", "\u{20B9}"])
+        #expect(SetupGuide.smsRupee.channel == .smsRupee)
+        #expect(AutoLogState.Way.sms.delivered([CaptureLog.Channel.smsRupee.rawValue]))
+    }
+
+    /// A9: one SMS handed over by two or three automations is counted for the server once; the same words
+    /// again after ten minutes are a new SMS.
+    @Test func a9EachSMSIsCountedOnce() {
+        var counted: [String: Double] = [:]
+        let hash = Txn.alertHash("Rs.450 debited from A/c XX0937")
+        #expect(CaptureLog.firstTime(hash, counted: &counted, now: 1_000))
+        #expect(!CaptureLog.firstTime(hash, counted: &counted, now: 1_002))
+        #expect(!CaptureLog.firstTime(hash, counted: &counted, now: 1_005))
+        #expect(CaptureLog.firstTime(Txn.alertHash("another"), counted: &counted, now: 1_006))
+        #expect(CaptureLog.firstTime(hash, counted: &counted, now: 1_000 + 601))
+        #expect(counted.count == 2)
+    }
+
     /// SMS an older version queued (no sender) still read after the update.
     @Test func a10QueuedBeforeTheUpdateStillReads() throws {
         let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","received":787000000,"kind":{"alert":{"text":"Rs 450 debited","fromEmail":false}}}"#

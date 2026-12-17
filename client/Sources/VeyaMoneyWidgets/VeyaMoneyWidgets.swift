@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -148,5 +149,20 @@ struct QuickAddWidget: Widget {
 struct VeyaMoneyWidgetsBundle: WidgetBundle {
     var body: some Widget {
         QuickAddWidget()
+        LogPaymentControl()
+    }
+}
+
+/// One tap from Control Center, the Lock Screen or the Action button to the Add screen: for the small UPI
+/// payments banks no longer send an SMS for (from January 2027, ₹500 or less at HDFC and ICICI).
+struct LogPaymentControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "in.veyastudio.veyamoney.log-payment") {
+            ControlWidgetButton(action: OpenURLIntent(URL(string: "veyamoney://add")!)) {
+                Label("Log a payment", systemImage: "indianrupeesign")
+            }
+        }
+        .displayName("Log a payment")
+        .description("Opens Veya Money's Add screen.")
     }
 }

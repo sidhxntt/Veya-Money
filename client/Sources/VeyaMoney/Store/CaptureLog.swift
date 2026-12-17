@@ -11,16 +11,19 @@ final class CaptureLog {
     static let shared = CaptureLog()
 
     enum Channel: String, CaseIterable {
-        /// The three Message automations Settings asks for: an SMS containing "Rs", "INR" or "A/c".
-        case smsRs, smsINR, smsAccount
+        /// The four Message automations Settings asks for: an SMS containing "Rs", "INR", "A/c" or "₹".
+        case smsRs, smsINR, smsAccount, smsRupee
 
         /// The SMS triggers.
-        static let sms: [Channel] = [.smsRs, .smsINR, .smsAccount]
+        static let sms: [Channel] = [.smsRs, .smsINR, .smsAccount, .smsRupee]
     }
 
     private static let key = "captureSeen"
     private static let lastKey = "captureLast"
     private static let unsentKey = "captureUnsent"
+    /// Messages counted lately (fingerprint → when), so one SMS that two or three automations hand over is
+    /// counted once.
+    private static let countedKey = "captureCounted"
     /// The "gone quiet" notification, on this iPhone only (Settings › Notifications), like the automations.
     static let nudgeKey = "notifyCaptureQuiet"
     private(set) var seen = Set(UserDefaults.standard.stringArray(forKey: CaptureLog.key) ?? [])
@@ -63,15 +66,30 @@ final class CaptureLog {
     /// through, and an iOS update that hands over an empty message shouldn't count as working. Notes when,
     /// moves the "gone quiet" nudge a full wait on, and counts it for the server (only the way and the iOS
     /// version), sent without ever renewing the session from the background.
-    func arrived(_ way: AutoLogState.Way, now: Date = .now) async {
+    func arrived(_ way: AutoLogState.Way, message: String? = nil, now: Date = .now) async {
         last[way.key] = now.timeIntervalSince1970
         UserDefaults.standard.set(last, forKey: Self.lastKey)
-        var unsent = UserDefaults.standard.dictionary(forKey: Self.unsentKey) as? [String: Int] ?? [:]
-        unsent[way.key, default: 0] += 1
-        UserDefaults.standard.set(unsent, forKey: Self.unsentKey)
+        var counted = UserDefaults.standard.dictionary(forKey: Self.countedKey) as? [String: Double] ?? [:]
+        let first = message.map { Self.firstTime(Txn.alertHash($0), counted: &counted, now: now.timeIntervalSince1970) } ?? true
+        UserDefaults.standard.set(counted, forKey: Self.countedKey)
+        if first {
+            var unsent = UserDefaults.standard.dictionary(forKey: Self.unsentKey) as? [String: Int] ?? [:]
+            unsent[way.key, default: 0] += 1
+            UserDefaults.standard.set(unsent, forKey: Self.unsentKey)
+        }
         await scheduleNudge(way, settings: AppStore.shared.settings, now: now)
         // Not awaited: the automation shouldn't wait on the network. What doesn't get through goes next launch.
         Task { await flush(renewing: false) }
+    }
+
+    /// Whether this message is counted for the first time: the same SMS caught by the "Rs", "INR" and "A/c"
+    /// automations arrives two or three times within seconds, and would inflate the server's count. Keeps
+    /// what it has seen for ten minutes.
+    nonisolated static func firstTime(_ hash: String, counted: inout [String: Double], now: Double) -> Bool {
+        counted = counted.filter { now - $0.value < 600 }
+        guard counted[hash] == nil else { return false }
+        counted[hash] = now
+        return true
     }
 
     /// When it last logged something this way, if it ever has on this iPhone.
@@ -162,6 +180,7 @@ final class CaptureLog {
         }
         if lower.range(of: #"\binr"#, options: .regularExpression) != nil { out.append(.smsINR) }
         if lower.contains("a/c") { out.append(.smsAccount) }
+        if text.contains("\u{20B9}") { out.append(.smsRupee) }
         return out
     }
 }

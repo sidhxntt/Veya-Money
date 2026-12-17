@@ -171,7 +171,7 @@ struct LogBankAlertIntent: AppIntent {
         let result = await Capture.log(.alert(text: message, fromEmail: false, sender: sender))
         // Only what it could read keeps "gone quiet" away (an OTP doesn't; nor does an empty message). After
         // logging: the settings are loaded by then, and the session is fresh for sending the count.
-        if unlocked { await CaptureLog.shared.arrived(.sms) }
+        if unlocked { await CaptureLog.shared.arrived(.sms, message: message) }
         return .result(value: result)
     }
 }

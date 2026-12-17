@@ -208,7 +208,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.top, 26)
                     .padding(.trailing, 26)
-                // One chip for each of the three words its automations watch for.
+                // One chip for each of the four words its automations watch for.
                 HStack(spacing: 8) {
                     ForEach(SetupGuide.allCases) { guide in
                         wordChip(guide.word, on: s.smsCapture && seen.contains(guide.channel.rawValue))
@@ -512,10 +512,11 @@ struct AutoLoggingSettingsView: View {
     private func shortcutsCard(_ s: AppSettings) -> some View {
         // Lit once something has actually come through that way on this iPhone (the app can't see Shortcuts).
         let rows: [(guide: SetupGuide, label: String)] = [
-            // Three broad words, in nearly every bank alert however it's worded; what isn't a payment is ignored.
+            // Four broad words, in nearly every bank alert however it's worded; what isn't a payment is ignored.
             (.smsRs, "SMS with \u{201C}Rs\u{201D}"),
             (.smsINR, "SMS with \u{201C}INR\u{201D}"),
             (.smsAccount, "SMS with \u{201C}A/c\u{201D}"),
+            (.smsRupee, "SMS with \u{201C}\u{20B9}\u{201D}"),
         ]
         let working = rows.filter { $0.guide.isOn(s) && $0.guide.status == .working }.count
         return FormCard(title: "Shortcuts") {
@@ -549,7 +550,7 @@ struct AutoLoggingSettingsView: View {
                 guideRow(row.guide, label: row.label)
             }
             RowDivider()
-            NoteRow(text: "Banks word amounts differently, so it takes three SMS automations: one each for \u{201C}Rs\u{201D}, \u{201C}INR\u{201D} and \u{201C}A/c\u{201D}. Between them they catch nearly every bank alert. Tap one to set it up, step by step.")
+            NoteRow(text: "Banks word amounts differently, so it takes four SMS automations: one each for \u{201C}Rs\u{201D}, \u{201C}INR\u{201D}, \u{201C}A/c\u{201D} and \u{201C}\u{20B9}\u{201D}. Between them they catch nearly every bank alert. Tap one to set it up, step by step.")
                 .padding(.top, 6)
             NoteRow(text: "OTPs, offers and chats are ignored. If an alert still doesn\u{2019}t show up, add one more automation with a word from it, like \u{20B9}.")
             NoteRow(text: "Bank only alerts in its app or on WhatsApp? Turn on SMS alerts with your bank: iOS doesn\u{2019}t let apps read other apps\u{2019} notifications.")
@@ -1263,7 +1264,7 @@ private let legalUpdated = "2 December 2026"
 struct HelpView: View {
     var body: some View {
         LegalScreen(title: "Help", updated: legalUpdated, sections: [
-            ("Bank SMS", "Tap Set up (Live, once it works) at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself, even with the app closed. Make three Message automations, for messages containing Rs, INR and A/c: between them they catch alerts that say sent, paid, debited, credited, spent, charged, deducted, withdrawn or transferred. Anything that isn\u{2019}t a payment is ignored. Choose Run Immediately, and turn off Notify When Run so nothing shows on your lock screen."),
+            ("Bank SMS", "Tap Set up (Live, once it works) at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself, even with the app closed. Make four Message automations, for messages containing Rs, INR, A/c and \u{20B9}: between them they catch alerts that say sent, paid, debited, credited, spent, charged, deducted, withdrawn or transferred. Anything that isn\u{2019}t a payment is ignored. Choose Run Immediately, and turn off Notify When Run so nothing shows on your lock screen."),
             ("An alert didn\u{2019}t show up", "Check its automation is set to Run Immediately and that you\u{2019}re signed in. An alert that arrives while you\u{2019}re signed out is kept on your iPhone and logged once you sign in. If your bank only alerts in its app or on WhatsApp, turn on SMS alerts with your bank: iOS doesn\u{2019}t let apps read other apps\u{2019} notifications."),
             ("Receipts and screenshots", "Log a payment by hand and tap Photo to fill it in from a UPI screenshot or a bill, or Scan bill to use the camera. You can also copy a bank SMS and paste it in To review."),
             ("A payment looks wrong", "Open it to change the name, the amount or the category. Anything Veya Money wasn't sure about waits in To review, and Rules can sort payments like it for you next time."),
