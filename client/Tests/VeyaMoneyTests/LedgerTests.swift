@@ -59,12 +59,14 @@ struct LedgerTests {
         #expect(store.totalSpend == 0)
     }
 
+    /// Through CRED, which takes rent and its store too: asked, until a card's "payment received" pairs with it
+    /// (`docs/edge-cases.md`, I9; `Batch4Tests`).
     @Test func h3CardBillThroughCRED() {
         let store = makeStore()
         store.ingest(debit(18_500, "Cred", "Rs 18,500 debited from A/c XX0937 to VPA cred.club@axisb on 02-12-26. Ref 6331. -SBI") {
             $0.counterparty = "cred.club@axisb"
         }, source: "SBI SMS")
-        #expect(store.txns.first?.notSpending == true)
+        #expect(store.txns.first?.reviewAsk == .cardApp)
         #expect(store.totalSpend == 0)
     }
 

@@ -50,6 +50,11 @@ final class AppStore {
     var reminded: Set<String> = []
     /// "Looks recurring" suggestions you said no to, by merchant.
     var dismissedRecurring: Set<String> = []
+    /// Wallets, FASTags and prepaid cards whose top-ups count as spending (their own payments then don't), by
+    /// `ParsedAlert.wallet` name. The rest: a top-up moves your money, and what's paid from it is the spending.
+    var walletsSpentOnTopUp: Set<String> = []
+    /// Account digits you said aren't yours when asked ("Is ••5555 yours?"), so it isn't asked again.
+    var notOwnDigits: Set<String> = []
     /// Hashes of alerts whose rows you deleted, and when, so the same alert pasted or sent again doesn't bring
     /// them back. Kept on this iPhone and synced with your settings, so another iPhone doesn't log it again.
     var deletedAlerts = AppStore.savedDeletedAlerts()
@@ -111,6 +116,8 @@ final class AppStore {
         memberSince = nil
         reminded = []
         dismissedRecurring = []
+        walletsSpentOnTopUp = []
+        notOwnDigits = []
         // They sync with the account now: the next one to sign in brings its own.
         keepDeletedAlerts([:])
         planner = PlannerState()
@@ -708,7 +715,9 @@ final class AppStore {
     }
 
     func keepPersonal(_ id: String, quiet: Bool = false) {
-        updateTxn(id) { $0.status = .logged; $0.share = $0.total; $0.doubtful = nil }
+        // Asked "Is ••5555 yours?" and kept as a payment: not asked about those digits again.
+        if let t = txn(id), t.reviewAsk == .ownAccount, let digits = t.otherDigits { notOwnDigits.insert(digits) }
+        updateTxn(id) { $0.status = .logged; $0.share = $0.total; $0.doubtful = nil; $0.ask = nil }
         if !quiet { showToast("Logged as personal") }
     }
 

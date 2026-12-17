@@ -532,6 +532,8 @@ final class SyncEngine {
         store.refill(\.accountDigits, extras.accounts)
         store.refill(\.reminded, extras.reminded)
         store.refill(\.dismissedRecurring, extras.dismissedRecurring)
+        store.refill(\.walletsSpentOnTopUp, Set(extras.walletsSpentOnTopUp ?? []))
+        store.refill(\.notOwnDigits, Set(extras.notOwnDigits ?? []))
         store.keepDeletedAlerts(store.deletedAlerts.merging(extras.deletedAlerts ?? [:]) { max($0, $1) })
 
         var planner = PlannerState()
@@ -773,6 +775,7 @@ final class SyncEngine {
             _ = store.txns; _ = store.bills; _ = store.subscriptions; _ = store.budgets; _ = store.lent; _ = store.goals
             _ = store.rules; _ = store.recurring; _ = store.balances; _ = store.cashAtMonthStart; _ = store.settings
             _ = store.planner; _ = store.accountIncluded; _ = store.accountDigits; _ = store.reminded; _ = store.dismissedRecurring
+            _ = store.walletsSpentOnTopUp; _ = store.notOwnDigits
             _ = store.aiKept; _ = store.deletedAlerts
         } onChange: { [weak self] in
             // Right away (this runs just before the change), so a records snapshot taken earlier reads as old.
@@ -1007,6 +1010,8 @@ final class SyncEngine {
         extras.cashAtMonthStart = store.cashAtMonthStart
         extras.reminded = store.reminded
         extras.dismissedRecurring = store.dismissedRecurring
+        extras.walletsSpentOnTopUp = store.walletsSpentOnTopUp.isEmpty ? nil : store.walletsSpentOnTopUp.sorted()
+        extras.notOwnDigits = store.notOwnDigits.isEmpty ? nil : store.notOwnDigits.sorted()
         extras.groupOrder = store.groupOrder
         extras.deletedAlerts = store.deletedAlerts.isEmpty ? nil : store.deletedAlerts
         // One flat object: the server's push worker reads notifyBills / notifyGroups straight off it.
