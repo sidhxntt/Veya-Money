@@ -709,6 +709,7 @@ private struct InsightsTab: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 topPlacesCard(expenses)
+                AskWrenCard(topic: whereTopic(expenses, total: total))
             }
 
             Group {
@@ -717,6 +718,7 @@ private struct InsightsTab: View {
                 paidVsUsedCard(expenses)
                 shareRadarCard(expenses)
                 participationCard(expenses)
+                if let topic = fairTopic(expenses) { AskWrenCard(topic: topic) }
             }
 
             Group {
@@ -728,6 +730,7 @@ private struct InsightsTab: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 biggestCard(expenses)
+                AskWrenCard(topic: mySideTopic(expenses, myShare: myShare, total: total))
             }
 
             Group {
@@ -746,8 +749,69 @@ private struct InsightsTab: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 debtAgeCard()
+                if let topic = settleTopic() { AskWrenCard(topic: topic) }
             }
         }
+    }
+
+    // MARK: Wren on each section
+
+    private func groupFacts(_ expenses: [GroupExpense]) -> String {
+        let total = expenses.reduce(0) { $0 + $1.amount }
+        return "Group \(group.name): \(group.members.count) people, \(expenses.count) expenses, \(store.inrShown(total)) in all."
+    }
+
+    private func whereTopic(_ expenses: [GroupExpense], total: Int) -> WrenTopic {
+        let parts = categorySlices(expenses)
+        let big = expenses.sorted { $0.amount > $1.amount }.prefix(5)
+        let three = big.prefix(3).reduce(0) { $0 + $1.amount }
+        let take: String
+        if expenses.count > 3, total > 0 {
+            take = "The three biggest expenses are \(three * 100 / total)% of everything spent here."
+        } else {
+            take = "\(parts.first?.label ?? "Other") is where most of it went."
+        }
+        let kinds: [String] = parts.map { "\($0.label) \(store.inrShown($0.amount))" }
+        let names: [String] = big.map { "\($0.title) \(store.inrShown($0.amount))" }
+        return WrenTopic(title: "where \(group.name)\u{2019}s money went", take: take, question: "What made this group\u{2019}s spending add up?",
+                         facts: "\(groupFacts(expenses))\nBy category: \(kinds.joined(separator: ", "))\nBiggest: \(names.joined(separator: ", "))")
+    }
+
+    private func fairTopic(_ expenses: [GroupExpense]) -> WrenTopic? {
+        let paid = paidSlices(expenses)
+        let total = paid.reduce(0) { $0 + $1.amount }
+        guard let top = paid.first, total > 0 else { return nil }
+        let part = top.amount * 100 / total
+        let payers: [String] = paid.map { "\($0.label) \(store.inrShown($0.amount))" }
+        let take = paid.count == 1 ? "One person has paid for everything so far."
+            : "One person has covered \(part)% of the bills. An even turn would be \(100 / max(1, group.members.count))%."
+        return WrenTopic(title: "fair share in \(group.name)", take: take, question: "Whose turn is it to pay, and is it fair so far?",
+                         facts: "\(groupFacts(expenses))\nPaid so far: \(payers.joined(separator: ", "))")
+    }
+
+    private func mySideTopic(_ expenses: [GroupExpense], myShare: Int, total: Int) -> WrenTopic {
+        let even = total / max(1, group.members.count)
+        let gap = myShare - even
+        let take = abs(gap) * 20 < max(1, even) ? "Your share is about what an even split would give you."
+            : "Your share is \(store.inr(abs(gap))) \(gap > 0 ? "more" : "less") than an even split."
+        var mine: [Category: Int] = [:]
+        for e in expenses { mine[e.category, default: 0] += e.splits["me"] ?? 0 }
+        let list: [String] = mine.filter { $0.value > 0 }.sorted { $0.value > $1.value }.map { "\($0.key.label) \(store.inrShown($0.value))" }
+        let shares = "Your share \(store.inrShown(myShare)), an even split \(store.inrShown(even))."
+        return WrenTopic(title: "your side of \(group.name)", take: take, question: "What did I spend the most on here?",
+                         facts: "\(groupFacts(expenses))\n\(shares)\nYour share by category: \(list.joined(separator: ", "))")
+    }
+
+    private func settleTopic() -> WrenTopic? {
+        let debts = store.debts(group.id)
+        guard !debts.isEmpty else { return nil }
+        let net = store.myNet(group.id)
+        var take: String = debts.count == 1 ? "One payment would settle everyone." : "\(debts.count) payments would settle everyone."
+        if net > 0 { take += " You\u{2019}d get back \(store.inr(net))." }
+        if net < 0 { take += " You\u{2019}d pay \(store.inr(-net))." }
+        let moves: [String] = debts.map { "\(store.name($0.from)) pays \(store.name($0.to)) \(store.inrShown($0.amount))" }
+        return WrenTopic(title: "settling up in \(group.name)", take: take, question: "What\u{2019}s the simplest way to settle this group?",
+                         facts: "Who pays whom in \(group.name): \(moves.joined(separator: ", "))")
     }
 
     // MARK: Trip mode page
@@ -1863,11 +1927,13 @@ private struct GroupSettingsTab: View {
                 memberRow(member, net: nets[member] ?? 0)
                 RowDivider()
             }
-            let addable = store.contacts.filter { !group.members.contains($0.id) }
+            let addable = store.knownPeople.filter { !group.members.contains($0.id) }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Add people").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                Text("Add people you know").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
                 if addable.isEmpty {
-                    Text("All your contacts are in this group.").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    Text("Send the invite link below and they\u{2019}ll join here. Next time, you can add them from this list.")
+                        .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     FlowLayout {
                         ForEach(addable) { person in

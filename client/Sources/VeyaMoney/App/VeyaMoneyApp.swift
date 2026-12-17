@@ -4,10 +4,12 @@ import SwiftUI
 struct VeyaMoneyApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = AppStore.shared
-    /// The opening on a cold launch (LaunchOpening): the whole of it once a version, quick after, none with Reduce Motion.
+    /// The opening on a cold launch (LaunchOpening), the website's; none with Reduce Motion.
     @State private var opening = LaunchOpening.modeForLaunch()
     /// The first screen has settled up to full size as the opening lifts away.
     @State private var settled = false
+    /// The opening lands on the sign-in screen's own glass chain, so that screen stays put under it.
+    private let overHome = UserDefaults.standard.bool(forKey: onboardingDoneKey)
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -29,6 +31,7 @@ struct VeyaMoneyApp: App {
                         await AppConfig.shared.load()
                         await SyncEngine.shared.refresh(ifStale: true)
                         await CaptureLog.shared.flush()
+                        await MoneyMagazine.shared.refresh()
                         // A new day: the next 40 days of bill reminders move on with it.
                         await Notifications.shared.scheduleBillReminders()
                     } }
@@ -48,21 +51,20 @@ struct VeyaMoneyApp: App {
                 }
                 .overlay { AppLockCover().animation(.easeOut(duration: 0.2), value: AppLock.shared.locked) }
                 // The opening lifts away and the first screen settles up to full size under it.
-                .scaleEffect(settled || opening == .none ? 1 : 0.965)
+                .scaleEffect(settled || opening == .none || !overHome ? 1 : 0.965)
                 .overlay {
                     if opening != .none {
                         LaunchOpening(
-                            mode: opening,
-                            onReveal: { withAnimation(.spring(response: 0.9, dampingFraction: 0.86)) { settled = true } },
+                            overHome: overHome,
+                            onReveal: {
+                                withAnimation(.spring(response: 0.9, dampingFraction: 0.86)) { settled = true }
+                                // Face ID asks once the opening has lifted, not over it.
+                                Task { await AppLock.shared.unlock() }
+                            },
                             onFinish: { opening = .none })
                     }
                 }
-                // Face ID asks once the opening has lifted, not over it.
-                .task {
-                    let wait = LaunchOpening.revealAfter(opening)
-                    if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-                    await AppLock.shared.unlock()
-                }
+                .task { if opening == .none { await AppLock.shared.unlock() } }
         }
     }
 }

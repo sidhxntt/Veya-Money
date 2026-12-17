@@ -43,7 +43,9 @@ final class SyncEngine {
     @ObservationIgnored private var saveAgain = false
     @ObservationIgnored private var warned = false
     /// The store holds a loaded account (so its changes can be saved, even while a reload runs).
-    @ObservationIgnored private var loaded = false
+    private(set) var loaded = false
+    /// The last load failed because there's no connection, rather than because the server said no.
+    private(set) var lostConnection = false
     /// Records the server has that this version can't read ("settings/me"). Never saved over.
     @ObservationIgnored private var unreadable: Set<String> = []
     /// The version of each record ("entity/id") and group expense the server last told us about, sent with a
@@ -67,6 +69,8 @@ final class SyncEngine {
     /// The rest of the last load, kept with the caches for the offline copy (`OfflineCache`).
     @ObservationIgnored private var meCache: JSON?
     @ObservationIgnored private var groupSummaries: [JSON] = []
+    /// Everyone with the app you've ever been in a group with (`/v1/people`).
+    @ObservationIgnored private var peopleCache: [JSON] = []
     /// Personal changes not sent before the app last closed ("entity/id" → the change to push).
     @ObservationIgnored private var pendingOverlay: [String: JSON] = [:]
 
@@ -98,17 +102,17 @@ final class SyncEngine {
         phase = .loading
         let started = ContinuousClock.now
         Log.sync.debug("Loading the account")
+        // What this iPhone saved last time is on screen straight away; the server's answer refills it in a moment.
+        var onCopy = false
+        if !loaded, (try? await load(sendFirst: false, copyOnly: true)) == true {
+            onCopy = true
+            Log.sync.debug("Opened on this iPhone's copy in \(Log.ms(since: started), privacy: .public) ms")
+            watch()
+        }
         do {
-            if try await load(sendFirst: sendFirst) {
-                Log.sync.notice("Server unreachable: opened on this iPhone's copy (\(Log.ms(since: started), privacy: .public) ms)")
-                // Opened on this iPhone's copy: usable, with changes queued until the server is back.
-                phase = .failed("You\u{2019}re offline. This is what was saved on this iPhone; changes go up when you\u{2019}re back.")
-                AppLock.shared.follow(store.settings.faceID)
-                watch()
-                await logQueued()
-                return
-            }
+            try await load(sendFirst: sendFirst)
             phase = .ready
+            lostConnection = false
             lastLoad = Date()
             Log.sync.info("Loaded in \(Log.ms(since: started), privacy: .public) ms: \(self.recordCache.count, privacy: .public) records, \(self.groupCache.count, privacy: .public) groups")
             AppLock.shared.follow(store.settings.faceID)
@@ -124,7 +128,16 @@ final class SyncEngine {
             Log.sync.notice("The server ended the session: signing out")
             store.logOut()
             store.showToast("You were signed out. Sign in again.")
+        } catch where onCopy && error is URLError {
+            Log.sync.notice("Server unreachable: staying on this iPhone's copy (\(Self.summary(error), privacy: .public))")
+            // Usable, with changes queued until the server is back.
+            lostConnection = true
+            phase = .failed("This is what was saved on this iPhone. Changes go up when you\u{2019}re back online.")
+            AppLock.shared.follow(store.settings.faceID)
+            store.runRecurring(quiet: true)
+            await logQueued()
         } catch {
+            lostConnection = error is URLError
             Log.sync.error("Load failed after \(Log.ms(since: started), privacy: .public) ms: \(Self.summary(error), privacy: .public)")
             if let error = error as? APIError, Diagnostics.worthReporting(status: error.status) {
                 Diagnostics.report(area: "sync", phase: "load", status: error.status, requestID: error.requestID)
@@ -299,6 +312,7 @@ final class SyncEngine {
         recordCache = [:]
         groupCache = [:]
         meCache = nil
+        peopleCache = []
         groupSummaries = []
         pendingOverlay = [:]
         OfflineCache.clear()
@@ -325,7 +339,14 @@ final class SyncEngine {
 
     static func describe(_ error: Error) -> String {
         if let error = error as? APIError { return error.message }
-        if (error as? URLError) != nil { return "Can't reach the server. Is the backend running?" }
+        if let error = error as? URLError {
+            switch error.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
+                return "You\u{2019}re not connected to the internet. Check your Wi-Fi or mobile data, then try again."
+            default:
+                return "Couldn\u{2019}t connect. Check your internet, then try again."
+            }
+        }
         return error.localizedDescription
     }
 
@@ -333,9 +354,10 @@ final class SyncEngine {
 
     /// `sendFirst` sends what the server hasn't got before the store is refilled. It's off for the reload
     /// after the server turned a change down, which is there to put back the server's copy.
-    /// Returns true when the server couldn't be reached and the store was filled from this iPhone's copy.
+    /// `copyOnly`: fills the store from this iPhone's copy without asking the server; throws when there's none.
+    /// Returns true when the store was filled from that copy.
     @discardableResult
-    private func load(sendFirst: Bool = true) async throws -> Bool {
+    private func load(sendFirst: Bool = true, copyOnly: Bool = false) async throws -> Bool {
         while saving { try await Task.sleep(for: .milliseconds(100)) }
         if !loaded, recordCache.isEmpty, let userID = api.userID, let saved = OfflineCache.read(userID: userID) {
             restoreOfflineCopy(saved)
@@ -345,9 +367,20 @@ final class SyncEngine {
         var records: [JSON] = []
         var groupRows: [(summary: JSON, changes: JSON)] = []
         do {
+            if copyOnly { throw URLError(.notConnectedToInternet) }
             meReply = try await api.send("GET", "/v1/me")
-            // Changes made offline before the app last closed go up before anything is pulled.
-            if !pendingOverlay.isEmpty { try await pushPending() }
+            // Changes made offline before the app last closed go up before anything is pulled. Once the store is
+            // open on the copy it holds them too (marked unsent), along with anything changed since: save that.
+            if !pendingOverlay.isEmpty {
+                if loaded {
+                    while saving { try await Task.sleep(for: .milliseconds(100)) }
+                    await save()
+                    if offline { throw URLError(.networkConnectionLost) }
+                    pendingOverlay = [:]
+                } else {
+                    try await pushPending()
+                }
+            }
             records = try await pullRecords()
             let groupList = try await api.send("GET", "/v1/groups")
             groupSummaries = groupList["groups"] as? [JSON] ?? []
@@ -355,6 +388,8 @@ final class SyncEngine {
             let ids = groupSummaries.compactMap { $0["id"] as? String }
             var since: JSON = [:]
             for id in ids { since[id] = groupCache[id]?.cursor ?? 0 }
+            // Only for suggestions: a server without it, or a miss, keeps what was there.
+            if let reply = try? await api.send("GET", "/v1/people") { peopleCache = reply["people"] as? [JSON] ?? peopleCache }
             let changes = ids.isEmpty ? [:] : try await api.send("POST", "/v1/groups/changes", ["since": since])["groups"] as? [String: JSON] ?? [:]
             for summary in groupSummaries {
                 guard let id = summary["id"] as? String, let reply = changes[id] else { continue }
@@ -364,7 +399,7 @@ final class SyncEngine {
             groupCache = groupCache.filter { listed.contains($0.key) }
             meCache = meReply
         } catch where !loaded && error is URLError && meCache != nil {
-            // Can't reach the server at launch: open on the copy kept on this iPhone.
+            // Launching: open on the copy kept on this iPhone.
             meReply = meCache ?? [:]
             var merged = recordCache
             let now = ISO8601DateFormatter().string(from: Date())
@@ -397,17 +432,23 @@ final class SyncEngine {
         let monthOf = { (text: Any?) in (text as? String).flatMap(Self.serverDate).map(DayCalendar.index(of:)) }
 
         // Personal records, by entity.
-        var byEntity: [String: [(id: String, data: Any)]] = [:]
+        var byEntity: [String: [(id: String, data: Any, savedIn: Int?)]] = [:]
         for change in records where (change["deleted"] as? Bool) != true {
             guard let entity = change["entity"] as? String, let id = change["id"] as? String, let data = change["data"] else { continue }
-            byEntity[entity, default: []].append((id, MonthStamp.age(Paise.fromServer(data), savedIn: monthOf(change["updatedAt"]))))
+            let savedIn = monthOf(change["updatedAt"])
+            byEntity[entity, default: []].append((id, MonthStamp.age(Paise.fromServer(data), savedIn: savedIn), savedIn))
         }
-        func list<T: Decodable>(_ entity: String, _ type: T.Type) -> [T] {
+        /// `roll` starts a row over when it's from an earlier month (`MonthRoll`), or leaves it out.
+        func list<T: Decodable>(_ entity: String, _ type: T.Type, roll: (@MainActor (T, Int) -> T?)? = nil) -> [T] {
             let rows = (byEntity[entity] ?? []).sorted {
                 (($0.data as? JSON)?["_order"] as? Int ?? .max, $0.id) < (($1.data as? JSON)?["_order"] as? Int ?? .max, $1.id)
             }
             return rows.compactMap { row in
-                do { return try Wire.decode(type, from: row.data) } catch {
+                do {
+                    let item = try Wire.decode(type, from: row.data)
+                    guard let roll else { return item }
+                    return roll(item, MonthRoll.passed(row.data, savedIn: row.savedIn))
+                } catch {
                     Log.sync.error("Skipped \(entity, privacy: .public)/\(row.id, privacy: .public): unreadable (\(String(describing: error), privacy: .private))")
                     return nil
                 }
@@ -450,12 +491,12 @@ final class SyncEngine {
         let txns = list("txn", Txn.self)
         let twins = Self.twins(in: txns)
         store.refill(\.txns, txns.filter { !twins.contains($0.id) }.sorted { ($0.monthsAgo, -$0.sortKey) < ($1.monthsAgo, -$1.sortKey) })
-        store.refill(\.bills, list("bill", Bill.self))
-        store.refill(\.subscriptions, list("subscription", Subscription.self))
+        store.refill(\.bills, list("bill", Bill.self) { MonthRoll.bill($0, passed: $1) })
+        store.refill(\.subscriptions, list("subscription", Subscription.self) { MonthRoll.subscription($0, passed: $1) })
         store.refill(\.lent, list("lent", LentItem.self))
         store.refill(\.goals, list("goal", Goal.self))
         store.refill(\.rules, list("rule", Rule.self))
-        store.refill(\.recurring, list("recurring", Recurring.self))
+        store.refill(\.recurring, list("recurring", Recurring.self) { MonthRoll.recurring($0, passed: $1) })
         var budgets: [Category: Int] = [:]
         for row in byEntity["budget"] ?? [] {
             guard let data = row.data as? JSON, let category = (data["category"] as? String).flatMap(Category.init(rawValue:)) else { continue }
@@ -463,7 +504,8 @@ final class SyncEngine {
         }
         store.refill(\.budgets, budgets)
         store.refill(\.balances, extras.allBalances)
-        store.refill(\.cashAtMonthStart, extras.cashAtMonthStart)
+        let cashFrom = byEntity["settings"]?.first { $0.id == "me" }.map { MonthRoll.passed($0.data, savedIn: $0.savedIn) } ?? 0
+        store.refill(\.cashAtMonthStart, store.cashCarriedOver(extras.cashAtMonthStart, months: cashFrom))
         store.refill(\.accountIncluded, extras.allIncluded)
         store.refill(\.accountDigits, extras.accounts)
         store.refill(\.reminded, extras.reminded)
@@ -471,9 +513,9 @@ final class SyncEngine {
         store.keepDeletedAlerts(store.deletedAlerts.merging(extras.deletedAlerts ?? [:]) { max($0, $1) })
 
         var planner = PlannerState()
-        planner.incomes = list("income", Income.self)
-        planner.emis = list("emi", EMI.self)
-        planner.savings = list("savings", SavingsEntry.self)
+        planner.incomes = list("income", Income.self) { MonthRoll.income($0, passed: $1) }
+        planner.emis = list("emi", EMI.self) { MonthRoll.emi($0, passed: $1) }
+        planner.savings = list("savings", SavingsEntry.self) { MonthRoll.saving($0, passed: $1) }
         store.refill(\.aiKept, list("kept", KeptAnswer.self).map(\.message))
         if single("plan") != nil { singleton("plan", PlanDoc(planner)).apply(to: &planner) }
         store.planner = planner
@@ -483,35 +525,48 @@ final class SyncEngine {
         var expenses: [GroupExpense] = []
         var settlements: [Settlement] = []
         memberIDs = [:]
+        // Who each account is here, so the same friend is one person in every group: whoever this iPhone already has
+        // for them, else the contact they were added as (one of yours first), else the account itself.
+        var contactFor: [String: String] = [:]
+        for person in people.values.sorted(by: { $0.id < $1.id }) where person.id != "me" {
+            if let user = person.accountID, contactFor[user] == nil { contactFor[user] = person.id }
+        }
+        let settled = Set(contactFor.keys)
+        for member in groupRows.flatMap({ $0.changes["members"] as? [JSON] ?? [] }) {
+            guard let user = member["userId"] as? String, !settled.contains(user),
+                  let contact = (member["extra"] as? JSON)?["personId"] as? String, contact != "me" else { continue }
+            let rank = { (id: String) -> (Int, String) in (people[id] == nil ? 1 : 0, id) }
+            if let now = contactFor[user], rank(now) <= rank(contact) { continue }
+            contactFor[user] = contact
+        }
         for (summary, changes) in groupRows {
             guard let row = changes["group"] as? JSON, let groupID = row["id"] as? String, (row["deleted"] as? Bool) != true else { continue }
             let myMemberID = summary["myMemberId"] as? String
-            var personFor: [String: String] = [:]   // member id → person id
+            let shared = SharedPeople(members: changes["members"] as? [JSON] ?? [], myMemberID: myMemberID, myUserID: api.userID,
+                                      kittyID: store.kittyID(groupID), known: contactFor)
+            memberIDs[groupID] = shared.memberFor
             var current: [String] = []
-            for member in changes["members"] as? [JSON] ?? [] {
-                guard let memberID = member["id"] as? String else { continue }
+            for member in shared.rows {
+                guard let memberID = member["id"] as? String, let personID = shared.personFor[memberID] else { continue }
                 let role = member["role"] as? String ?? "member"
-                let extra = (member["extra"]).flatMap { try? Wire.decode(MemberExtra.self, from: $0) } ?? MemberExtra()
-                let personID: String
-                if memberID == myMemberID {
-                    personID = "me"
-                } else if role == "kitty" {
-                    personID = store.kittyID(groupID)
+                // Kept by an older version, which knew them by their row in this group.
+                if personID != memberID { people[memberID] = nil }
+                if role == "kitty" {
                     people[personID] = Person(id: personID, name: "Kitty", initials: "₹", upi: "", isGuest: true)
-                } else {
-                    personID = extra.personId ?? memberID
-                    if people[personID] == nil {
-                        let name = member["name"] as? String ?? "Someone"
-                        people[personID] = Person(id: personID, name: name, initials: extra.initials ?? Self.initials(name),
-                                                  upi: member["upi"] as? String ?? "", gender: extra.gender ?? .unspecified,
-                                                  isGuest: role == "guest")
-                    }
+                } else if people[personID] == nil {
+                    let extra = (member["extra"]).flatMap { try? Wire.decode(MemberExtra.self, from: $0) } ?? MemberExtra()
+                    let name = member["name"] as? String ?? "Someone"
+                    people[personID] = Person(id: personID, name: name, initials: extra.initials ?? Self.initials(name),
+                                              upi: member["upi"] as? String ?? "", gender: extra.gender ?? .unspecified,
+                                              isGuest: role == "guest")
                 }
-                personFor[memberID] = personID
-                memberIDs[groupID, default: [:]][personID] = memberID
+                if let user = member["userId"] as? String, personID != "me", role != "kitty" {
+                    people[personID]?.accountID = user
+                    people[personID]?.isGuest = false
+                }
                 if member["leftAt"] is NSNull, role != "guest", role != "kitty" { current.append(personID) }
             }
-            let extra = (row["extra"]).flatMap { try? Wire.decode(GroupExtra.self, from: $0) } ?? GroupExtra()
+            let extra = shared.groupExtra(row)
             let ordered = extra.memberOrder.filter(current.contains) + current.filter { !extra.memberOrder.contains($0) }
             let members = ["me"] + ordered.filter { $0 != "me" }
             groups[groupID] = FinGroup(
@@ -524,16 +579,23 @@ final class SyncEngine {
 
             for e in changes["expenses"] as? [JSON] ?? [] where (e["deleted"] as? Bool) != true {
                 guard let id = e["id"] as? String else { continue }
-                if let expense = Self.expense(e, id: id, groupID: groupID, person: { personFor[$0] ?? $0 }) { expenses.append(expense) }
+                expenses.append(shared.expense(e, id: id, groupID: groupID))
             }
             for s in changes["settlements"] as? [JSON] ?? [] where (s["deleted"] as? Bool) != true {
                 guard let id = s["id"] as? String, let from = s["fromMember"] as? String, let to = s["toMember"] as? String else { continue }
                 let extra = (s["extra"]).flatMap { try? Wire.decode(SettlementExtra.self, from: MonthStamp.age($0, savedIn: monthOf(s["createdAt"]))) }
                     ?? SettlementExtra()
-                settlements.append(Settlement(id: id, groupID: groupID, from: personFor[from] ?? from, to: personFor[to] ?? to,
+                settlements.append(Settlement(id: id, groupID: groupID, from: shared.personFor[from] ?? from, to: shared.personFor[to] ?? to,
                                               amount: Paise.rupees(s["amount"]), day: extra.day, monthsAgo: extra.monthsAgo,
                                               kind: extra.kind, note: s["note"] as? String ?? ""))
             }
+        }
+        // Everyone else you've been in a group with, even one that's gone: for the People list and new groups.
+        for known in peopleCache {
+            guard let user = known["userId"] as? String, let name = known["name"] as? String else { continue }
+            let id = contactFor[user] ?? user
+            if people[id] == nil { people[id] = Person(id: id, name: name, initials: Self.initials(name), upi: "") }
+            people[id]?.accountID = user
         }
         store.refill(\.people, people)
         store.refill(\.groups, groups)
@@ -554,7 +616,7 @@ final class SyncEngine {
         sentMe = Wire.fingerprint(meDoc())
         sentGroups = groupWires().mapValues(Self.fingerprints)
         loaded = true
-        if !twins.isEmpty { scheduleSave() }
+        if !twins.isEmpty, !fromCopy { scheduleSave() }
         if fromCopy {
             // What hadn't gone up before the app closed still has to: mark it unsent.
             for key in pendingOverlay.keys { sentRecords[key] = Data() }
@@ -562,7 +624,8 @@ final class SyncEngine {
             keepOfflineCopy()
         }
         if store.chat.isEmpty { store.resetChat() }  // a reload keeps the conversation
-        store.runRecurring(quiet: true)
+        // Not on the copy: another phone may have logged this month's already.
+        if !fromCopy { store.runRecurring(quiet: true) }
         return fromCopy
     }
 
@@ -591,7 +654,7 @@ final class SyncEngine {
         }
         OfflineCache.write([
             "me": meCache ?? [:], "records": recordCache, "cursor": recordCursor, "groupSummaries": groupSummaries,
-            "groups": groups, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0, "pending": pending,
+            "people": peopleCache, "groups": groups, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0, "pending": pending,
         ], userID: userID)
     }
 
@@ -600,6 +663,7 @@ final class SyncEngine {
         recordCache = saved["records"] as? [String: JSON] ?? [:]
         recordCursor = saved["cursor"] as? Int ?? 0
         groupSummaries = saved["groupSummaries"] as? [JSON] ?? []
+        peopleCache = saved["people"] as? [JSON] ?? []
         pendingOverlay = saved["pending"] as? [String: JSON] ?? [:]
         let pulled = saved["fullPullAt"] as? Double ?? 0
         fullPullAt = pulled > 0 ? Date(timeIntervalSince1970: pulled) : nil
@@ -668,41 +732,6 @@ final class SyncEngine {
         return Self.changes(cache)
     }
 
-    private static func expense(_ e: JSON, id: String, groupID: String, person: (String) -> String) -> GroupExpense? {
-        let extra = (e["extra"]).flatMap { try? Wire.decode(ExpenseExtra.self, from: $0) } ?? ExpenseExtra()
-        var splits: [String: Int] = [:]
-        for s in e["splits"] as? [JSON] ?? [] {
-            guard let member = s["memberId"] as? String else { continue }
-            splits[person(member)] = Paise.rupees(s["amount"])
-        }
-        let payers = (e["payers"] as? [JSON] ?? []).compactMap { p -> (String, Int)? in
-            guard let member = p["memberId"] as? String else { return nil }
-            return (person(member), Paise.rupees(p["amount"]))
-        }
-        let date = DayCalendar.parse(e["spentOn"] as? String ?? "")
-        let items = (e["items"] as? [JSON] ?? []).map { item -> JSON in
-            var item = item
-            item["price"] = Paise.rupees(item["price"])
-            return item
-        }
-        var expense = GroupExpense(
-            id: id, groupID: groupID, title: e["title"] as? String ?? "", amount: Paise.rupees(e["amount"]),
-            paidBy: extra.paidBy ?? payers.max { $0.1 < $1.1 }?.0 ?? "me", splits: splits, day: date.day,
-            category: (e["category"] as? String).flatMap(Category.init(rawValue:)) ?? .other, monthsAgo: date.monthsAgo)
-        expense.note = e["note"] as? String ?? ""
-        expense.method = e["method"] as? String
-        expense.payments = extra.payments.map { var p = $0; p.amount /= 100; return p }
-        expense.items = (try? Wire.decode([ExpenseItem].self, from: items)) ?? []
-        expense.extras = extra.extras / 100
-        expense.discount = extra.discount / 100
-        expense.currency = extra.currency
-        expense.foreignAmount = extra.foreignAmount
-        expense.reimbursed = extra.reimbursed
-        expense.refunded = extra.refunded / 100
-        expense.receiptKey = e["receiptKey"] as? String
-        return expense
-    }
-
     // MARK: - Watch
 
     /// Re-arms on every change, so it hears each one; saves are debounced.
@@ -749,7 +778,8 @@ final class SyncEngine {
         guard api.isSignedIn else { return false }
         // A load under way refills the store: wait for it, so the payment lands in what it loads.
         for _ in 0..<150 where phase == .loading { try? await Task.sleep(for: .milliseconds(100)) }
-        if !loaded, phase != .loading { await start() }
+        // Still open from last month: load again first, so this payment counts for (and ticks off) this month.
+        if !loaded || DayCalendar.anchor != DayCalendar.index(of: Date()), phase != .loading { await start() }
         return loaded
     }
 
@@ -873,7 +903,7 @@ final class SyncEngine {
     private func personalRecords() -> [String: (entity: String, id: String, data: Any)] {
         var out: [String: (entity: String, id: String, data: Any)] = [:]
         func put(_ entity: String, _ id: String, _ object: Any, order: Int? = nil) {
-            var data = MonthStamp.stamp(Paise.toServer(object))
+            var data = MonthRoll.stamp(MonthStamp.stamp(Paise.toServer(object)), entity: entity)
             if let order, var dict = data as? JSON { dict["_order"] = order; data = dict }
             out["\(entity)/\(id)"] = (entity, id, data)
         }
@@ -1213,13 +1243,16 @@ final class SyncEngine {
                     "extra": Wire.object(MemberExtra(personId: personID, initials: person?.initials, gender: person?.gender)),
                 ]
                 if let upi = person?.mainUPI, !upi.isEmpty { row["upi"] = upi }
+                // With their account, the server adds them straight away; without one they join from the invite link.
+                if let account = person?.accountID { row["userId"] = account }
                 members[personID] = row
             }
 
             var expenseRows: [String: JSON] = [:]
             for e in expenses {
                 var extra = ExpenseExtra()
-                extra.paidBy = e.paidBy
+                // With one payer, the payer row says it (and says it right on versions before `who`).
+                extra.paidBy = e.payments.isEmpty ? nil : e.paidBy
                 extra.payments = e.payments.map { var p = $0; p.amount = Paise.from(rupees: p.amount); return p }
                 extra.extras = Paise.from(rupees: e.extras)
                 extra.discount = Paise.from(rupees: e.discount)
@@ -1264,7 +1297,7 @@ final class SyncEngine {
                 let fingerprint = Wire.fingerprint(wire.group)
                 if fingerprint != sent.group {
                     do {
-                        try await write("PATCH", "/v1/groups/\(groupID)", wire.group)
+                        try await write("PATCH", "/v1/groups/\(groupID)", SharedPeople.outgoing(group: wire.group, members: memberIDs[groupID] ?? [:]))
                         sent.group = fingerprint
                     } catch { failures += fail("group \(groupID)", error) }
                 }
@@ -1275,7 +1308,7 @@ final class SyncEngine {
                 var body = wire.group
                 body["id"] = groupID
                 body["myMemberId"] = mine
-                body["myExtra"] = Wire.object(MemberExtra(personId: "me"))
+                body["myExtra"] = Wire.object(MemberExtra(creator: true))
                 body["members"] = wire.members.map { personID, row -> JSON in
                     var row = row
                     let id = memberIDs[groupID]?[personID] ?? UUID().uuidString.lowercased()
@@ -1283,6 +1316,7 @@ final class SyncEngine {
                     row["id"] = id
                     return row
                 }
+                body = SharedPeople.outgoing(group: body, members: ids)
                 do {
                     try await write("POST", "/v1/groups", body)
                     memberIDs[groupID] = ids
@@ -1314,8 +1348,9 @@ final class SyncEngine {
                     var body = row
                     body["id"] = memberID
                     do {
-                        try await write("POST", "/v1/groups/\(groupID)/members", body)
-                        memberIDs[groupID, default: [:]][personID] = memberID
+                        let reply = try await write("POST", "/v1/groups/\(groupID)/members", body)
+                        // Already in (they opened the link meanwhile): the row they have.
+                        memberIDs[groupID, default: [:]][personID] = (reply["member"] as? JSON)?["id"] as? String ?? memberID
                         sent.members[personID] = fingerprint
                     } catch { failures += fail("add member \(personID)", error) }
                 }
@@ -1325,7 +1360,7 @@ final class SyncEngine {
             for (id, row) in wire.expenses.sorted(by: { $0.key < $1.key }) {
                 let fingerprint = Wire.fingerprint(row)
                 guard sent.expenses[id] != fingerprint else { continue }
-                guard var body = resolve(row, in: groupID) else { failures += 1; continue }
+                guard var body = SharedPeople.outgoing(row, members: memberIDs[groupID] ?? [:]) else { failures += 1; continue }
                 do {
                     let reply: JSON
                     if sent.expenses[id] == nil {
@@ -1404,20 +1439,6 @@ final class SyncEngine {
             memberIDs[groupID] = nil
         }
         return failures
-    }
-
-    /// Swaps app person ids for this group's member row ids in an expense.
-    private func resolve(_ row: JSON, in groupID: String) -> JSON? {
-        var body = row
-        for key in ["payers", "splits"] {
-            var flows: [JSON] = []
-            for flow in row[key] as? [JSON] ?? [] {
-                guard let person = flow["person"] as? String, let member = memberIDs[groupID]?[person] else { return nil }
-                flows.append(["memberId": member, "amount": flow["amount"] ?? 0])
-            }
-            body[key] = flows
-        }
-        return body
     }
 
     /// Counts a failed write. Lost on the way (offline, server down): it goes again with the next save.

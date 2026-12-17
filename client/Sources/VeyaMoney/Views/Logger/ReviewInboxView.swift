@@ -6,7 +6,7 @@ import SwiftUI
 /// reading line passes over, over a frost of the category's colour. Drag the card right for the first
 /// answer (Personal, Paid me back, It's income) or left for the other (Split, It's a refund, Not income):
 /// it tilts with your hand, the key it is heading for lights up, and past the line it flies off while
-/// the next card rises out of the stack. The keys on the card do the same. The eye shows what it came
+/// the next card rises out of the stack. Drag it up to ignore it: it goes without being logged. The keys on the card do the same. The eye shows what it came
 /// from: the receipt, or the bank's message.
 struct ReviewInboxView: View {
     @Environment(AppStore.self) private var store
@@ -219,6 +219,8 @@ private struct ReviewDeck: View {
     private static let cardW: CGFloat = 264
     private static let cardH: CGFloat = 304
     private static let line: CGFloat = 80
+    /// How far up lets go of a card.
+    private static let upLine: CGFloat = 96
     private static let rise = Animation.timingCurve(0.3, 1.4, 0.5, 1, duration: 0.56)
 
     private static let chipFill = Color(red: 0.125, green: 0.157, blue: 0.188).opacity(0.78)
@@ -278,7 +280,7 @@ private struct ReviewDeck: View {
 
                 if let top = items.first {
                     let picks = choices(top)
-                    Text("Drag right for \(picks.right.title.lowercased()), left for \(picks.left.title.lowercased())")
+                    Text("Drag right for \(picks.right.title.lowercased()), left for \(picks.left.title.lowercased()), up to ignore")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Till.ink2)
                         .lineLimit(1)
@@ -372,6 +374,16 @@ private struct ReviewDeck: View {
         }
     }
 
+    /// Dragged up: nothing is logged, and the same alert doesn't bring it back.
+    private func ignore(_ item: ReviewItem) -> ReviewChoice {
+        ReviewChoice(word: "Ignore", title: "Ignored", symbol: "xmark") {
+            switch item {
+            case .credit(let credit): store.rejectIncome(credit.id)
+            case .payment(let txn): store.ignoreReview(txn.id)
+            }
+        }
+    }
+
     // MARK: A card in the stack
 
     /// Where each place in the stack sits: lower, smaller, and the fourth one hidden, ready to rise.
@@ -383,8 +395,22 @@ private struct ReviewDeck: View {
         let step = Self.steps[min(pos, 3)]
         let left = top ? Double(max(0, min(1, -dx / Self.line))) : 0
         let right = top ? Double(max(0, min(1, dx / Self.line))) : 0
+        let up = top && dy < 0 && -dy > abs(dx) ? Double(min(1, -dy / Self.upLine)) : 0
         let picks = choices(item)
         return face(item, pos: pos, left: left, right: right)
+            // What letting go now would do, as it's carried up.
+            .overlay {
+                Label("Ignore", systemImage: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Till.ground)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(Capsule().fill(Color.white))
+                    .scaleEffect(0.85 + 0.15 * up)
+                    .opacity(up)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .scaleEffect(step.s, anchor: .bottom)
             .offset(y: step.y)
             .opacity(step.o)
@@ -396,6 +422,7 @@ private struct ReviewDeck: View {
             .accessibilityLabel(spoken(item))
             .accessibilityAction(named: picks.right.title) { decide(1, item) }
             .accessibilityAction(named: picks.left.title) { decide(-1, item) }
+            .accessibilityAction(named: "Ignore") { decide(0, item, using: ignore(item)) }
             .accessibilityHidden(!top)
     }
 
@@ -639,14 +666,21 @@ private struct ReviewDeck: View {
             .onChanged { value in
                 guard !busy else { return }
                 dragging = true
-                dx = value.translation.width
-                dy = value.translation.height * 0.28
+                let width = value.translation.width, height = value.translation.height
+                // Mostly up: it follows the hand up (to ignore it). Otherwise it keeps to the sides.
+                let up = height < 0 && -height > abs(width)
+                withAnimation(.interactiveSpring(response: 0.18)) {
+                    dx = up ? width * 0.35 : width
+                    dy = up ? height : height * 0.28
+                }
             }
             .onEnded { value in
                 guard dragging else { return }
                 dragging = false
-                let vx = value.velocity.width / 1000
-                if abs(dx) > Self.line || (abs(vx) > 0.5 && abs(dx) > 22) {
+                let vx = value.velocity.width / 1000, vy = value.velocity.height / 1000
+                if dy < 0, -dy > abs(dx), -dy > Self.upLine || (vy < -0.6 && -dy > 30) {
+                    decide(0, item, using: ignore(item))
+                } else if abs(dx) > Self.line || (abs(vx) > 0.5 && abs(dx) > 22) {
                     decide(dx > 0 ? 1 : -1, item)
                 } else {
                     withAnimation(reduced ? .easeOut(duration: 0.2) : Self.rise) { dx = 0; dy = 0 }
@@ -654,12 +688,12 @@ private struct ReviewDeck: View {
             }
     }
 
-    /// The top card leaves (1 for the first answer, −1 for the other) and the stack moves up one.
+    /// The top card leaves (1 for the first answer, −1 for the other, 0 up and away) and the stack moves up one.
     private func decide(_ way: CGFloat, _ item: ReviewItem, using pick: ReviewChoice? = nil) {
         guard !busy else { return }
         let picks = choices(item)
         let choice = pick ?? (way > 0 ? picks.right : picks.left)
-        Blip.shared.play(way > 0 ? [.init(f: 660, d: 0.05), .init(f: 990, d: 0.06, at: 0.07)]
+        Blip.shared.play(way == 0 ? [.init(f: 420, to: 760, d: 0.05, g: 0.035, wave: .triangle)] : way > 0 ? [.init(f: 660, d: 0.05), .init(f: 990, d: 0.06, at: 0.07)]
                                  : [.init(f: 300, to: 170, d: 0.06, g: 0.035, wave: .triangle)])
         thrown += 1
         guard choice.leaves else {
@@ -684,9 +718,9 @@ private struct ReviewDeck: View {
             withAnimation(.easeOut(duration: 0.2)) { ghostFade = 0 }
         } else {
             withAnimation(.timingCurve(0.32, 0.72, 0.3, 1, duration: 0.47)) {
-                ghostX = way * 330
-                ghostY = -22
-                ghostR = Double(way) * 17
+                ghostX = way == 0 ? ghostX : way * 330
+                ghostY = way == 0 ? -420 : -22
+                ghostR = way == 0 ? 0 : Double(way) * 17
             }
             withAnimation(.easeOut(duration: 0.3).delay(0.13)) { ghostFade = 0 }
         }
@@ -754,7 +788,7 @@ private struct ReviewDeck: View {
                     }
                     .shadow(color: Self.lineShadow, radius: 8, y: 1)
                     Text(empty ? "Payments the app catches on its own wait here for a yes or no."
-                         : "Each one is on Home now, where you can still change it.")
+                         : "What you kept is on Home now, where you can still change it.")
                         .font(.system(size: 12.5, weight: .light))
                         .foregroundStyle(.white.opacity(0.72))
                         .lineSpacing(3)
@@ -930,7 +964,7 @@ struct SplitWithGroupSheet: View {
 
 // MARK: - Log from an alert or a screenshot
 
-/// Paste a copied bank SMS or alert email, or pick a payment screenshot, and it's read and logged.
+/// Paste a copied bank SMS, or pick a payment screenshot, and it's read and logged.
 private struct CaptureRow: View {
     @Environment(AppStore.self) private var store
     @State private var item: PhotosPickerItem?
@@ -942,14 +976,14 @@ private struct CaptureRow: View {
                 if let text = UIPasteboard.general.string, !text.isEmpty {
                     store.logAlert(text, via: .paste)
                 } else {
-                    store.showToast("Copy a bank SMS or alert email first")
+                    store.showToast("Copy a bank SMS first")
                 }
             } label: {
                 CapturePill(title: "Paste an alert", symbol: "doc.on.clipboard")
             }
             .buttonStyle(.plain)
             PhotosPicker(selection: $item, matching: .screenshots) {
-                CapturePill(title: reading ? "Reading…" : "Screenshot", symbol: "photo")
+                CapturePill(title: reading ? "Reading…" : "Screenshot", symbol: "photo", busy: reading)
             }
             .buttonStyle(.plain)
             .disabled(reading)
@@ -958,11 +992,13 @@ private struct CaptureRow: View {
             guard let picked else { return }
             reading = true
             Task {
-                let data = try? await picked.loadTransferable(type: Data.self)
+                let data = await PhotoIntake.load(picked)
                 item = nil
                 if let data {
                     let lines = await ScreenshotReader.lines(from: data)
                     store.logScreenshot(lines: lines)
+                } else {
+                    store.showToast(PhotoIntake.failed)
                 }
                 reading = false
             }
@@ -973,10 +1009,15 @@ private struct CaptureRow: View {
 private struct CapturePill: View {
     let title: String
     let symbol: String
+    var busy = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+            if busy {
+                ProgressView().controlSize(.small).tint(Till.ink)
+            } else {
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+            }
             Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
         }
         .foregroundStyle(Till.ink)

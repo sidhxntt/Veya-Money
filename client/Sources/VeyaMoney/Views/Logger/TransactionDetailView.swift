@@ -73,7 +73,7 @@ struct TransactionDetailView: View {
                         }
                         RowDivider()
                     }
-                    InfoRow(label: "Source", value: txn.source)
+                    InfoRow(label: "Source", value: txn.sourceLabel)
                     RowDivider()
                     InfoRow(label: "When", value: "\(store.dayLabel(txn.day, monthsAgo: txn.monthsAgo)), \(store.timeLabel(txn.minute))")
                     if let emi = store.emiLabel(txn) {

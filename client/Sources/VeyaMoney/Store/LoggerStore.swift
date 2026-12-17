@@ -76,16 +76,7 @@ extension AppStore {
 
     /// Cash in your wallet: what you started the month with, plus ATM withdrawals and cash received,
     /// minus everything paid in cash and paid into the bank.
-    var cashInHand: Int {
-        var cash = cashAtMonthStart
-        for t in txns where t.monthsAgo == 0 && t.status == .logged {
-            if t.kind == .atm { cash += t.total }
-            if t.kind == .income && t.source == "Cash" { cash += t.total }
-            if t.kind == .expense && t.source == "Cash" { cash -= t.total }
-            if t.kind == .transfer && t.cashDeposit == true { cash -= t.total }
-        }
-        return max(0, cash)
-    }
+    var cashInHand: Int { max(0, cashAtMonthStart + cashFlow(monthsAgo: 0)) }
 
     /// "EMI · 6 to go" for a row that paid one of the money plan's EMIs.
     func emiLabel(_ t: Txn) -> String? {
@@ -119,12 +110,12 @@ extension AppStore {
 
     // MARK: - Automatic capture
 
-    /// Logs a bank SMS or alert email you copied.
+    /// Logs a bank alert you copied.
     func logClipboardAlert() {
         if let text = UIPasteboard.general.string, !text.isEmpty {
             logAlert(text, via: .paste)
         } else {
-            showToast("Copy a bank SMS or alert email first")
+            showToast("Copy a bank SMS first")
         }
     }
 
@@ -134,7 +125,6 @@ extension AppStore {
     func logAlert(_ text: String, via channel: AlertChannel, received: Date? = nil) -> String {
         switch channel {
         case .sms where !settings.smsCapture: return "Bank SMS logging is turned off in Veya Money."
-        case .email where !settings.emailCapture: return "Email logging is turned off in Veya Money."
         default: break
         }
         guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits) else {
@@ -151,14 +141,12 @@ extension AppStore {
         return ingest(alert, source: source, channel: channel, received: received)
     }
 
-    /// Text read from a payment screenshot.
+    /// Text read from a payment screenshot you picked.
     @discardableResult
     func logScreenshot(lines: [String], received: Date? = nil) -> String {
-        guard settings.screenshotCapture else { return "Screenshot logging is turned off in Veya Money." }
         guard let alert = AlertParser.parseScreenshot(lines) else {
             return Ledger.screenshotProblem(lines) ?? "Couldn't find a payment in that screenshot."
         }
-        CaptureLog.shared.mark(.screenshot)
         return ingest(alert, source: "Screenshot", received: received)
     }
 
@@ -230,6 +218,7 @@ extension AppStore {
             fillMoneyIn(&t, alert, thisMonth: thisMonth)
         }
         txns.insert(t, at: 0)
+        if Ledger.channel(of: source) == .sms { AlertPrints.remember(t.id, alert.raw) }
 
         if alert.isInvestment, alert.direction == .debit, t.notSpending {
             let linked = recordSaving(t.id, sweep: alert.raw.lowercased().contains("sweep"))
@@ -399,6 +388,10 @@ extension AppStore {
             t.kind = .received
             t.status = .logged
             t.title = "Borrowed from \(lent[index].name)"
+        } else if AlertParser.matches(AlertParser.creditOnCard, alert.raw.lowercased()) {
+            // A shop's money back on a credit card, without the word "refund". Nothing that lands on one is income.
+            t.kind = .refund
+            t.category = originalPurchase(for: alert, day: dayNumber(t))?.category ?? MerchantNames.category(for: alert.name) ?? .shopping
         } else {
             t.kind = .income
             let dividend = alert.raw.lowercased().contains("dividend")
@@ -502,6 +495,19 @@ extension AppStore {
                 return abs((dayNumber(t) - day) * 1440 + t.minute - when.minute) <= 90
             }
             return abs(dayNumber(t) - day) <= 1
+        }) {
+            return seen
+        }
+
+        // The same payment told twice by SMS, in different words (the bank and the UPI app, or the biller's thank-you).
+        // A card bill or a transfer has two real sides, which `pairOtherSide` puts together.
+        let new = AlertPrint(alert.raw)
+        let oneSided = !alert.isCardBill && !alert.isSelfTransfer && !alert.isWalletLoad && !Ledger.paysCardApp(alert)
+        if via == .sms, oneSided, let seen = txns.first(where: { t in
+            guard t.fromAlert, t.total == alert.amount, t.kind.isMoneyIn == moneyIn, Ledger.channel(of: t.source) == .sms,
+                  t.kind != .transfer, t.excludeReason != Ledger.cardBillReason, let print = AlertPrints.of(t) else { return false }
+            let apart = abs((dayNumber(t) - day) * 1440 + t.minute - when.minute)
+            return print.samePayment(as: new, minutesApart: apart, namesFit: Ledger.compatible(t.title, alert.name))
         }) {
             return seen
         }
@@ -923,6 +929,16 @@ extension AppStore {
 
     // MARK: - Links from widgets and Siri
 
+    /// A link from a notification. A tap can be what opened the app: wait for the account, so a group it points at
+    /// is there to open.
+    func open(_ url: URL) {
+        guard !SyncEngine.shared.loaded, SyncEngine.shared.isSignedIn else { return handle(url) }
+        Task { @MainActor in
+            for _ in 0..<50 where !SyncEngine.shared.loaded { try? await Task.sleep(for: .milliseconds(100)) }
+            self.handle(url)
+        }
+    }
+
     /// veyamoney://add, income, review, months, week (widgets and Siri); veyamoney://invite/CODE and
     /// https://<invite domain>/invite/CODE (group invites); veyamoney://group/ID, bills and autologging (notifications).
     func handle(_ url: URL) {
@@ -1082,15 +1098,17 @@ enum Ledger {
         alert.instrument == .creditCard || alert.raw.lowercased().contains("credit card")
     }
 
-    /// Paying CRED Club, which only takes card bill payments.
+    /// Paying CRED Club: a card bill, unless the alert names another kind (CRED takes electricity and the rest too).
     static func paysCardApp(_ alert: ParsedAlert) -> Bool {
         alert.direction == .debit && alert.counterparty.lowercased().contains("cred.club")
+            && !AlertParser.matches(AlertParser.billerWords, alert.raw.lowercased())
     }
 
     /// The card's side of a card bill ("payment received, thank you") rather than the bank's debit.
     static func isCardSide(_ alert: ParsedAlert) -> Bool {
         let lower = alert.raw.lowercased()
-        return alert.direction == .credit || (lower.contains("received") && !lower.contains("debited"))
+        return alert.direction == .credit
+            || ((lower.contains("received") || AlertParser.matches(AlertParser.creditOnCard, lower)) && !lower.contains("debited"))
     }
 
     /// Letters-only words of a name, lowercased.

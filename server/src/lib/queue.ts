@@ -15,7 +15,7 @@ export interface PushJob {
   topic?: 'Groups' | 'Bills';
 }
 
-export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup' } as const;
+export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup', magazine: 'magazine' } as const;
 
 export const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: null }) : null;
 const pushQueue = redis ? new Queue<PushJob>(QUEUES.push, { connection: redis }) : null;

@@ -15,6 +15,9 @@ const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCD
 /** A bill due on the 31st falls on the 30th in a 30-day month. */
 const fallsOn = (dueDay: number, date: { y: number; m: number; d: number }) => Math.min(dueDay, daysIn(date.y, date.m)) === date.d;
 
+/** "2026-12" for a date. */
+const monthOf = (date: { y: number; m: number }) => `${date.y}-${String(date.m + 1).padStart(2, '0')}`;
+
 type Due = { userId: string; id: string; name: string; amount: number; when: 'today' | 'soon' };
 
 /**
@@ -22,6 +25,10 @@ type Due = { userId: string; id: string; name: string; amount: number; when: 'to
  * The app schedules the same reminders on the phone (Notifications.scheduleBillReminders), so the push skips
  * phones that do and have opened lately (worker/push.ts `remindsItself`): it reaches older app versions and
  * phones that haven't opened the app in weeks.
+ *
+ * "Paid" is only true of one month: the record says which (`forMonth`, written by the app's MonthRoll), or for one
+ * from an older app, the month it was last saved in. A bill paid in December still reminds in January, even if
+ * the app hasn't been opened since.
  *
  * Bills and EMIs are read a page at a time (in primary-key order), so memory stays flat however
  * many users there are. `pageSize` is only changed by tests.
@@ -42,8 +49,8 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
   let after = { userId: '00000000-0000-0000-0000-000000000000', entity: '', id: '' };
   for (;;) {
     // A page at a time in primary-key order, after the last row seen (still right if that row is deleted mid-run).
-    const rows = await prisma.$queryRaw<{ userId: string; entity: string; id: string; data: Record<string, unknown> }[]>`
-      SELECT user_id AS "userId", entity, id, data FROM records
+    const rows = await prisma.$queryRaw<{ userId: string; entity: string; id: string; data: Record<string, unknown>; updatedAt: Date }[]>`
+      SELECT user_id AS "userId", entity, id, data, updated_at AS "updatedAt" FROM records
       WHERE entity IN ('bill', 'emi') AND NOT deleted
         AND (CASE WHEN entity = 'bill' THEN data->>'due' ELSE data->>'day' END) = ANY(${[...days]}::text[])
         AND (user_id, entity, id) > (${after.userId}::uuid, ${after.entity}, ${after.id})
@@ -54,9 +61,11 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
       const data = r.data;
       const day = Number(r.entity === 'bill' ? data.due : data.day);
       const paid = r.entity === 'bill' ? data.paid === true : data.paidThisMonth === true;
-      if (!Number.isInteger(day) || paid) continue;
+      if (!Number.isInteger(day)) continue;
       if (r.entity === 'emi' && Number(data.monthsLeft) <= 0) continue;
-      const when = fallsOn(day, today) ? 'today' : fallsOn(day, soon) ? 'soon' : null;
+      const paidFor = !paid ? '' : typeof data.forMonth === 'string' ? data.forMonth : monthOf(istDate(r.updatedAt, 0));
+      const owed = (date: typeof today) => fallsOn(day, date) && paidFor < monthOf(date);
+      const when = owed(today) ? 'today' : owed(soon) ? 'soon' : null;
       if (!when) continue;
       due.push({ userId: r.userId, id: r.id, name: String(data.name ?? 'A bill'), amount: Number(data.amount ?? 0), when });
     }

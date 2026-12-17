@@ -307,6 +307,51 @@ describe('removing members', () => {
   });
 });
 
+describe('people you know', () => {
+  it('adds someone you have shared a group with straight away, and nobody else', async () => {
+    const asha = await signIn(undefined, 'Asha');
+    const bilal = await signIn(undefined, 'Bilal');
+    const stranger = await signIn(undefined, 'Stranger');
+    await api().patch('/v1/me').set(bilal.auth).send({ upi: 'bilal@okaxis' }).expect(200);
+    expect((await api().get('/v1/people').set(asha.auth).expect(200)).body.people).toEqual([]);
+
+    // The first time, by the link.
+    const first = uuid();
+    await api().post('/v1/groups').set(asha.auth).send({ id: first, myMemberId: uuid(), name: 'Flat 302' }).expect(201);
+    const { code } = (await api().post(`/v1/groups/${first}/invites`).set(asha.auth).expect(201)).body as { code: string };
+    await api().post(`/v1/invites/${code}/accept`).set(bilal.auth).send({}).expect(201);
+    expect((await api().get('/v1/people').set(asha.auth).expect(200)).body.people).toEqual([{ userId: bilal.userId, name: 'Bilal' }]);
+    expect((await api().get('/v1/people').set(bilal.auth).expect(200)).body.people).toEqual([{ userId: asha.userId, name: 'Asha' }]);
+
+    // After that, straight in: as their own account, with their own details.
+    const second = uuid();
+    const row = uuid();
+    const made = await api().post('/v1/groups').set(asha.auth)
+      .send({ id: second, myMemberId: uuid(), name: 'Goa', members: [{ id: row, name: 'Billu', upi: 'wrong@upi', userId: bilal.userId }] }).expect(201);
+    expect(made.body.members.find((m: { id: string }) => m.id === row)).toMatchObject({ userId: bilal.userId, name: 'Bilal', upi: 'bilal@okaxis', hasApp: true });
+    await api().get(`/v1/groups/${second}`).set(bilal.auth).expect(200);
+
+    // Someone you've never shared a group with has to open the link themselves.
+    await api().post(`/v1/groups/${second}/members`).set(asha.auth).send({ id: uuid(), name: 'S', userId: stranger.userId }).expect(403);
+    await api().post('/v1/groups').set(asha.auth)
+      .send({ id: uuid(), myMemberId: uuid(), name: 'No', members: [{ id: uuid(), name: 'S', userId: stranger.userId }] }).expect(403);
+    // Already in: the row they have, not a second one.
+    const again = await api().post(`/v1/groups/${second}/members`).set(asha.auth).send({ id: uuid(), name: 'Bilal', userId: bilal.userId }).expect(200);
+    expect(again.body.member.id).toBe(row);
+  });
+
+  it('remembers people after the group is gone', async () => {
+    const asha = await signIn(undefined, 'Asha');
+    const bilal = await signIn(undefined, 'Bilal');
+    const g = uuid();
+    await api().post('/v1/groups').set(asha.auth).send({ id: g, myMemberId: uuid(), name: 'Trip' }).expect(201);
+    const { code } = (await api().post(`/v1/groups/${g}/invites`).set(asha.auth).expect(201)).body as { code: string };
+    await api().post(`/v1/invites/${code}/accept`).set(bilal.auth).send({}).expect(201);
+    await api().delete(`/v1/groups/${g}`).set(asha.auth).expect(200);
+    expect((await api().get('/v1/people').set(asha.auth).expect(200)).body.people).toEqual([{ userId: bilal.userId, name: 'Bilal' }]);
+  });
+});
+
 describe('invite codes', () => {
   it('are 8 characters from the unambiguous alphabet', () => {
     const codes = Array.from({ length: 500 }, inviteCode);

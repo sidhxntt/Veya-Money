@@ -27,7 +27,7 @@
 | Area | What you get |
 |---|---|
 | **Logger** | Every payment this month, with money in, spent and left. Past months get their own pages: where it went, day by day, and where you spent most |
-| **Automatic logging** | Reads Indian bank SMS and email alerts and payment screenshots, cleans up UPI names and guesses the category. Rules can confirm or split a payment for you |
+| **Automatic logging** | Reads Indian bank SMS alerts through a Shortcuts automation, cleans up UPI names and guesses the category. Rules can confirm or split a payment for you |
 | **Quick entry** | A keypad with quick amounts, a bill scan, a screenshot or a pasted alert to fill it in; split a payment across categories or with a group |
 | **Review inbox** | Anything the app wasn't sure about, to sort as spending, income, a refund, someone paying you back or a transfer |
 | **Goals and plans** | Ten money-plan styles (percent split, every rupee a job, envelopes and more), budgets as pots, goals with dates, EMIs, bills and subscriptions, and what's safe to spend |
@@ -35,8 +35,9 @@
 | **Groups** | Shared expenses with equal, exact, percent, share or item-by-item splits, several payers, guests and a group kitty. Trip mode with a budget, simplified debts and settle-ups |
 | **Group insights** | Who paid, who owes whom, where the money went, and a shareable trip wrap |
 | **Settle up** | Pay through your UPI app (GPay, PhonePe, Paytm, BHIM) or show your QR. The app never moves money itself |
-| **Wren** | Answers about your own spending, on the phone first, with harder questions sent to Claude through the backend |
-| **Shortcuts and widgets** | Siri and Shortcuts actions to log a bank alert or a screenshot, and home and lock screen widgets for a quick log |
+| **Wren** | Answers about your own spending, on the phone first, with harder questions sent to Claude through the backend. A line from Wren sits on every insight, and a tap asks about that card |
+| **The Money Edit** | A weekly magazine on how Indians spend, save and invest, written on the backend from trusted Indian sources, every story with its link |
+| **Shortcuts and widgets** | Siri and Shortcuts actions to log a bank alert or an expense, and home and lock screen widgets for a quick log |
 
 ## How it's built
 

@@ -26,9 +26,6 @@ struct OnboardingView: View {
     @State private var upiState: UPIState = .idle
     @State private var upiName: String?
     @State private var upiSkipped = false
-    /// Which amount the sign-in screen's dot board shows.
-    @State private var boardAt = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum UPIState { case idle, verifying, verified, invalid }
 
@@ -63,8 +60,8 @@ struct OnboardingView: View {
 
     // MARK: - Sign in
 
-    /// Sign in, the first screen: the app's black under the glyph smoke, a glass chain arched over a dot
-    /// board travelling through a few amounts, then the words and the two ways in, Apple on the black pill.
+    /// Sign in, the first screen: the app's black under the glyph smoke and the glass chain the launch opening lands
+    /// on, then the words and the two ways in, Apple on the black pill. The words come up after the opening.
     private var signInScreen: some View {
         let ground = Till.ground
         return ZStack(alignment: .top) {
@@ -73,7 +70,7 @@ struct OnboardingView: View {
             }
             .ignoresSafeArea()
 
-            // the glass chain, every payment a link, arched over the dot board
+            // the glass chain, every payment a link, as the website hangs it
             GlassChain()
                 .ignoresSafeArea()
 
@@ -86,17 +83,7 @@ struct OnboardingView: View {
                 }
                 .frame(height: 44)
                 .padding(.top, 6)
-
-                Spacer(minLength: 12)
-
-                DotAmount(accounts: [.init(label: "Logged itself today", text: "₹842"),
-                                     .init(label: "Owed to you", text: "₹2,450"),
-                                     .init(label: "Spent in November", text: "₹37,750")],
-                          index: boardAt, tone: .white, caption: "",
-                          showsGrid: false, showsPips: false, showsCount: false, labelUnder: true)
-                    .allowsHitTesting(false)
-                    // a little lower, clear of the chain arched over it
-                    .offset(y: 32)
+                .openingWords()
 
                 Spacer(minLength: 12)
 
@@ -118,6 +105,7 @@ struct OnboardingView: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 4)
+                .openingWords(0.08)
 
                 VStack(spacing: 12) {
                     Button(action: signInWithApple) {
@@ -176,6 +164,7 @@ struct OnboardingView: View {
                 }
                 .padding(.top, 28)
                 .disabled(signingIn != nil)
+                .openingWords(0.3)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
@@ -189,15 +178,6 @@ struct OnboardingView: View {
             }
         }
         #endif
-        // the board travels through its amounts, one every 3.4 s
-        .task {
-            guard !reduceMotion else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3.4))
-                guard !Task.isCancelled else { return }
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { boardAt = (boardAt + 1) % 3 }
-            }
-        }
     }
 
     private func signInWithApple() {
@@ -247,13 +227,13 @@ struct OnboardingView: View {
     private var stepIndex: Int { (steps.firstIndex(of: step) ?? 0) + 1 }
     private var stepCount: Int { steps.count }
 
-    /// A profile step: the app's black under the glyph smoke, the step's bars at the top, what you're
-    /// entering shown big in the middle (it steps aside while typing), then the question, its controls
-    /// and the buttons on a plain black sheet.
+    /// A profile step: the step's bars at the top, the question and its controls under them, the buttons at the
+    /// bottom. The glyph smoke only drifts in the empty part below the controls.
     private var stepScreen: some View {
         ZStack(alignment: .top) {
-            // The app's black under the same glyph smoke as sign-in.
-            GlyphSmoke(tone: .white, ink: .white.opacity(0.32), ground: Till.ground, shade: 0) { Color.clear }
+            GlyphSmoke(tone: .white, ink: .white.opacity(0.22), ground: Till.ground, shade: 0) { Color.clear }
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black, location: 0.8)],
+                                     startPoint: .top, endPoint: .bottom))
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -286,26 +266,22 @@ struct OnboardingView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
 
-                // What you're entering, in dots on a pool of this step's Groups card colour. One board
-                // for every step, so it relights from one answer to the next.
-                DotDigits(text: readout.text, label: readout.label, tone: Color(hex: stepTint.color))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) { stepContent }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 32)
+                        .padding(.bottom, 16)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
 
-                // The question sits on a plain black sheet.
-                VStack(alignment: .leading, spacing: 16) {
-                    stepContent
-                    stepButtons.padding(.top, 6)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 20)
-                .padding(.top, 28)
-                .padding(.bottom, 10)
-                .background(alignment: .top) {
-                    UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
-                        .fill(Till.ground)
-                        .ignoresSafeArea(edges: .bottom)
-                }
+                stepButtons
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
             }
+            .foregroundStyle(.white)
         }
     }
 
@@ -318,30 +294,6 @@ struct OnboardingView: View {
         case .age: return Almanac.tints[2]
         case .upi: return Almanac.tints[3]
         case .autoLog: return Almanac.tints[4]
-        }
-    }
-
-    /// What the board shows for this step, and the line under it.
-    private var readout: (text: String, label: String) {
-        switch step {
-        case .signIn, .name:
-            let name = first.trimmingCharacters(in: .whitespaces)
-            return name.isEmpty ? ("Hi", "Your first name") : (name, "Nice to meet you")
-        case .gender:
-            switch gender {
-            case .male: return ("Male", "Sets your profile picture")
-            case .female: return ("Female", "Sets your profile picture")
-            case .nonbinary: return ("Non-binary", "Sets your profile picture")
-            case .unspecified: return ("Private", "Prefer not to say")
-            case nil: return ("?", "Pick one below")
-            }
-        case .age:
-            return (String(age), "Years old")
-        case .upi:
-            let label = upiState == .verified ? (upiName ?? "Looks right") : upiState == .verifying ? "Checking\u{2026}" : "UPI ID"
-            return (upi.isEmpty ? "@" : upi, label)
-        case .autoLog:
-            return ("SMS", "Logs itself")
         }
     }
 
@@ -432,7 +384,7 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(TillPress(scale: 0.96))
             }
-            if let status = upiStatus, upiState != .verified {
+            if let status = upiStatus {
                 Text(status.text).font(Almanac.font(13, .semibold)).opacity(0.86)
             }
             if !upiSuggestions.isEmpty {
@@ -628,5 +580,3 @@ private struct OnboardingField: View {
         .frame(maxWidth: .infinity)
     }
 }
-
-// MARK: - Sign-in collage

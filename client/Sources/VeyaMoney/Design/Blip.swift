@@ -2,7 +2,8 @@ import AVFoundation
 
 /// The designs' tiny synthesized sounds (≤ 60 ms each), made on the phone the way the originals make
 /// them in the browser: a sine, triangle or square tone that may glide from one pitch to another,
-/// rising in a few milliseconds and dying away. Knead and Ember use it. Ambient, so the silent switch
+/// rising in a few milliseconds and dying away. Every sound the app makes goes through here, so
+/// Settings › App sounds turns them all off. Ambient, so the silent switch
 /// mutes them and other audio keeps playing.
 @MainActor
 final class Blip {
@@ -53,7 +54,8 @@ final class Blip {
 
     /// Plays the tones together (each at its own `at`). `attack` is how long each takes to rise.
     func play(_ tones: [Tone], attack: Double = 0.004) {
-        guard !tones.isEmpty, ready(), let format else { return }
+        // Settings › App sounds
+        guard AppStore.shared.settings.appSounds, !tones.isEmpty, ready(), let format else { return }
         let rate = format.sampleRate
         let length = tones.map { $0.at + min(0.06, $0.d) + 0.012 }.max() ?? 0.05
         let frames = AVAudioFrameCount(length * rate)

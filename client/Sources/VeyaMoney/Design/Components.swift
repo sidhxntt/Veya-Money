@@ -380,6 +380,8 @@ struct SectionLabel: View {
 /// A white rounded block of rows, like an iOS inset-grouped section.
 struct FormCard<Content: View>: View {
     var title: String? = nil
+    /// Wren's line about this card, under its contents (Views/AI/AskWren.swift).
+    var wren: WrenTopic? = nil
     @ViewBuilder var content: Content
     @Environment(\.ember) private var ember
     @Environment(\.till) private var till
@@ -389,7 +391,13 @@ struct FormCard<Content: View>: View {
         VStack(alignment: .leading, spacing: ember ? 10 : 8) {
             if let title { SectionLabel(title) }
             // Room on every side, so text and controls never sit in the rounded corners.
-            VStack(spacing: 0) { content }
+            VStack(spacing: 0) {
+                content
+                if let wren {
+                    RowDivider()
+                    AskWrenRow(topic: wren)
+                }
+            }
                 .padding(.horizontal, ember ? 20 : till ? 16 : 20)
                 .padding(.vertical, ember ? 4 : 6)
                 .background(shape.fill(till ? Till.tile : ember ? Ember.tile : Theme.card))

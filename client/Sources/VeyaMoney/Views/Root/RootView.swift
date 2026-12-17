@@ -185,6 +185,8 @@ struct RouteView: View {
         case .acrossGroups: AcrossGroupsView()
         case .settle(let target): SettleUpView(target: target)
         case .newGroup: NewGroupView()
+        case .newGroupWith(let person): NewGroupView(with: person)
+        case .people: PeopleView()
         case .groupSettings(let id): GroupSettingsView(groupID: id)
         case .bill(let id): BillDetailView(billID: id)
         case .goals: GoalsView()
@@ -211,6 +213,8 @@ struct RouteView: View {
         case .settingsProfile: ProfileSettingsView()
         case .stats: StatsHaloView()
         case .veyaMoneyAI: VeyaMoneyAIView()
+        case .askWren(let topic): VeyaMoneyAIView(topic: topic)
+        case .magazine: MagazineView()
         case .moneyPlan: MoneyPlanSetupView()
         }
     }

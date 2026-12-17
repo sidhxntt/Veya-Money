@@ -142,14 +142,19 @@ struct GroupsHomeView: View {
 
     // MARK: Header and bar
 
-    /// The title, and on its right the way to who owes what across every group. A card folds back into
+    /// The title, and on its right everyone you share groups with, then who owes what across every group. A card folds back into
     /// the stack from its own chevron, or a tap on its top.
     private var header: some View {
         HStack(spacing: 0) {
             TabHeading(title: "Groups", font: Almanac.font(35, .bold))
             // Drawn like the back button: the same outlined circle.
-            IconCircleButton(systemName: "person.2", label: "Across groups") {
-                store.push(.acrossGroups)
+            HStack(spacing: 8) {
+                IconCircleButton(systemName: "person.2", label: "People") {
+                    store.push(.people)
+                }
+                IconCircleButton(systemName: "arrow.left.arrow.right", label: "Across all groups") {
+                    store.push(.acrossGroups)
+                }
             }
             .environment(\.till, false)
             .padding(.trailing, 20)

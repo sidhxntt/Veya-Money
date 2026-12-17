@@ -472,6 +472,28 @@ struct EmberProfileScreen: View {
 
             Spacer()
 
+            if let issue = MoneyMagazine.shared.issue {
+                Button {
+                    Ember.Sound.row()
+                    store.push(.magazine)
+                } label: {
+                    Image(systemName: "newspaper")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Ember.tile))
+                        // A dot until this week's issue is opened.
+                        .overlay(alignment: .topTrailing) {
+                            if MoneyMagazine.shared.hasNew {
+                                Circle().fill(Ember.accent).frame(width: 9, height: 9).offset(x: 1, y: -1)
+                            }
+                        }
+                }
+                .buttonStyle(EmberPress(scale: 0.93))
+                .padding(.trailing, 4)
+                .accessibilityLabel("The Money Edit, \(issue.weekLine)\(MoneyMagazine.shared.hasNew ? ", new" : "")")
+            }
+
             Button(action: openPay) {
                 EmberRing(phase: ring, still: still) {
                     AnyView(avatar)

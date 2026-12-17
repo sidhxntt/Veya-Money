@@ -146,9 +146,9 @@ struct CaptureTests {
         #expect(AlertParser.parse(second) == nil)
     }
 
-    /// Email alerts aren't turned away by default: none arrive until you add the Email automation.
-    @Test func a9EmailLoggingIsOnByDefault() {
-        #expect(AppSettings().emailCapture)
+    /// Bank SMS is on from the start: nothing arrives until you add the automation.
+    @Test func a9SMSLoggingIsOnByDefault() {
+        #expect(AppSettings().smsCapture)
     }
 
     /// Two iPhones each logged the same SMS before either synced: the merge keeps one, the same one on both.

@@ -165,11 +165,29 @@ private struct InvestResult: View {
         VStack(alignment: .leading, spacing: 18) {
             hero
             if invest.shortfall > 0 || !invest.undated.isEmpty { heads }
+            if let wrenTopic { AskWrenCard(topic: wrenTopic) }
             slicesCard
             profileCard
             checksCard
             footer
         }
+    }
+
+    // MARK: Wren
+
+    /// Why the split leans the way it does. General ideas only: Wren never names a fund or a share.
+    private var wrenTopic: WrenTopic? {
+        guard let top = invest.byClass.first, invest.monthly > 0 else { return nil }
+        let gap = invest.emergencyTarget - invest.emergencyHave
+        let name = top.asset.name
+        let take = gap > 0 ? "Your emergency fund is \(store.inr(gap)) short, so part of this goes to safe money first."
+            : "Your emergency fund is full, so more of this can grow. \(name) is the biggest part, at \(invest.percent(top.asset))%."
+        let split = invest.byClass.map { "\($0.asset.name) \(store.inrShown($0.amount)) (\(invest.percent($0.asset))%)" }.joined(separator: ", ")
+        var facts: String = "\(store.inrShown(invest.monthly)) a month, investor profile \(invest.profile.name): \(invest.profile.blurb)"
+        facts += "\nSplit: \(split).\nEmergency fund: \(store.inrShown(invest.emergencyHave)) of \(store.inrShown(invest.emergencyTarget))."
+        if invest.shortfall > 0 { facts += " Goals need \(store.inrShown(invest.shortfall)) a month more than the plan leaves." }
+        return WrenTopic(title: "your invest split", take: take, question: "Why is my money split this way?",
+                         facts: facts)
     }
 
     // MARK: Hero: the split

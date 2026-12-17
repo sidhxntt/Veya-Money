@@ -1475,7 +1475,11 @@ struct KneadBoard: View {
             }
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
-            .gesture(hands)
+            // Once the plan is set the board is a picture: a drag over it scrolls the page, a tap still wobbles a pot.
+            .gesture(hands, isEnabled: !model.phaseSet)
+            .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                if model.down(at: tap.location) { sound.play([.init(f: 300, to: 180, d: 0.05, g: 0.04)]) }
+            }, isEnabled: model.phaseSet)
             .accessibilityHidden(true)
 
             // − and + under the selected pot's name
@@ -1524,11 +1528,7 @@ struct KneadBoard: View {
                 if !touching {
                     touching = true
                     if model.down(at: v.startLocation) {
-                        if model.phaseSet {
-                            sound.play([.init(f: 300, to: 180, d: 0.05, g: 0.04)])
-                        } else {
-                            onHold(true)
-                        }
+                        onHold(true)
                     } else if model.beginScroll(at: v.startLocation) {
                         onHold(true)
                     } else {

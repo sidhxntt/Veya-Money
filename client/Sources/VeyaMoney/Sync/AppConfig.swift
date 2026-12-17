@@ -19,6 +19,8 @@ final class AppConfig {
     private(set) var wren = true
     /// Making and opening group invites.
     private(set) var invites = true
+    /// The weekly money magazine. Off until the server says it has one.
+    private(set) var magazine = false
 
     /// This build's version, e.g. "1.0".
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
@@ -38,6 +40,8 @@ final class AppConfig {
         let features = reply["features"] as? JSON ?? [:]
         wren = features["wren"] as? Bool ?? true
         invites = features["invites"] as? Bool ?? true
+        magazine = features["magazine"] as? Bool ?? false
+        if !magazine { MoneyMagazine.shared.drop() }
         Self.keepGuides(reply["guides"] as? JSON ?? [:])
         return true
     }

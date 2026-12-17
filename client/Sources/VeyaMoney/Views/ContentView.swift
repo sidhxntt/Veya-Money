@@ -18,7 +18,7 @@ struct ContentView: View {
                     .onChange(of: sync.phase) { _, phase in
                         guard case .failed(let message) = phase else { return }
                         Toasts.shared.show(Toast(
-                            id: "sync", tone: .error, title: "Can't load your data", body: message, action: "Retry",
+                            id: "sync", tone: .error, title: sync.lostConnection ? "No internet" : "Can't load your data", body: message, action: "Retry",
                             perform: {
                                 await SyncEngine.shared.start()
                                 if case .failed(let reason) = SyncEngine.shared.phase { throw SyncRetryFailed(reason: reason) }
@@ -41,6 +41,7 @@ struct ContentView: View {
             // Captures an automation counted but couldn't send before it finished, and the "gone quiet" nudges.
             await CaptureLog.shared.flush()
             await CaptureLog.shared.reconcileNudges(AppStore.shared.settings)
+            await MoneyMagazine.shared.refresh()
         }
     }
 }
@@ -58,9 +59,10 @@ private struct SyncStatusBanner: View {
     var body: some View {
         Group {
             switch sync.phase {
-            case .loading:
+            // Nothing to show yet (the first time on this iPhone). Otherwise it refreshes quietly.
+            case .loading where !sync.loaded:
                 label(Text("Loading your data…"))
-            case .signedOut, .ready, .failed:
+            case .signedOut, .loading, .ready, .failed:
                 EmptyView()
             }
         }

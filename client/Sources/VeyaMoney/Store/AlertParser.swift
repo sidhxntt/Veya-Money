@@ -88,6 +88,17 @@ enum AlertParser {
 
         let saidCredit = alert.direction == .credit
         markKind(&alert, lower: lower)
+        // A biller thanking you for a payment isn't money in.
+        if alert.direction == .credit, !alert.isCardBill, alert.lastFour == nil, isBillerNote(lower) {
+            alert.direction = .debit
+            markKind(&alert, lower: lower)
+        }
+        // Money put on your credit card, with no shop named, is you paying its bill, however the bank words it.
+        if alert.direction == .credit, !alert.isCardBill, !alert.isRefund, !alert.isCashback, !alert.isChargeback, !alert.isReturned,
+           !alert.isInterest, matches(creditOnCard, lower), counterparty(in: raw, direction: .credit) == nil {
+            alert.isCardBill = true
+            alert.direction = .debit
+        }
         let direction = alert.direction
         // The card's own side of a bill payment ("payment received on your card"): the card is what it's about,
         // and it's a credit card, unless the digits are a savings account of yours.
@@ -256,13 +267,30 @@ enum AlertParser {
 
     // MARK: Kind
 
+    /// Bills that aren't a card's: electricity, gas, water, phone, broadband, DTH, insurance, school fees, FASTag.
+    static let billerWords = #"electric|\bpower\b|bijli|\bdiscom\b|bescom|mseb|msedcl|mahadiscom|tneb|tangedco|\bbses\b|torrent|\badani\b|\bgas\b|\blpg\b|indane|\bwater\b|jal\s+board|broadband|\bfib(?:re|er)\b|\bwi-?fi\b|\binternet\s+(?:bill|plan|pack)|\bdth\b|tata\s*(?:play|sky)|\bairtel\b|\bjio\b|vodafone|\bbsnl\b|\bact\s+fibernet|recharge|postpaid|prepaid\s+(?:mobile|plan|number)|mobile\s+(?:bill|no\b|number)|landline|insurance|\blic\b|policy\s+(?:no|number|premium)|(?:school|tuition|college|exam)\s+fee|municipal|property\s+tax|fastag|consumer\s+(?:no|number|id)|\brent\b"#
+
+    /// "Rs 5,000 credited to your HDFC Credit Card XX1234".
+    static let creditOnCard = #"credited\s+(?:to|on|in|against|towards)\s+(?:your\s+)?[^.]{0,40}(?:credit\s*card|\bcc\b)"#
+
+    /// A biller's thank-you ("We have received your payment of Rs 1,200 for your electricity bill"): the money left
+    /// you, though it says "received". The bank's own debit is the same payment.
+    static func isBillerNote(_ lower: String) -> Bool {
+        matches(#"\b(?:received|receipt\s+of)\s+(?:your\s+|a\s+|the\s+)?payment|\bpayment\s+(?:of\s+.{0,40}?\s)?(?:has\s+been\s+|was\s+|is\s+)?(?:successfully\s+)?received\b"#, lower)
+            && matches(billerWords + #"|(?:for|towards|against)\s+(?:your\s+)?[^.]{0,30}\bbill\b"#, lower)
+            && !matches(#"\bcard\b|credited\s+(?:to|in)\s+(?:your\s+)?(?:a/?c|account)"#, lower)
+    }
+
     /// Marks what kind of payment this is (card bill, ATM, fee, EMI, investment…) and corrects the direction
     /// where the kind decides it.
     static func markKind(_ alert: inout ParsedAlert, lower: String) {
         let has = { (pattern: String) in matches(pattern, lower) }
+        // What's being paid is the card, even one named after a phone company ("received on your Airtel Axis Credit Card").
+        let intoCard = has(#"(?:received|credited)\s+(?:towards|on|for|against|in|to)\s+(?:your\s+)?[^.]{0,40}\bcard\b|towards\s+(?:your\s+)?[^.]{0,40}credit\s*card"#)
         // A card that takes a payment ("payment received on your Card XX1234") is a credit card, whatever it's called.
         let paidCard = has(#"\bcard\b"#) && !has(#"debit\s*card"#)
             && has(#"payment[^.]{0,40}\breceived\b|\breceived\s+(?:a\s+|the\s+)?payment|\breceived\s+(?:towards|on|for|against|in)\s+(?:your\s+)?[^.]{0,30}\bcard\b"#)
+            && (intoCard || !has(billerWords))
         let creditCard = has(#"credit\s*card|creditcard|\bcc\s*(?:no\.?\s*)?[x*]+\d"#) || alert.instrument == .creditCard || paidCard
 
         // ATM cash not given, put back.
@@ -278,10 +306,16 @@ enum AlertParser {
 
         // Credit card bill: paid from the bank, through CRED or BBPS, or the card's own "payment received".
         // A spend worded "payment of … at BILLDESK" is still a spend.
-        let billWords = has(#"payment\s+(?:of\s+[^.]{0,30}?)?(?:has\s+been\s+|was\s+|is\s+)?received|received\s+(?:a\s+|the\s+)?payment|received\s+(?:towards|on|for|against|in)\s+(?:your\s+)?[^.]{0,30}card|towards\s+(?:your\s+)?[^.]{0,40}credit\s*card|(?:credit\s*card|\bcc)\s+(?:bill|dues|payment)|paid\s+(?:to|towards|for)\s+(?:your\s+)?[^.]{0,30}credit\s*card|(?:payment|amount)[^.]{0,40}credited\s+to\s+(?:your\s+)?[^.]{0,20}credit\s*card|\bbbps\b"#)
+        let billWords = has(#"payment\s+(?:of\s+[^.]{0,30}?)?(?:has\s+been\s+|was\s+|is\s+)?received|received\s+(?:a\s+|the\s+)?payment|received\s+(?:towards|on|for|against|in)\s+(?:your\s+)?[^.]{0,30}card|towards\s+(?:your\s+)?[^.]{0,40}credit\s*card|(?:credit\s*card|\bcc)\s+(?:bill|dues|payment)|paid\s+(?:to|towards|for)\s+(?:your\s+)?[^.]{0,30}credit\s*card|(?:payment|amount)[^.]{0,40}credited\s+to\s+(?:your\s+)?[^.]{0,20}credit\s*card"#)
+            // Through BBPS (the bill payment network, which takes electricity and the rest too): only when the card is
+            // what's being paid, not what paid.
+            || (has(#"\bbbps\b"#) && !has(#"(?:debited|deducted|paid|charged)[^.]{0,40}(?:from|using|via|on|with|by)\s+(?:your\s+)?[^.]{0,25}credit\s*card"#))
+        // CRED pays card bills, and electricity, phone and the rest as well.
+        let saysCardBill = has(#"\b(?:credit\s*card|card|cc)\s+(?:bill|dues)\b"#)
+        let otherBill = has(billerWords) && !saysCardBill && !intoCard
         let viaApp = alert.direction == .debit && has(#"\bcred\b|cred\.club|@cred\b"#)
         let notBill = has(#"refund|cashback|reversal|reversed|charge\s*-?back|\bspent\b|\bused\b|\bpurchase\b|\bat\s+(?!your\b|the\b|our\b|branch\b|atm\b)[a-z]"#)
-        alert.isCardBill = ((creditCard && billWords) || viaApp || has(#"\b(?:card|cc)\s+bill\b"#)) && !notBill
+        alert.isCardBill = ((creditCard && billWords) || viaApp || has(#"\b(?:card|cc)\s+bill\b"#)) && !notBill && !otherBill
         if alert.isCardBill { alert.direction = .debit }
 
         // UPI Lite and wallet top-ups.
@@ -476,7 +510,7 @@ enum AlertParser {
                 total += next.value
                 end = NSMaxRange(next.range)
             }
-            return Int(total.rounded())
+            return Int(min(total, 1e12).rounded())
         }
         return nil
     }
@@ -509,7 +543,7 @@ enum AlertParser {
     }
 
     static func money(_ text: String) -> Int? {
-        Double(text.replacingOccurrences(of: ",", with: "")).map { Int($0.rounded()) }
+        Double(text.replacingOccurrences(of: ",", with: "")).map { Int(min($0, 1e12).rounded()) }
     }
 
     // MARK: Date

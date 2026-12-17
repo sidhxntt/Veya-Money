@@ -13,7 +13,6 @@ final class CaptureLog {
     enum Channel: String, CaseIterable {
         /// The three Message automations Settings asks for: an SMS containing "Rs", "INR" or "A/c".
         case smsRs, smsINR, smsAccount
-        case screenshot, email
 
         /// The SMS triggers.
         static let sms: [Channel] = [.smsRs, .smsINR, .smsAccount]
@@ -59,7 +58,7 @@ final class CaptureLog {
 
     // MARK: Gone quiet
 
-    /// A Shortcuts automation (or the share sheet) just handed over something it could read: a payment, or a
+    /// A Shortcuts automation just handed over something it could read: a payment, or a
     /// card's dues. Not every SMS with "Rs": an OTP or an offer says nothing about whether payments still get
     /// through, and an iOS update that hands over an empty message shouldn't count as working. Notes when,
     /// moves the "gone quiet" nudge a full wait on, and counts it for the server (only the way and the iOS
@@ -179,9 +178,10 @@ enum AutoLogState: Equatable, Sendable {
     /// At least one switched-on way has delivered here.
     case live
 
-    /// The ways payments log themselves: bank SMS, payment screenshots and alert emails.
+    /// The ways payments log themselves. One: every payment sends a bank SMS, whichever app or card paid, and a
+    /// second way only told the app about the same payment twice.
     enum Way: CaseIterable, Sendable {
-        case sms, screenshot, email
+        case sms
 
         func isOn(_ settings: AppSettings) -> Bool { settings[keyPath: setting] }
 
@@ -189,27 +189,21 @@ enum AutoLogState: Equatable, Sendable {
         var setting: WritableKeyPath<AppSettings, Bool> {
             switch self {
             case .sms: return \.smsCapture
-            case .screenshot: return \.screenshotCapture
-            case .email: return \.emailCapture
             }
         }
 
-        /// How it's named in storage and to the server ("sms", "screenshot", "email").
+        /// How it's named in storage and to the server.
         var key: String {
             switch self {
             case .sms: return "sms"
-            case .screenshot: return "screenshot"
-            case .email: return "email"
             }
         }
 
         /// How long nothing can come this way before it counts as gone quiet: a week for bank SMS (most people
-        /// pay something most days), two for alert emails. Screenshots are shared by hand, so never.
+        /// pay something most days).
         var quietAfter: TimeInterval? {
             switch self {
             case .sms: return 7 * 86_400
-            case .email: return 14 * 86_400
-            case .screenshot: return nil
             }
         }
 
@@ -217,8 +211,6 @@ enum AutoLogState: Equatable, Sendable {
         var nudge: (title: String, body: String)? {
             switch self {
             case .sms: return ("No bank SMS logged this week", "If you've paid since, your Shortcuts automation may have stopped. Tap to check it.")
-            case .email: return ("No alert emails logged in two weeks", "If your bank has emailed since, your Shortcuts automation may have stopped. Tap to check it.")
-            case .screenshot: return nil
             }
         }
 
@@ -226,13 +218,11 @@ enum AutoLogState: Equatable, Sendable {
         func delivered(_ seen: Set<String>) -> Bool {
             switch self {
             case .sms: return CaptureLog.Channel.sms.contains { seen.contains($0.rawValue) }
-            case .screenshot: return seen.contains(CaptureLog.Channel.screenshot.rawValue)
-            case .email: return seen.contains(CaptureLog.Channel.email.rawValue)
             }
         }
     }
 
-    /// The ways that are switched on and have delivered: Settings' "N of 3 working".
+    /// The ways that are switched on and have delivered: what Settings says is working.
     static func working(_ settings: AppSettings, seen: Set<String>) -> [Way] {
         Way.allCases.filter { $0.isOn(settings) && $0.delivered(seen) }
     }

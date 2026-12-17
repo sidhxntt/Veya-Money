@@ -4,7 +4,7 @@ import Foundation
 /// sends a short summary of the month it puts together itself, never messages or statements. Offline, or
 /// when the server has no key, the phone's own answer stands.
 extension AppStore {
-    func askServer(_ question: String) async -> ChatMessage? {
+    func askServer(_ question: String, about topic: WrenTopic? = nil) async -> ChatMessage? {
         guard AppConfig.shared.wren else {  // switched off on the server: the phone's answer stands
             Log.wren.debug("Wren is off on the server: answering on the phone")
             return nil
@@ -15,10 +15,16 @@ extension AppStore {
         }
         while messages.first?["role"] == "assistant" { messages.removeFirst() }
         messages.append(["role": "user", "content": question])
+        var body: [String: Any] = ["messages": messages, "context": wrenContext]
+        if let story = topic?.story {
+            body["story"] = story
+        } else if let topic {
+            body["about"] = ["title": String(topic.title.prefix(200)), "facts": String(topic.facts.prefix(4000))]
+        }
         // What's asked and answered is never logged: only that it went, how long it took, and how it ended.
         let started = ContinuousClock.now
         do {
-            let reply = try await APIClient.shared.send("POST", "/v1/ai/chat", ["messages": messages, "context": wrenContext])
+            let reply = try await APIClient.shared.send("POST", "/v1/ai/chat", body)
             guard let text = reply["reply"] as? String, !text.isEmpty else {
                 Log.wren.notice("Wren's server answer was empty: answering on the phone")
                 return nil
@@ -26,7 +32,7 @@ extension AppStore {
             let action = (reply["actions"] as? [String] ?? []).lazy.compactMap(AIAction.init(server:)).first
             Log.wren.info("Wren answered from the server in \(Log.ms(since: started), privacy: .public) ms (\(messages.count, privacy: .public) turns, action: \(action?.serverName ?? "none", privacy: .public))")
             return ChatMessage(fromAI: true, text: text, action: action,
-                               steps: ["Read your question", "Looked at \(monthName)\u{2019}s numbers", "Thought it through"])
+                               steps: ["Read your question", topic.map { "Looked at \($0.title)" } ?? "Looked at \(monthName)\u{2019}s numbers", "Thought it through"])
         } catch {
             Log.wren.notice("Wren's server didn't answer (\((error as? APIError)?.code ?? "offline", privacy: .public)): answering on the phone")
             return nil

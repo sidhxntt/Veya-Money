@@ -44,7 +44,11 @@ for (const { group: g } of mine) {
 
 const out: SeedData = {
   user: { phone, name: user.name, upi: user.upi, gender: user.gender, birthYear: user.birthYear },
-  records: records.map((r) => ({ entity: r.entity, id: r.id, data: r.data })),
+  // Without the month each bill or EMI was ticked off in (`forMonth`), so "paid" is about the month it's seeded in.
+  records: records.map((r) => {
+    const { forMonth: _, ...data } = r.data as Record<string, unknown>;
+    return { entity: r.entity, id: r.id, data };
+  }),
   groups,
 };
 writeFileSync(new URL('./seed-data.json', import.meta.url), JSON.stringify(out, null, 2) + '\n');

@@ -100,63 +100,35 @@ enum Capture {
 struct LogBankAlertIntent: AppIntent {
     static var title: LocalizedStringResource { "Log bank alert" }
     static var description: IntentDescription {
-        IntentDescription("The one for Message and Email automations: reads each bank SMS or alert email and logs the payment, refund, salary or transfer in Veya Money. Set Message to Shortcut Input.")
+        IntentDescription("The one for Message automations: reads each bank SMS and logs the payment, refund, salary or transfer in Veya Money. Set Message to Shortcut Input.")
     }
     static var openAppWhenRun: Bool { false }
 
     @Parameter(title: "Message") var message: String
+    /// Only so an Email automation made for an older version is told apart and left out, not read as an SMS.
     @Parameter(title: "From an email", default: false) var fromEmail: Bool
 
     /// Reads as a sentence in Shortcuts, with Message as the blue slot to fill (Settings › Auto-logging's
     /// guide draws it this way).
     static var parameterSummary: some ParameterSummary {
-        Summary("Log \(\.$message) as a bank alert") {
-            \.$fromEmail
-        }
+        Summary("Log \(\.$message) as a bank alert")
     }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        if fromEmail { CaptureLog.shared.mark(.email) } else { CaptureLog.shared.markSMS(message) }
+        guard !fromEmail else { return .result(value: "Veya Money logs from bank SMS only now. You can delete this automation.") }
+        CaptureLog.shared.markSMS(message)
         // Read without your accounts (they may not be loaded yet): only to tell a payment from anything else.
         // A card statement or due reminder goes through too: it teaches the card's dues and limit.
         guard AlertParser.parse(message) != nil || AlertParser.cardDues(in: message) != nil else {
-            Log.capture.debug("\(fromEmail ? "email" : "sms", privacy: .public) handed over isn't a payment: ignored")
+            Log.capture.debug("An SMS handed over isn't a payment: ignored")
             return .result(value: "Not a payment, so nothing was logged.")
         }
-        let result = await Capture.log(.alert(text: message, fromEmail: fromEmail))
+        let result = await Capture.log(.alert(text: message, fromEmail: false))
         // Only what it could read keeps "gone quiet" away (an OTP doesn't; nor does an empty message). After
         // logging: the settings are loaded by then, and the session is fresh for sending the count.
-        await CaptureLog.shared.arrived(fromEmail ? .email : .sms)
+        await CaptureLog.shared.arrived(.sms)
         return .result(value: result)
-    }
-}
-
-/// Share sheet or Shortcuts: a GPay, PhonePe, Paytm or bank app screenshot.
-struct LogScreenshotIntent: AppIntent {
-    static var title: LocalizedStringResource { "Log payment screenshot" }
-    static var description: IntentDescription {
-        IntentDescription("The one for a share-sheet shortcut: reads a UPI app or bank app payment screen and logs the payment in Veya Money. Set Screenshot to Shortcut Input.")
-    }
-    static var openAppWhenRun: Bool { false }
-
-    @Parameter(title: "Screenshot", supportedContentTypes: [.image]) var screenshot: IntentFile
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("Log \(\.$screenshot) payment")
-    }
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        CaptureLog.shared.mark(.screenshot)
-        let lines = await ScreenshotReader.lines(from: screenshot.data)
-        guard AlertParser.parseScreenshot(lines) != nil else {
-            Log.capture.info("No payment found in a screenshot (\(lines.count, privacy: .public) lines read)")
-            return .result(dialog: "Couldn\u{2019}t find a payment in that screenshot.")
-        }
-        let result = await Capture.log(.screenshot(lines: lines))
-        await CaptureLog.shared.arrived(.screenshot)
-        return .result(dialog: "\(result)")
     }
 }
 
@@ -258,8 +230,5 @@ struct VeyaMoneyShortcuts: AppShortcutsProvider {
         AppShortcut(intent: LogBankAlertIntent(),
                     phrases: ["Log a bank alert in \(.applicationName)"],
                     shortTitle: "Log bank alert", systemImageName: "message")
-        AppShortcut(intent: LogScreenshotIntent(),
-                    phrases: ["Log a payment screenshot in \(.applicationName)"],
-                    shortTitle: "Log screenshot", systemImageName: "photo")
     }
 }

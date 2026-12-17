@@ -639,10 +639,10 @@ struct AddGroupExpenseView: View {
                     HStack(spacing: 8) {
                         Menu {
                             ForEach(PayMethod.allCases, id: \.self) { option in
-                                Button { row.method = option } label: { Label(option.rawValue, systemImage: option.symbol) }
+                                Button { row.method = option } label: { Label(option.label, systemImage: option.symbol) }
                             }
                         } label: {
-                            Label(row.method.rawValue, systemImage: row.method.symbol)
+                            Label(row.method.label, systemImage: row.method.symbol)
                                 .font(Almanac.font(13, .semibold))
                                 .foregroundStyle(Theme.onHighlight)
                                 .padding(.horizontal, 12)
@@ -712,18 +712,12 @@ struct AddGroupExpenseView: View {
                 }
                 .buttonStyle(.plain)
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    QuickFillLabel(title: "From photo", symbol: "photo.on.rectangle")
+                    QuickFillLabel(title: reading ? "Reading\u{2026}" : "From photo", symbol: "photo.on.rectangle", busy: reading)
                 }
                 .buttonStyle(.plain)
             }
             .disabled(reading)
-            if reading {
-                HStack(spacing: 8) {
-                    ProgressView().tint(Theme.ink)
-                    Text("Reading the receipt…").font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
-                }
-                .padding(.horizontal, 4)
-            } else if let receipt, let image = UIImage(data: receipt) {
+            if !reading, let receipt, let image = UIImage(data: receipt) {
                 HStack(spacing: 12) {
                     Image(uiImage: image)
                         .resizable()
@@ -757,9 +751,15 @@ struct AddGroupExpenseView: View {
         }
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
+            withAnimation(.snappy) { reading = true }
             Task {
-                let data = try? await item.loadTransferable(type: Data.self)
+                let data = await PhotoIntake.load(item)
                 photoItem = nil
+                guard let data else {
+                    withAnimation(.snappy) { reading = false }
+                    store.showToast(PhotoIntake.failed)
+                    return
+                }
                 readReceipt(data)
             }
         }
@@ -812,7 +812,7 @@ struct AddGroupExpenseView: View {
                 } label: {
                     VStack(spacing: 5) {
                         Image(systemName: option.symbol).font(.system(size: 17, weight: .semibold))
-                        Text(option.rawValue).font(Almanac.font(12, selected ? .bold : .medium))
+                        Text(option.label).font(Almanac.font(12, selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .foregroundStyle(selected ? Theme.onHighlight : Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 64)
@@ -821,7 +821,7 @@ struct AddGroupExpenseView: View {
                         .strokeBorder(selected ? Theme.ink : Theme.softLine, lineWidth: selected ? 2 : 1.5))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Paid with \(option.rawValue)")
+                .accessibilityLabel("Paid with \(option.label)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -1241,10 +1241,15 @@ struct CategoryIcon: View {
 private struct QuickFillLabel: View {
     let title: String
     let symbol: String
+    var busy = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            if busy {
+                ProgressView().controlSize(.small).tint(Theme.ink)
+            } else {
+                Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            }
             Text(title).font(Almanac.font(14, .semibold))
         }
         .foregroundStyle(Theme.ink)
@@ -1397,6 +1402,9 @@ enum PayMethod: String, CaseIterable, Hashable {
     case cash = "Cash"
     case card = "Card"
     case bank = "Bank"
+
+    /// What people see. What's stored stays "Bank", as rows already have it.
+    var label: String { self == .bank ? "Bank transfer" : rawValue }
 
     var symbol: String {
         switch self {

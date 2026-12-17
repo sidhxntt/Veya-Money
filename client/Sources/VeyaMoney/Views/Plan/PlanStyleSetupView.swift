@@ -945,7 +945,7 @@ struct PlanStyleSetupView: View {
                 }
             }
             if others.isEmpty {
-                Text("No contacts yet. Add people from the Groups tab.")
+                Text("Nobody here yet. People show up once they join a group with you.")
                     .font(Knead.font(13)).foregroundStyle(Theme.subtle)
             }
             FlowLayout(spacing: 8) {

@@ -33,7 +33,39 @@ const memberRole = z.enum(['member', 'guest', 'kitty']).default('member');
 const memberInput = z.object({
   id: uuid, name: z.string().trim().min(1).max(60), phone: z.string().optional(), upi: z.string().optional(),
   role: memberRole, extra: extra.default({}),
+  /** Someone with the app you've shared a group with: they're in straight away, without the invite link. */
+  userId: uuid.optional(),
 });
+type MemberInput = z.infer<typeof memberInput>;
+
+/** Of these accounts, the ones that are, or once were, in a group with you (even one since left or deleted). */
+const known = async (userId: string, others: string[]) => {
+  const rows = others.length ? await prisma.groupMember.findMany({
+    where: { userId: { in: others }, group: { members: { some: { userId } } } },
+    distinct: ['userId'],
+    select: { user: { select: { id: true, name: true, phone: true, upi: true } } },
+  }) : [];
+  return new Map(rows.flatMap((r) => (r.user ? [[r.user.id, r.user] as const] : [])));
+};
+
+/**
+ * The new rows for these members. One naming an account joins as that account, with its own name and UPI ID. Only
+ * someone you've shared a group with can be added that way: anyone else has to open the invite link themselves.
+ */
+async function memberRows(groupId: string, userId: string, members: MemberInput[]) {
+  const accounts = members.flatMap((m) => (m.userId ? [m.userId] : []));
+  if (accounts.includes(userId) || new Set(accounts).size !== accounts.length) throw badRequest('Someone is in the list twice');
+  const people = await known(userId, accounts);
+  return members.map((m) => {
+    const user = m.userId ? people.get(m.userId) : undefined;
+    if (m.userId && !user) throw forbidden(`Send ${m.name} the invite link: you haven't shared a group yet`);
+    return {
+      id: m.id, groupId, extra: m.extra as object,
+      userId: user?.id ?? null, name: user?.name || m.name, phone: user ? user.phone : m.phone ?? null, upi: user ? user.upi : m.upi ?? null,
+      role: user ? 'member' : m.role,
+    };
+  });
+}
 
 const expenseInclude = { payers: true, splits: true } as const;
 type ExpenseRow = Awaited<ReturnType<typeof prisma.expense.findFirstOrThrow<{ where: { id: string }; include: typeof expenseInclude }>>>;
@@ -103,6 +135,7 @@ groupsRouter.post('/', async (req, res) => {
   }
 
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  const rows = await memberRows(input.id, userId, input.members);
   await groupTransaction(async (tx) => {
     await tx.group.create({
       data: {
@@ -114,12 +147,10 @@ groupsRouter.post('/', async (req, res) => {
     await tx.groupMember.create({
       data: { id: input.myMemberId, groupId: input.id, userId, name: user.name || 'You', phone: user.phone, upi: user.upi, role: 'owner', extra: input.myExtra as object },
     });
-    for (const m of input.members) {
-      await tx.groupMember.create({
-        data: { id: m.id, groupId: input.id, name: m.name, phone: m.phone ?? null, upi: m.upi ?? null, role: m.role, extra: m.extra as object },
-      });
-    }
-    await groupEvent(tx, input.id, userId, 'group.created', { name: input.name });
+    for (const data of rows) await tx.groupMember.create({ data });
+    // Anyone added straight away hears about it.
+    await groupEvent(tx, input.id, userId, 'group.created', { name: input.name },
+      { title: input.name, body: `${user.name || 'Someone'} added you to the group` });
   });
   res.status(201).json(await groupDetail(input.id, userId));
 });
@@ -179,19 +210,20 @@ groupsRouter.post('/:groupId/members', async (req, res) => {
   const groupId = req.params.groupId!;
   const { group } = await memberOf(groupId, userId);
   const input = body(req, memberInput);
-  const existing = await prisma.groupMember.findUnique({ where: { id: input.id } });
+  // Sent twice, or they opened the invite link in the meantime: the row they already have.
+  const existing = await prisma.groupMember.findUnique({ where: { id: input.id } })
+    ?? (input.userId ? await prisma.groupMember.findFirst({ where: { groupId, userId: input.userId, leftAt: null } }) : null);
+  if (existing && existing.groupId !== groupId) throw conflict('That member id belongs to another group');
   if (!existing) {
+    const [data] = await memberRows(groupId, userId, [input]);
     await groupTransaction(async (tx) => {
-      await tx.groupMember.create({
-        data: { id: input.id, groupId, name: input.name, phone: input.phone ?? null, upi: input.upi ?? null, role: input.role, extra: input.extra as object },
-      });
-      await groupEvent(tx, groupId, userId, 'member.added', { memberId: input.id, name: input.name },
-        { title: group.name, body: `${input.name} was added` });
+      await tx.groupMember.create({ data: data! });
+      await groupEvent(tx, groupId, userId, 'member.added', { memberId: input.id, name: data!.name },
+        { title: group.name, body: `${data!.name} was added` });
     });
-  } else if (existing.groupId !== groupId) {
-    throw conflict('That member id belongs to another group');
   }
-  res.status(existing ? 200 : 201).json({ member: memberShape(await prisma.groupMember.findUniqueOrThrow({ where: { id: input.id } })) });
+  const id = existing?.id ?? input.id;
+  res.status(existing ? 200 : 201).json({ member: memberShape(await prisma.groupMember.findUniqueOrThrow({ where: { id } })) });
 });
 
 groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
@@ -511,6 +543,25 @@ groupsRouter.get('/:groupId/activity', async (req, res) => {
   const { limit } = query(req, z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }));
   const events = await prisma.groupEvent.findMany({ where: { groupId }, orderBy: { createdAt: 'desc' }, take: limit });
   res.json({ events });
+});
+
+// ---------------------------------------------------------------- people
+
+export const peopleRouter = Router();
+
+/**
+ * Everyone with the app who is, or ever was, in a group with you: the app's People list, and who it suggests for a new
+ * group. Names only. A UPI ID is for settling up, so it comes with a group you're both in.
+ */
+peopleRouter.get('/', async (req, res) => {
+  const userId = me(req);
+  const rows = await prisma.groupMember.findMany({
+    where: { userId: { not: null }, NOT: { userId }, group: { members: { some: { userId } } } },
+    distinct: ['userId'],
+    select: { user: { select: { id: true, name: true } } },
+  });
+  const people = rows.flatMap((r) => (r.user ? [{ userId: r.user.id, name: r.user.name || 'Someone' }] : []));
+  res.json({ people: people.sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId)) });
 });
 
 // ---------------------------------------------------------------- invites

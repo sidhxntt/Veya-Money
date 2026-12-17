@@ -508,7 +508,8 @@ extension AppStore {
     func deleteEMI(_ id: String) {
         let name = planner.emis.first { $0.id == id }?.name ?? "EMI"
         planner.emis.removeAll { $0.id == id }
-        txns.removeAll { $0.billID == "emi-\(id)" }
+        // This month's payment only: what was paid in earlier months was still spent.
+        txns.removeAll { $0.billID == "emi-\(id)" && $0.monthsAgo == 0 }
         showToast("\(name) EMI removed")
     }
 
@@ -520,7 +521,7 @@ extension AppStore {
         if emi.paidThisMonth {
             planner.emis[index].paidThisMonth = false
             planner.emis[index].monthsLeft += 1
-            txns.removeAll { $0.billID == tag }
+            txns.removeAll { $0.billID == tag && $0.monthsAgo == 0 }
             showToast("\(emi.name) EMI marked unpaid")
         } else {
             planner.emis[index].paidThisMonth = true

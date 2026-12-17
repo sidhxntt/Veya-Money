@@ -42,6 +42,10 @@ struct WeeklySummaryView: View {
                     stat("Most on", topCategory?.key.label ?? "—", detail: topCategory.map { store.inr($0.value) } ?? "Nothing yet")
                 }
 
+                if let topic = wrenTopic(week: week, before: before, byCategory: byCategory, biggest: biggest, byDay: byDay) {
+                    AskWrenCard(topic: topic)
+                }
+
                 if !rows.isEmpty {
                     FormCard(title: "Payments") {
                         ForEach(rows) { txn in
@@ -55,6 +59,33 @@ struct WeeklySummaryView: View {
             .padding(.bottom, 40)
         }
         .tillScreen("This week")
+    }
+
+    /// Wren's line about the week: which category moved it most against the week before.
+    private func wrenTopic(week: Int, before: Int, byCategory: [Category: Int], biggest: Txn?, byDay: [Int]) -> WrenTopic? {
+        guard week > 0, let top = byCategory.max(by: { $0.value < $1.value }) else { return nil }
+        let past = Set(store.weekOrdinals.map { $0 - 7 })
+        var earlier: [Category: Int] = [:]
+        for t in store.txns where store.isCounted(t) && past.contains(store.ordinal(day: t.day, monthsAgo: t.monthsAgo)) {
+            earlier[t.category, default: 0] += t.share
+        }
+        func change(_ category: Category) -> Int { (byCategory[category] ?? 0) - (earlier[category] ?? 0) }
+        let moved: Category? = Set(byCategory.keys).union(earlier.keys).max { abs(change($0)) < abs(change($1)) }
+        func line(_ totals: [Category: Int]) -> String {
+            totals.sorted { $0.value > $1.value }.map { "\($0.key.label) \(store.inrShown($0.value))" }.joined(separator: ", ")
+        }
+        let take: String
+        if before > 0, let moved, change(moved) != 0 {
+            let by = change(moved)
+            take = "\(moved.label) changed the most: \(store.inr(abs(by))) \(by > 0 ? "more" : "less") than the week before."
+        } else {
+            take = "\(top.key.label) took \(min(100, top.value * 100 / week))% of the week."
+        }
+        var facts = "Last 7 days: \(store.inrShown(week)); the 7 days before: \(store.inrShown(before))."
+        facts += "\nThis week by category: \(line(byCategory))\nThe week before: \(line(earlier))"
+        facts += "\nEach day, oldest first: " + byDay.map { store.inrShown($0) }.joined(separator: ", ")
+        if let biggest { facts += "\nBiggest payment: \(biggest.title) \(store.inrShown(biggest.share))." }
+        return WrenTopic(title: "the last 7 days", take: take, question: "What made this week different?", facts: facts)
     }
 
     private func hero(week: Int, before: Int) -> some View {

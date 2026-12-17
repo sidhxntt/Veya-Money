@@ -7,33 +7,24 @@ import UIKit
 /// automations for you, so each guide walks through the Shortcuts app one tap at a time: a drawing of the
 /// screen you'll see with the thing to tap lit up, and one short line. Where you are is kept, so going to
 /// Shortcuts and back (even after the app has been closed) picks up on the same step.
+///
+/// Bank SMS is the only way payments log themselves. Every payment sends one, whichever app or card paid.
 enum SetupGuide: String, CaseIterable, Identifiable {
-    case smsRs, smsINR, smsAccount, email, screenshot
+    case smsRs, smsINR, smsAccount
 
     var id: String { rawValue }
 
-    /// The trigger word, for the three SMS automations.
-    var word: String? {
+    /// The trigger word.
+    var word: String {
         switch self {
         case .smsRs: return "Rs"
         case .smsINR: return "INR"
         case .smsAccount: return "A/c"
-        case .email, .screenshot: return nil
         }
     }
 
-    var title: String {
-        if let word { return "SMS with \u{201C}\(word)\u{201D}" }
-        return self == .email ? "Alert emails" : "Screenshots"
-    }
-
-    var symbol: String {
-        switch self {
-        case .smsRs, .smsINR, .smsAccount: return "message"
-        case .email: return "envelope"
-        case .screenshot: return "square.and.arrow.up"
-        }
-    }
+    var title: String { "SMS with \u{201C}\(word)\u{201D}" }
+    var symbol: String { "message" }
 
     /// What lights it up in Auto-logging.
     var channel: CaptureLog.Channel {
@@ -41,40 +32,19 @@ enum SetupGuide: String, CaseIterable, Identifiable {
         case .smsRs: return .smsRs
         case .smsINR: return .smsINR
         case .smsAccount: return .smsAccount
-        case .email: return .email
-        case .screenshot: return .screenshot
         }
     }
 
     /// Whether its source is switched on.
-    func isOn(_ settings: AppSettings) -> Bool {
-        switch self {
-        case .smsRs, .smsINR, .smsAccount: return settings.smsCapture
-        case .email: return settings.emailCapture
-        case .screenshot: return settings.screenshotCapture
-        }
-    }
+    func isOn(_ settings: AppSettings) -> Bool { settings.smsCapture }
 
     /// Set up but nothing through yet: what it's waiting for.
-    var waiting: String {
-        switch self {
-        case .smsRs, .smsINR, .smsAccount: return "Waiting for an SMS"
-        case .email: return "Waiting for an email"
-        case .screenshot: return "Waiting for a share"
-        }
-    }
+    var waiting: String { "Waiting for an SMS" }
 
     /// The last screen's two lines.
-    var doneTitle: String {
-        if let word { return "\u{201C}\(word)\u{201D} is set up" }
-        return self == .email ? "Alert emails are set up" : "Screenshots are set up"
-    }
-
+    var doneTitle: String { "\u{201C}\(word)\u{201D} is set up" }
     var doneNote: String {
-        if let word { return "It lights up in Auto-logging after your next bank SMS with \u{201C}\(word)\u{201D}. If Shortcuts asks the first time, tap Always Allow." }
-        return self == .email
-            ? "It lights up in Auto-logging after your bank's next alert email."
-            : "Share any UPI receipt to \(sharedLink != nil ? shortcutName : "Log payment screenshot"), and it logs itself."
+        "It lights up in Auto-logging after your next bank SMS with \u{201C}\(word)\u{201D}. If Shortcuts asks the first time, tap Always Allow."
     }
 
     /// Ready-made shortcuts, shared from iCloud. On iOS 27 an automation travels inside its shortcut, so
@@ -86,17 +56,13 @@ enum SetupGuide: String, CaseIterable, Identifiable {
             .smsRs: "https://www.icloud.com/shortcuts/2c454ab2a1d24adfb812ee612f4914c9",
             .smsINR: "https://www.icloud.com/shortcuts/ce19d3c35c674a3591bb4d4a8725dc0e",
             .smsAccount: "https://www.icloud.com/shortcuts/d8d6d561c12a415885ed29addb6e0181",
-            .email: "https://www.icloud.com/shortcuts/8df4c4a88d36403cad524e804c56da38",
-            .screenshot: "https://www.icloud.com/shortcuts/5ea0e91f132e48808af50becc2444fc6",
         ]
     }
 
-    /// The shared shortcut's name, as it shows in Shortcuts and the share sheet (the server can rename it along
-    /// with a new link).
+    /// The shared shortcut's name, as it shows in Shortcuts (the server can rename it along with a new link).
     var shortcutName: String {
         if let name = remote["name"] as? String, !name.isEmpty { return name }
-        if let word { return "Veya Money \u{00B7} Bank SMS (\(word))" }
-        return self == .email ? "Veya Money \u{00B7} Bank emails" : "Log to Veya Money"
+        return "Veya Money \u{00B7} Bank SMS (\(word))"
     }
 
     /// The ready-made shortcut, on an iPhone that can use it (iOS 27, where automations live in shortcuts).
@@ -127,91 +93,48 @@ enum SetupGuide: String, CaseIterable, Identifiable {
     }
 
     var steps: [GuideStep] {
-        if let link = sharedLink {
-            switch self {
-            case .smsRs, .smsINR, .smsAccount: return Self.ready(.message(word ?? "Rs"), name: shortcutName, link: link)
-            case .email: return Self.ready(.email, name: shortcutName, link: link)
-            case .screenshot: return Self.readyShare(name: shortcutName, link: link)
-            }
-        }
-        switch self {
-        case .smsRs, .smsINR, .smsAccount: return Self.automation(.message(word ?? "Rs"))
-        case .email: return Self.automation(.email)
-        case .screenshot: return Self.shareShortcut
-        }
+        if let link = sharedLink { return Self.ready(.init(word: word), name: shortcutName, link: link) }
+        return Self.automation(.init(word: word))
     }
 
     // MARK: The steps
 
     /// iOS 27 with a shared shortcut: add it, open it, switch its automation on.
     private static func ready(_ kind: GuideScreen.Trigger, name: String, link: URL) -> [GuideStep] {
-        let watches: String
-        switch kind {
-        case .message(let word): watches = "bank SMS with \u{201C}\(word)\u{201D}"
-        case .email: watches = "bank alert emails"
-        }
+        let word = kind.word
         return [
             GuideStep(screen: .addShortcut(name),
                       line: "Tap **Get the shortcut**, then **Add Shortcut**.",
-                      detail: "It's ready-made: it watches for \(watches) and hands them to Veya Money.",
+                      detail: "It's ready-made: it watches for bank SMS with \u{201C}\(word)\u{201D} and hands them to Veya Money.",
                       link: link),
             GuideStep(screen: .ready(kind, name: name, open: false),
                       line: "Open it and tap the **\u{203A}** next to **where**.",
                       detail: "It arrives switched off: Apple leaves turning it on to you."),
             GuideStep(screen: .ready(kind, name: name, open: true),
                       line: "Turn **Automation** on. That's it.",
-                      detail: kind == .email
-                          ? "It sees the accounts in Apple's Mail app. The first time it runs, tap **Always Allow** if asked."
-                          : "The first time it runs, Shortcuts may ask: tap **Always Allow**."),
+                      detail: "The first time it runs, Shortcuts may ask: tap **Always Allow**."),
         ]
     }
 
-    /// iOS 27, the share-sheet shortcut: add it, then share a receipt to it.
-    private static func readyShare(name: String, link: URL) -> [GuideStep] {
-        [
-            GuideStep(screen: .addShortcut(name),
-                      line: "Tap **Get the shortcut**, then **Add Shortcut**.",
-                      detail: "It puts **\(name)** in your share sheet, for UPI receipts.",
-                      link: link),
-            GuideStep(screen: .share,
-                      line: "Try it: share a UPI receipt and tap **\(name)**.",
-                      detail: "Screenshot the receipt in GPay or PhonePe, tap the preview, then the share button."),
-        ]
-    }
-
-    /// A Message or Email automation that hands each alert to Log bank alert.
+    /// A Message automation that hands each alert to Log bank alert.
     private static func automation(_ kind: GuideScreen.Trigger) -> [GuideStep] {
-        var steps: [GuideStep] = [
+        let word = kind.word
+        return [
             GuideStep(screen: .home(.automationTab),
                       line: "Open Shortcuts, then tap **Automation** at the bottom.",
                       opensShortcuts: true),
             GuideStep(screen: .automations,
                       line: "Tap **+** at the top right.",
                       detail: "Your first automation? Tap **New Automation** in the middle instead."),
-        ]
-        switch kind {
-        case .message(let word):
-            steps += [
-                GuideStep(screen: .triggers("Message"),
-                          line: "Scroll down a little and tap **Message**."),
-                GuideStep(screen: .trigger(kind, .contains),
-                          line: "Tap **Message Contains**, type **\(word)**, then tap **Done**.",
-                          detail: "Leave Sender as it is, so alerts from every bank count.",
-                          copy: word),
-            ]
-        case .email:
-            steps += [
-                GuideStep(screen: .triggers("Email"),
-                          line: "Tap **Email**."),
-                GuideStep(screen: .trigger(kind, .sender),
-                          line: "Tap **Sender** and pick your bank's alert address.",
-                          detail: "Not in your contacts? Use **Subject Contains** with a word from your bank's alert subject instead."),
-            ]
-        }
-        steps += [
+            GuideStep(screen: .triggers("Message"),
+                      line: "Scroll down a little and tap **Message**."),
+            GuideStep(screen: .trigger(kind, .contains),
+                      line: "Tap **Message Contains**, type **\(word)**, then tap **Done**.",
+                      detail: "Leave Sender as it is, so alerts from every bank count.",
+                      copy: word),
             GuideStep(screen: .trigger(kind, .run),
                       line: "Pick **Run Immediately**, turn **Notify When Run** off, then tap **Next**.",
-                      detail: "So it logs quietly, without asking you every time."),
+                      detail: "Left on, every payment notifies you twice: once from Shortcuts, once from Veya Money."),
             GuideStep(screen: .newBlank(kind),
                       line: "Tap **New Blank Automation**."),
             GuideStep(screen: .actions(.bankAlert),
@@ -222,41 +145,11 @@ enum SetupGuide: String, CaseIterable, Identifiable {
                       line: "Tap the blue **Message** in the action."),
             GuideStep(screen: .action(.bankAlert, .variable),
                       line: "Pick **Shortcut Input** from the bar that opens.",
-                      detail: kind == .email
-                          ? "This hands each alert email to Veya Money. Without it there's nothing to read."
-                          : "This hands each new SMS to Veya Money. Without it there's nothing to read."),
+                      detail: "This hands each new SMS to Veya Money. Without it there's nothing to read."),
+            GuideStep(screen: .finished(kind),
+                      line: "Tap **Done** at the top right. That's it."),
         ]
-        if kind == .email {
-            steps.append(GuideStep(screen: .action(.bankAlert, .expand),
-                                   line: "Tap the **arrow** on the action and turn on **From an email**."))
-        }
-        steps.append(GuideStep(screen: .finished(kind),
-                               line: "Tap **Done** at the top right. That's it."))
-        return steps
     }
-
-    /// A shortcut in the share sheet that hands a screenshot to Log payment screenshot.
-    private static var shareShortcut: [GuideStep] { [
-        GuideStep(screen: .home(.plus),
-                  line: "Open Shortcuts and tap **+** at the top right.",
-                  detail: "Stay on the Shortcuts tab: this one is a shortcut, not an automation.",
-                  opensShortcuts: true),
-        GuideStep(screen: .actions(.screenshot),
-                  line: "Search **Veya**, then tap **Log payment screenshot**.",
-                  copy: "Veya"),
-        GuideStep(screen: .action(.screenshot, .slot),
-                  line: "Tap the blue **Screenshot** in the action."),
-        GuideStep(screen: .action(.screenshot, .variable),
-                  line: "Pick **Shortcut Input** from the bar that opens."),
-        GuideStep(screen: .details(.info),
-                  line: "Tap **\u{24D8}** at the bottom."),
-        GuideStep(screen: .details(.shareSheet),
-                  line: "Turn on **Show in Share Sheet**, then tap **Done**.",
-                  detail: "Then close the shortcut with **Done** too."),
-        GuideStep(screen: .share,
-                  line: "Try it: share a UPI receipt and tap **Log payment screenshot**.",
-                  detail: "Screenshot the receipt in GPay or PhonePe, tap the preview, then the share button."),
-    ] }
 }
 
 /// One step: the screen to draw, one line to do, and maybe a word to copy.
@@ -277,13 +170,7 @@ enum GuideStatus { case working, quiet, waiting, notSet }
 
 extension SetupGuide {
     /// The way its automation delivers, for "gone quiet".
-    var way: AutoLogState.Way {
-        switch self {
-        case .smsRs, .smsINR, .smsAccount: return .sms
-        case .email: return .email
-        case .screenshot: return .screenshot
-        }
-    }
+    var way: AutoLogState.Way { .sms }
 
     @MainActor var status: GuideStatus {
         if CaptureLog.shared.has(channel) {
@@ -340,13 +227,16 @@ final class GuideProgress {
 
 // MARK: - The guide screen
 
-/// One guide, full screen: the step count and bar, the drawing (swipe or Back and Next), the line, and a
-/// copy button where there's something to type. Done marks it set up and offers the next one.
+/// One guide, full screen, in the look of the onboarding steps it follows: the bars and the count at the top, the
+/// line to do in the app's Bold, the drawing under it, and the pills at the bottom over the glyph smoke. Swipe, or
+/// Next and back. The last step marks it set up and offers the next one.
 struct SetupGuideView: View {
     @State private var guide: SetupGuide
     @State private var index: Int
     @State private var finished = false
     @State private var copied: String?
+    /// The shortcut or the Shortcuts app was opened from this step: Next is the thing to tap now.
+    @State private var opened = false
     /// The guides still to do after this one, in order.
     private let queue: [SetupGuide]
     @Environment(\.dismiss) private var dismiss
@@ -364,26 +254,36 @@ struct SetupGuideView: View {
 
     var body: some View {
         let steps = guide.steps
-        VStack(spacing: 0) {
-            header(steps.count)
-            if finished {
-                doneView
-                    .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.96)))
-            } else {
-                TabView(selection: $index) {
-                    ForEach(steps.indices, id: \.self) { i in
-                        page(steps[i]).tag(i)
+        ZStack {
+            Till.ground.ignoresSafeArea()
+            GlyphSmoke(tone: .white, ink: .white.opacity(0.22), ground: Till.ground, shade: 0) { Color.clear }
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black, location: 0.8)],
+                                     startPoint: .top, endPoint: .bottom))
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                header(steps.count)
+                if finished {
+                    doneView
+                        .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.96)))
+                } else {
+                    TabView(selection: $index) {
+                        ForEach(steps.indices, id: \.self) { i in
+                            page(steps[i]).tag(i)
+                        }
                     }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .id(guide)
+                    controls(steps)
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .id(guide)
-                controls(steps.count)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
         .environment(\.colorScheme, .dark)
-        .environment(\.ember, true)
-        .onChange(of: index) { _, step in GuideProgress.shared.save(step: step, for: guide) }
+        .onChange(of: index) { _, step in
+            opened = false
+            GuideProgress.shared.save(step: step, for: guide)
+        }
         .sensoryFeedback(.selection, trigger: index)
         .sensoryFeedback(.success, trigger: finished) { _, new in new }
     }
@@ -391,110 +291,77 @@ struct SetupGuideView: View {
     // MARK: Pieces
 
     private func header(_ count: Int) -> some View {
-        VStack(spacing: 14) {
-            HStack {
-                circleButton("xmark", label: "Close") { dismiss() }
-                Spacer()
-                VStack(spacing: 2) {
-                    Text(guide.title).font(.ember(16, .semibold)).foregroundStyle(.white)
-                    Text(finished ? "All set" : "Step \(index + 1) of \(count)")
-                        .font(.ember(12.5)).foregroundStyle(Ember.dim).monospacedDigit()
-                        .contentTransition(.numericText())
-                        .animation(.easeOut(duration: 0.2), value: index)
-                }
-                Spacer()
-                circleButton("arrow.up.forward.app", label: "Open Shortcuts") { openShortcutsApp() }
+        let back = index > 0 && !finished
+        return HStack(spacing: 14) {
+            Button {
+                if back { move(to: index - 1) } else { dismiss() }
+            } label: {
+                Image(systemName: back ? "chevron.left" : "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(.white.opacity(0.16)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
             }
-            HStack(spacing: 4) {
+            .buttonStyle(TillPress(scale: 0.92))
+            .accessibilityLabel(back ? "Back" : "Close")
+            HStack(spacing: 6) {
                 ForEach(0..<count, id: \.self) { i in
-                    Capsule().fill(finished || i <= index ? Color.white : Color.white.opacity(0.1)).frame(height: 4)
+                    Capsule().fill(finished || i <= index ? Color.white : Color.white.opacity(0.26)).frame(height: 4)
                 }
             }
-            .animation(.easeOut(duration: 0.25), value: index)
-            .animation(.easeOut(duration: 0.25), value: finished)
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: index)
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: finished)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(finished ? "All set" : "Step \(index + 1) of \(count)")
+            Text(finished ? "\(count)/\(count)" : "\(index + 1)/\(count)")
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.8))
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .padding(.top, 8)
     }
 
-    private func circleButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(Circle().fill(Ember.tile))
-        }
-        .buttonStyle(EmberPress(scale: 0.9))
-        .accessibilityLabel(label)
-    }
-
     private func page(_ step: GuideStep) -> some View {
-        VStack(spacing: 22) {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(guide.title).font(Almanac.font(15, .semibold)).opacity(0.72)
+            Text(LocalizedStringKey(step.line))
+                .font(Almanac.font(28, .bold))
+                .tracking(-0.028 * 28)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+            if let detail = step.detail {
+                Text(LocalizedStringKey(detail))
+                    .font(Almanac.font(15, .medium))
+                    .lineSpacing(4)
+                    .opacity(0.82)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
+            if let note = guide.note {
+                Label(note, systemImage: "info.circle")
+                    .font(Almanac.font(13.5, .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                    .padding(.top, 14)
+            }
+            if let word = step.copy { copyChip(word).padding(.top, 14) }
             GeometryReader { geo in
                 let fit = min(1, geo.size.height / GuidePhone.size.height, geo.size.width / GuidePhone.size.width)
                 GuidePhone(screen: step.screen)
                     .scaleEffect(fit)
                     .frame(width: geo.size.width, height: geo.size.height)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                if let note = guide.note {
-                    Label(note, systemImage: "info.circle")
-                        .font(.ember(13.5, .medium))
-                        .foregroundStyle(Ember.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ember.well))
-                        .padding(.bottom, 4)
-                }
-                Text(LocalizedStringKey(step.line))
-                    .font(.ember(21, .semibold)).tracking(-0.3)
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let detail = step.detail {
-                    Text(LocalizedStringKey(detail))
-                        .font(.ember(14.5))
-                        .foregroundStyle(Ember.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if step.copy != nil || step.opensShortcuts || step.link != nil {
-                    HStack(spacing: 8) {
-                        if let link = step.link {
-                            Button {
-                                UIApplication.shared.open(link)
-                            } label: {
-                                Label("Get the shortcut", systemImage: "plus")
-                                    .font(.ember(14, .semibold))
-                                    .foregroundStyle(Ember.paleInk)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 38)
-                                    .background(Capsule().fill(.white))
-                            }
-                            .buttonStyle(EmberPress(scale: 0.95))
-                        }
-                        if let word = step.copy { copyChip(word) }
-                        if step.opensShortcuts {
-                            Button(action: openShortcutsApp) {
-                                Label("Open Shortcuts", systemImage: "arrow.up.forward")
-                                    .font(.ember(14, .semibold))
-                                    .foregroundStyle(Ember.paleInk)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 38)
-                                    .background(Capsule().fill(.white))
-                            }
-                            .buttonStyle(EmberPress(scale: 0.95))
-                        }
-                    }
-                    .padding(.top, 4)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
         }
-        .padding(.top, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 28)
     }
 
     private func copyChip(_ word: String) -> some View {
@@ -508,54 +375,61 @@ struct SetupGuideView: View {
             }
         } label: {
             HStack(spacing: 8) {
-                Text(word).font(.system(size: 15, weight: .semibold, design: .monospaced)).foregroundStyle(.white)
+                Text(word).font(.system(size: 15, weight: .semibold, design: .monospaced))
                 Image(systemName: done ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(done ? Theme.lime : Ember.dim)
                     .contentTransition(.symbolEffect(.replace))
-                Text(done ? "Copied" : "Copy").font(.ember(13.5, .medium)).foregroundStyle(done ? Theme.lime : Ember.dim)
+                Text(done ? "Copied" : "Copy").font(Almanac.font(13.5, .semibold))
             }
+            .foregroundStyle(.white.opacity(done ? 1 : 0.86))
             .padding(.horizontal, 14)
             .frame(height: 38)
-            .background(Capsule().fill(Ember.tile))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+            .background(Capsule().fill(.white.opacity(0.1)))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 1))
         }
-        .buttonStyle(EmberPress(scale: 0.95))
+        .buttonStyle(TillPress(scale: 0.95))
         .sensoryFeedback(.success, trigger: copied) { _, new in new == word }
     }
 
-    private func controls(_ count: Int) -> some View {
-        let last = index >= count - 1
+    /// Where the step starts in another app, opening it comes first; once you've been, Next does.
+    private func controls(_ steps: [GuideStep]) -> some View {
+        let step = steps[min(index, steps.count - 1)]
+        let last = index >= steps.count - 1
+        var away: (title: String, run: () -> Void)?
+        if let link = step.link {
+            away = (title: "Get the shortcut", run: { UIApplication.shared.open(link) })
+        } else if step.opensShortcuts {
+            away = (title: "Open Shortcuts", run: { openShortcutsApp() })
+        }
         return HStack(spacing: 10) {
-            if index > 0 {
-                Button {
-                    move(to: index - 1)
-                } label: {
-                    Text("Back")
-                        .font(.ember(16, .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 110, height: 54)
-                        .background(Capsule().fill(Ember.tile))
+            if let away {
+                pill(away.title, symbol: "arrow.up.right", filled: !opened) {
+                    away.run()
+                    withAnimation(.easeOut(duration: 0.3)) { opened = true }
                 }
-                .buttonStyle(EmberPress(scale: 0.96))
-                .transition(.opacity)
             }
-            Button {
+            pill(last ? "I\u{2019}ve done this" : "Next", symbol: last ? "checkmark" : "arrow.right", filled: away == nil || opened) {
                 if last { finish() } else { move(to: index + 1) }
-            } label: {
-                Text(last ? "I've done this" : "Next")
-                    .font(.ember(16, .semibold))
-                    .foregroundStyle(Ember.paleInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background(Capsule().fill(.white))
-                    .contentTransition(.opacity)
             }
-            .buttonStyle(EmberPress(scale: 0.97))
         }
         .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-        .animation(.easeOut(duration: 0.2), value: index > 0)
+        .padding(.bottom, 10)
+    }
+
+    private func pill(_ title: String, symbol: String? = nil, filled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                if let symbol { Image(systemName: symbol).font(.system(size: 14, weight: .bold)) }
+            }
+            .font(Almanac.font(16.5, .semibold))
+            .foregroundStyle(filled ? Till.ground : .white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .background(Capsule().fill(filled ? Color.white : Color.white.opacity(0.1)))
+            .overlay(Capsule().strokeBorder(.white.opacity(filled ? 0 : 0.16), lineWidth: 1))
+        }
+        .buttonStyle(TillPress(scale: 0.97))
     }
 
     private func move(to step: Int) {
@@ -568,59 +442,38 @@ struct SetupGuideView: View {
     }
 
     private var doneView: some View {
-        VStack(spacing: 0) {
-            Spacer()
+        VStack(alignment: .leading, spacing: 0) {
             Image(systemName: "checkmark")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundStyle(Theme.limeInk)
-                .frame(width: 76, height: 76)
-                .background(Circle().fill(Theme.lime))
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(Till.ground)
+                .frame(width: 64, height: 64)
+                .background(Circle().fill(.white))
                 .symbolEffect(.bounce, options: .nonRepeating, value: finished)
             Text(guide.doneTitle)
-                .font(.ember(26, .semibold)).tracking(-0.4)
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .padding(.top, 22)
+                .font(Almanac.font(34, .bold))
+                .tracking(-0.028 * 34)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 24)
             Text(guide.doneNote)
-                .font(.ember(15))
-                .foregroundStyle(Ember.dim)
-                .multilineTextAlignment(.center)
-                .padding(.top, 8)
-                .padding(.horizontal, 36)
-            Spacer()
+                .font(Almanac.font(15, .medium))
+                .lineSpacing(4)
+                .opacity(0.82)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            Spacer(minLength: 20)
             VStack(spacing: 10) {
                 if let next {
-                    Button {
-                        start(next)
-                    } label: {
-                        Text("Next: \(next.title)")
-                            .font(.ember(16, .semibold))
-                            .foregroundStyle(Ember.paleInk)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 54)
-                            .background(Capsule().fill(.white))
-                    }
-                    .buttonStyle(EmberPress(scale: 0.97))
-                    if next.word != nil && guide.word != nil {
-                        Text(next.sharedLink != nil ? "Same three steps." : "Same steps, with one new word.")
-                            .font(.ember(13)).foregroundStyle(Ember.note)
-                    }
+                    pill("Next: \(next.title)", symbol: "arrow.right", filled: true) { start(next) }
+                    Text(next.sharedLink != nil ? "Same three steps." : "Same steps, with one new word.")
+                        .font(Almanac.font(13, .medium)).foregroundStyle(.white.opacity(0.7))
                 }
-                Button {
-                    dismiss()
-                } label: {
-                    Text(next == nil ? "Done" : "Later")
-                        .font(.ember(16, .semibold))
-                        .foregroundStyle(next == nil ? Ember.paleInk : .white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 54)
-                        .background(Capsule().fill(next == nil ? Color.white : Ember.tile))
-                }
-                .buttonStyle(EmberPress(scale: 0.97))
+                pill(next == nil ? "Done" : "Later", filled: next == nil) { dismiss() }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 40)
+        .padding(.bottom, 10)
     }
 
     private func start(_ guide: SetupGuide) {
@@ -628,6 +481,7 @@ struct SetupGuideView: View {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
             self.guide = guide
             index = step
+            opened = false
             finished = false
         }
     }
@@ -638,12 +492,12 @@ struct SetupGuideView: View {
 /// The Shortcuts screens the guides draw, simplified: just what's on screen at that step, with the thing
 /// to tap lit up.
 enum GuideScreen: Equatable {
-    enum Home { case automationTab, plus }
-    enum Trigger: Equatable { case message(String), email }
-    enum TriggerSpot { case contains, sender, run }
-    enum Action { case bankAlert, screenshot }
-    enum ActionSpot { case slot, variable, expand }
-    enum DetailsSpot { case info, shareSheet }
+    enum Home { case automationTab }
+    /// "When I get a message containing …"
+    struct Trigger: Equatable { let word: String }
+    enum TriggerSpot { case contains, run }
+    enum Action { case bankAlert }
+    enum ActionSpot { case slot, variable }
 
     case home(Home)
     case automations
@@ -652,9 +506,7 @@ enum GuideScreen: Equatable {
     case newBlank(Trigger)
     case actions(Action)
     case action(Action, ActionSpot)
-    case details(DetailsSpot)
     case finished(Trigger)
-    case share
     /// iOS 27, a shared shortcut: the Add Shortcut sheet, and its editor (closed, then with the Automation
     /// switch showing).
     case addShortcut(String)
@@ -710,9 +562,7 @@ struct GuidePhone: View {
         case .newBlank(let kind): newBlank(kind)
         case .actions(let action): actions(action)
         case .action(let action, let spot): editor(action, spot: spot)
-        case .details(let spot): details(spot)
         case .finished(let kind): finished(kind)
-        case .share: share
         case .addShortcut(let name): addShortcut(name)
         case .ready(let kind, let name, let open): ready(kind, name: name, open: open)
         }
@@ -724,7 +574,7 @@ struct GuidePhone: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Spacer()
-                plus.guideFocus(spot == .plus, radius: 14)
+                plus
             }
             .frame(height: 30)
             .padding(.horizontal, 14)
@@ -819,19 +669,14 @@ struct GuidePhone: View {
     }
 
     private func trigger(_ kind: GuideScreen.Trigger, _ spot: GuideScreen.TriggerSpot) -> some View {
-        let message: Bool
-        let word: String
-        switch kind {
-        case .message(let w): message = true; word = w
-        case .email: message = false; word = ""
-        }
-        let rows: [(String, String, GuideScreen.TriggerSpot?)] = message
-            ? [("Sender", "Choose", nil), ("Message Contains", spot == .contains ? "Choose" : word, .contains)]
-            : [("Sender", spot == .sender ? "Choose" : "Your bank", .sender), ("Account", "Any", nil), ("Subject Contains", "Choose", nil)]
+        let word = kind.word
+        let rows: [(String, String, GuideScreen.TriggerSpot?)] = [
+            ("Sender", "Choose", nil), ("Message Contains", spot == .contains ? "Choose" : word, .contains),
+        ]
         let ran = spot == .run
         return VStack(alignment: .leading, spacing: 0) {
-            nav(left: "Cancel", title: message ? "Message" : "Email", right: "Next", rightOn: ran)
-            Text(message ? "WHEN I GET A MESSAGE" : "WHEN I GET AN EMAIL")
+            nav(left: "Cancel", title: "Message", right: "Next", rightOn: ran)
+            Text("WHEN I GET A MESSAGE")
                 .font(.system(size: 10, weight: .medium)).foregroundStyle(Mock.sub)
                 .padding(.horizontal, 26).padding(.bottom, 6)
             VStack(spacing: 0) {
@@ -905,8 +750,8 @@ struct GuidePhone: View {
     }
 
     private func actions(_ action: GuideScreen.Action) -> some View {
-        let names = ["Log an expense", "Log bank alert", "Log money in", "Log payment screenshot"]
-        let pick = action == .bankAlert ? "Log bank alert" : "Log payment screenshot"
+        let names = ["Log an expense", "Log bank alert", "Log money in"]
+        let pick = "Log bank alert"
         return VStack(spacing: 0) {
             Spacer().frame(height: 50)
             VStack(alignment: .leading, spacing: 0) {
@@ -953,65 +798,12 @@ struct GuidePhone: View {
     }
 
     private func editor(_ action: GuideScreen.Action, spot: GuideScreen.ActionSpot) -> some View {
-        let picked = spot == .expand
-        return VStack(spacing: 0) {
-            nav(left: "Back", title: action == .bankAlert ? nil : "Log payment screenshot", right: "Done")
-            actionCard(action, slotFocus: spot == .slot, picked: picked, typing: spot == .variable,
-                       expanded: spot == .expand, expandLit: spot == .expand)
+        VStack(spacing: 0) {
+            nav(left: "Back", title: nil, right: "Done")
+            actionCard(slotFocus: spot == .slot, picked: false, typing: spot == .variable)
                 .padding(.horizontal, 12)
             Spacer()
             if spot == .variable { variableBar }
-        }
-    }
-
-    private func details(_ spot: GuideScreen.DetailsSpot) -> some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                nav(left: "Back", title: "Log payment screenshot", right: "Done")
-                actionCard(.screenshot, slotFocus: false, picked: true, typing: false, expanded: false)
-                    .padding(.horizontal, 12)
-                Spacer()
-                HStack(spacing: 0) {
-                    ForEach(["arrow.uturn.backward", "arrow.uturn.forward", "info.circle", "square.and.arrow.up", "play.fill"], id: \.self) { symbol in
-                        Image(systemName: symbol)
-                            .font(.system(size: 14))
-                            .foregroundStyle(.white.opacity(symbol == "info.circle" ? 1 : 0.6))
-                            .frame(width: 30, height: 30)
-                            .guideFocus(spot == .info && symbol == "info.circle", radius: 15)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 46)
-                .background(Capsule().fill(Mock.raised))
-                .padding(.horizontal, 14)
-                .padding(.bottom, 16)
-            }
-            if spot == .shareSheet {
-                Color.black.opacity(0.55)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Details").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                        Spacer()
-                        Text("Done").font(.system(size: 13, weight: .semibold)).foregroundStyle(Mock.blue)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 16)
-                    VStack(spacing: 0) {
-                        toggleRow("Pin in Menu Bar", on: false, lit: false)
-                        Mock.line.frame(height: 0.5).padding(.leading, 12)
-                        toggleRow("Show in Share Sheet", on: true, lit: true)
-                        Mock.line.frame(height: 0.5).padding(.leading, 12)
-                        toggleRow("Show on Apple Watch", on: false, lit: false)
-                    }
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Mock.raised))
-                    .padding(.horizontal, 12)
-                    Spacer()
-                }
-                .frame(height: 300)
-                .frame(maxWidth: .infinity)
-                .background(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous).fill(Mock.row))
-            }
         }
     }
 
@@ -1020,46 +812,9 @@ struct GuidePhone: View {
             nav(left: "Back", title: nil, right: "Done", rightOn: true)
             Text(summary(kind)).font(.system(size: 12)).foregroundStyle(Mock.sub)
                 .padding(.horizontal, 16).padding(.bottom, 10)
-            actionCard(.bankAlert, slotFocus: false, picked: true, typing: false, expanded: kind == .email)
+            actionCard(slotFocus: false, picked: true, typing: false)
                 .padding(.horizontal, 12)
             Spacer()
-        }
-    }
-
-    private var share: some View {
-        ZStack(alignment: .bottom) {
-            // the receipt being shared, as blank lines
-            VStack(spacing: 10) {
-                Circle().fill(Mock.green.opacity(0.8)).frame(width: 34, height: 34)
-                Capsule().fill(Color.white.opacity(0.5)).frame(width: 90, height: 10)
-                Capsule().fill(Color.white.opacity(0.25)).frame(width: 130, height: 6)
-                Capsule().fill(Color.white.opacity(0.25)).frame(width: 110, height: 6)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.top, 40)
-            Color.black.opacity(0.45)
-            VStack(alignment: .leading, spacing: 12) {
-                Capsule().fill(Color.white.opacity(0.25)).frame(width: 34, height: 4).frame(maxWidth: .infinity).padding(.top, 6)
-                HStack(spacing: 12) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Mock.raised).frame(width: 40, height: 40)
-                    }
-                }
-                .padding(.horizontal, 14)
-                VStack(spacing: 0) {
-                    shareRow("doc.on.doc", "Copy", lit: false)
-                    Mock.line.frame(height: 0.5).padding(.leading, 40)
-                    shareRow("indianrupeesign", SetupGuide.screenshot.sharedLink != nil ? SetupGuide.screenshot.shortcutName : "Log payment screenshot", lit: true)
-                    Mock.line.frame(height: 0.5).padding(.leading, 40)
-                    shareRow("folder", "Save to Files", lit: false)
-                }
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Mock.raised))
-                .padding(.horizontal, 12)
-                Spacer()
-            }
-            .frame(height: 280)
-            .frame(maxWidth: .infinity)
-            .background(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous).fill(Mock.row))
         }
     }
 
@@ -1124,15 +879,11 @@ struct GuidePhone: View {
     /// The shortcut as it arrives: its trigger (switched off) over Log bank alert. Open, the trigger shows
     /// its two switches with Automation on.
     private func ready(_ kind: GuideScreen.Trigger, name: String, open: Bool) -> some View {
-        let field: String, value: String
-        switch kind {
-        case .message(let word): field = "Message"; value = word
-        case .email: field = "Subject"; value = "alert"
-        }
-        return readyEditor(kind, name: name, field: field, value: value, open: open)
+        let word = kind.word
+        return readyEditor(name: name, value: word, open: open)
     }
 
-    private func readyEditor(_ kind: GuideScreen.Trigger, name: String, field: String, value: String, open: Bool) -> some View {
+    private func readyEditor(name: String, value: String, open: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
@@ -1159,9 +910,9 @@ struct GuidePhone: View {
                     .padding(.top, 8)
                 }
                 HStack(spacing: 5) {
-                    Image(systemName: kind == .email ? "envelope.fill" : "message.fill").font(.system(size: 11))
-                        .foregroundStyle(kind == .email ? Mock.blue : Mock.green)
-                    Text(kind == .email ? "When I receive an email where" : "When I receive a message where")
+                    Image(systemName: "message.fill").font(.system(size: 11))
+                        .foregroundStyle(Mock.green)
+                    Text("When I receive a message where")
                         .font(.system(size: 12)).foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.8)
                     Image(systemName: open ? "chevron.down.circle" : "chevron.right.circle")
@@ -1175,7 +926,7 @@ struct GuidePhone: View {
                 .frame(height: 40)
                 Mock.line.frame(height: 0.5)
                 HStack(spacing: 5) {
-                    token(field, variable: false, typing: false)
+                    token("Message", variable: false, typing: false)
                     Text("contains").font(.system(size: 12)).foregroundStyle(.white)
                     token(value, variable: false, typing: false)
                     Spacer()
@@ -1214,7 +965,7 @@ struct GuidePhone: View {
                 Text("Log").font(.system(size: 12)).foregroundStyle(.white)
                 HStack(spacing: 3) {
                     Image(systemName: "message").font(.system(size: 8.5, weight: .semibold))
-                    Text(kind == .email ? "Email" : "Message").font(.system(size: 11.5, weight: .medium))
+                    Text("Message").font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(Mock.blue)
                 .padding(.horizontal, 6)
@@ -1235,10 +986,7 @@ struct GuidePhone: View {
     // MARK: Parts
 
     private func summary(_ kind: GuideScreen.Trigger) -> String {
-        switch kind {
-        case .message(let word): return "When I get a message containing \u{201C}\(word)\u{201D}"
-        case .email: return "When I get an email from your bank"
-        }
+        "When I get a message containing \u{201C}\(kind.word)\u{201D}"
     }
 
     private var plus: some View {
@@ -1293,44 +1041,23 @@ struct GuidePhone: View {
         .padding(.bottom, 16)
     }
 
-    private func actionCard(_ action: GuideScreen.Action, slotFocus: Bool, picked: Bool, typing: Bool, expanded: Bool,
-                            expandLit: Bool = false) -> some View {
-        let slot = action == .bankAlert ? "Message" : "Screenshot"
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 5) {
-                Image(systemName: "indianrupeesign").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black))
-                Text("Log").font(.system(size: 12.5)).foregroundStyle(.white).fixedSize()
-                // The slot keeps its whole name (the step says "tap the blue Message"); the words after it
-                // give way instead.
-                token(picked ? "Shortcut Input" : slot, variable: picked, typing: typing)
-                    .guideFocus(slotFocus, radius: 6)
-                    .layoutPriority(1)
-                Text(action == .bankAlert ? "as a bank alert" : "payment").font(.system(size: 12.5)).foregroundStyle(.white)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 2)
-                if action == .bankAlert {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Mock.sub)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: 20, height: 20)
-                        .guideFocus(expandLit, radius: 10)
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 44)
-            if expanded {
-                Mock.line.frame(height: 0.5)
-                HStack {
-                    Text("From an email").font(.system(size: 12.5)).foregroundStyle(.white)
-                    Spacer()
-                    toggle(on: true)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 38)
-                .guideFocus(expandLit, radius: 8)
-            }
+    private func actionCard(slotFocus: Bool, picked: Bool, typing: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "indianrupeesign").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black))
+            Text("Log").font(.system(size: 12.5)).foregroundStyle(.white).fixedSize()
+            // The slot keeps its whole name (the step says "tap the blue Message"); the words after it
+            // give way instead.
+            token(picked ? "Shortcut Input" : "Message", variable: picked, typing: typing)
+                .guideFocus(slotFocus, radius: 6)
+                .layoutPriority(1)
+            Text("as a bank alert").font(.system(size: 12.5)).foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 2)
         }
+        .padding(.horizontal, 10)
+        .frame(height: 44)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Mock.row))
     }
 
@@ -1398,30 +1125,6 @@ struct GuidePhone: View {
             .overlay(alignment: on ? .trailing : .leading) {
                 Circle().fill(.white).frame(width: 19, height: 19).padding(2)
             }
-    }
-
-    private func toggleRow(_ title: String, on: Bool, lit: Bool) -> some View {
-        HStack {
-            Text(title).font(.system(size: 13)).foregroundStyle(.white)
-            Spacer()
-            toggle(on: on)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 42)
-        .opacity(lit ? 1 : 0.45)
-        .guideFocus(lit, radius: 8)
-    }
-
-    private func shareRow(_ symbol: String, _ title: String, lit: Bool) -> some View {
-        HStack(spacing: 10) {
-            Text(title).font(.system(size: 13)).foregroundStyle(.white)
-            Spacer()
-            Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(.white)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .opacity(lit ? 1 : 0.45)
-        .guideFocus(lit, radius: 8)
     }
 
     private func placeholderRow(width: CGFloat) -> some View {

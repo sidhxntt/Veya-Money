@@ -351,6 +351,9 @@ struct GoalTillView: View {
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Till.tile))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 0.5))
 
+            AskWrenCard(topic: wrenTopic(goal))
+                .padding(.top, 8)
+
             if let group = goal.groupID.flatMap({ store.groups[$0] }) {
                 VStack(spacing: 0) {
                     TillRow(symbol: "rectangle.stack", title: group.name, detail: "Open the group") {
@@ -393,6 +396,31 @@ struct GoalTillView: View {
         .padding(.horizontal, 16)
         .padding(.top, 40)
         .padding(.bottom, 60)
+    }
+
+    /// What it takes a month to get there, or how long it takes at the pace so far.
+    private func wrenTopic(_ goal: Goal) -> WrenTopic {
+        let left = max(0, goal.target - goal.saved)
+        let schedule = store.goalSchedule(goal)
+        let take: String
+        if left == 0 {
+            take = "You\u{2019}re there. Ask me what to save for next."
+        } else if let schedule {
+            let short = schedule.perMonth - schedule.thisMonth
+            take = short > 0 ? "\(store.inr(short)) more this month keeps you on time."
+                : "This month is done. \(store.inr(schedule.perMonth)) a month gets you there on time."
+        } else {
+            take = "Done in a year at \(store.inr((left + 11) / 12)) a month. Set a date and I\u{2019}ll keep track."
+        }
+        var facts = "\(goal.name): \(store.inrShown(goal.saved)) saved of \(store.inrShown(goal.target)), \(store.inrShown(left)) to go."
+        if let schedule {
+            facts += " Wanted by \(Planner.monthYear(schedule.date)), \(schedule.months) months: \(store.inrShown(schedule.perMonth)) a month, \(store.inrShown(schedule.thisMonth)) added this month."
+        } else {
+            facts += " No date set."
+        }
+        facts += " Monthly income \(store.inrShown(store.monthlyIncome))."
+        return WrenTopic(title: goal.name, take: take,
+                         question: left == 0 ? "What should I save for next?" : "How do I reach \(goal.name) sooner?", facts: facts)
     }
 
     private func thisMonthCount(_ goal: Goal) -> Int {

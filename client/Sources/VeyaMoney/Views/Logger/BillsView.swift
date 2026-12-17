@@ -57,7 +57,10 @@ struct BillsView: View {
 
     @ViewBuilder
     private var sections: some View {
-                if day == nil { RepeatSuggestionsCard() }
+                if day == nil {
+                    if let topic = wrenTopic { AskWrenCard(topic: topic) }
+                    RepeatSuggestionsCard()
+                }
                 FormCard(title: day.map { "Due \(store.weekday($0)), \($0) \(store.monthShort)" } ?? "Bills") {
                     let list = billList
                     if list.isEmpty { emptyText(day == nil ? "No upcoming bills." : "No bills that day.") }
@@ -150,6 +153,29 @@ struct BillsView: View {
                         }
                     }
                 }
+    }
+
+    // MARK: Wren
+
+    /// What every bill, EMI and subscription comes to a month, and how much of your income that takes.
+    private var wrenTopic: WrenTopic? {
+        let bills = store.bills.reduce(0) { $0 + $1.amount }
+        let emis = store.planner.emis.reduce(0) { $0 + $1.amount }
+        let subs = store.subscriptions.reduce(0) { $0 + store.subscriptionShare($1) }
+        let total = bills + emis + subs
+        guard total > 0 else { return nil }
+        let income = store.monthlyIncome
+        let take = income > 0 ? "All of this takes \(total * 100 / income)% of what you earn in a month."
+            : "All of this comes to \(store.inr(total)) a month."
+        var dues: [String] = []
+        for bill in store.bills { dues.append("\(bill.name) \(store.inrShown(bill.amount)) due \(bill.due)\(bill.paid ? " (paid)" : "")") }
+        for emi in store.planner.emis {
+            dues.append("\(emi.name) EMI \(store.inrShown(emi.amount)) on \(emi.day), \(emi.monthsLeft) months left\(emi.paidThisMonth ? " (paid)" : "")")
+        }
+        for sub in store.subscriptions { dues.append("\(sub.name) subscription, your part \(store.inrShown(store.subscriptionShare(sub)))") }
+        let month = "bills \(store.inrShown(bills)), EMIs \(store.inrShown(emis)), subscriptions \(store.inrShown(subs))"
+        return WrenTopic(title: "your bills", take: take, question: "Which of my bills should I deal with first?",
+                         facts: "Today is \(store.today) \(store.monthShort). A month: \(month). Income \(store.inrShown(income)).\n\(dues.prefix(25).joined(separator: ", "))")
     }
 
     // MARK: Header

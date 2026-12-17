@@ -31,7 +31,7 @@ extension AppStore {
             swatch = Theme.settledSwatch
         case .income:
             let type = t.incomeType ?? .other
-            subtitle = (t.status == .review ? "Money in · " : "\(type.label) · ") + "\(t.source)" + (t.recurringID != nil ? " · monthly" : "")
+            subtitle = (t.status == .review ? "Money in · " : "\(type.label) · ") + "\(t.sourceLabel)" + (t.recurringID != nil ? " · monthly" : "")
             amount = "+" + inr(t.total)
             color = Theme.green
             swatch = Swatch(bg: type.color, fg: Theme.ink)
@@ -58,11 +58,11 @@ extension AppStore {
                 subtitle = "Your share of \(inr(t.total)) · \(group.name)"
                 amount = "−" + inr(t.share)
             } else if let emi = emiLabel(t) {
-                subtitle = "\(emi) · \(t.source)"
+                subtitle = "\(emi) · \(t.sourceLabel)"
                 amount = "−" + inr(t.share)
             } else {
                 let parts = t.parts.isEmpty ? t.category.label : "\(t.parts.count) categories"
-                subtitle = "\(t.source) · \(timeLabel(t.minute)) · \(parts)" + (t.recurringID != nil ? " · monthly" : "")
+                subtitle = "\(t.sourceLabel) · \(timeLabel(t.minute)) · \(parts)" + (t.recurringID != nil ? " · monthly" : "")
                 amount = "−" + inr(t.status == .review ? t.total : t.share)
             }
         }

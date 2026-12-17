@@ -153,23 +153,40 @@ extension Notifications {
     }
 }
 
+/// Both use the completion handler, called on the main thread. The `async` versions finish on a background thread, and
+/// UIKit crashes there ("Call must be made on main thread") as it takes the app's snapshot after a tap.
 extension Notifications: UNUserNotificationCenterDelegate {
+    /// UIKit's handler, carried to the main actor and called once.
+    private struct Finish<Answer>: @unchecked Sendable { let call: (Answer) -> Void }
+
     /// Group activity from other people still shows while the app is open.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let finish = Finish(call: completionHandler)
+        Task { @MainActor in finish.call([.banner, .sound]) }
     }
 
     /// Tapping one opens what it's about: `link` is a veyamoney:// link.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let link = response.notification.request.content.userInfo["link"] as? String, let url = URL(string: link) else { return }
-        await MainActor.run { AppStore.shared.handle(url) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let url = (response.notification.request.content.userInfo["link"] as? String).flatMap(URL.init(string:))
+        let finish = Finish<Void>(call: { _ in completionHandler() })
+        Task { @MainActor in
+            if let url { AppStore.shared.open(url) }
+            finish.call(())
+        }
     }
 }
 
 /// Hands the APNs token from UIKit to `Notifications`.
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// Before launch ends, or iOS drops the tap that opened the app.
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = Notifications.shared
+        return true
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Notifications.shared.registered(deviceToken)
     }

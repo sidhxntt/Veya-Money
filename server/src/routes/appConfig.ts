@@ -27,7 +27,7 @@ appConfigRouter.get('/config', opener, opensLimiter, (req, res) => {
   res.set('cache-control', 'public, max-age=300').json({
     minimumVersion: config.MIN_APP_VERSION ?? null,
     appStoreUrl: config.APP_STORE_URL ?? null,
-    features: { wren: config.FEATURE_WREN, invites: config.FEATURE_INVITES },
+    features: { wren: config.FEATURE_WREN, invites: config.FEATURE_INVITES, magazine: config.FEATURE_MAGAZINE },
     guides: config.SHORTCUT_GUIDES ?? {},
   });
 });

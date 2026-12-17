@@ -76,6 +76,10 @@ enum Route: Hashable, Sendable {
     case acrossGroups
     case settle(SettleTarget)
     case newGroup
+    /// A new group with this person already picked.
+    case newGroupWith(String)
+    /// Everyone you've been in a group with.
+    case people
     case groupSettings(String)
     // Goals & plans
     case bill(String)
@@ -99,6 +103,10 @@ enum Route: Hashable, Sendable {
     /// Your stats, from the Profile screen.
     case stats
     case veyaMoneyAI
+    /// Wren, already asking about one insight or a magazine story.
+    case askWren(WrenTopic)
+    /// The weekly money magazine.
+    case magazine
     case moneyPlan
 }
 

@@ -441,6 +441,8 @@ struct Person: Codable, Identifiable, Hashable, Sendable {
     var gender: Gender = .unspecified
     /// Someone outside your contacts added for one expense (a friend's friend, a parent who paid).
     var isGuest: Bool = false
+    /// Their Veya Money account, once they've joined a group with you: they can be added to another straight away.
+    var accountID: String? = nil
 
     /// The UPI ID to pay them on: the first of theirs.
     var mainUPI: String { Ledger.mainUPI(upi) }
@@ -723,6 +725,9 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     var accountID: String? = nil
 
     var sortKey: Int { day * 10_000 + minute }
+    /// How its source reads on screen.
+    var sourceLabel: String { source == "Bank" ? "Bank transfer" : source }
+
     /// Read from a bank alert, an email or a screenshot, here or on another device.
     var fromAlert: Bool { rawText != nil || rawHash != nil }
 
@@ -815,13 +820,12 @@ struct AppSettings: Codable, Hashable, Sendable {
     /// The year you were born, so your age stays right as the years pass. Nil if you'd rather not say.
     var birthYear: Int? = nil
     var smsCapture = true
-    var screenshotCapture = true
-    /// On like the others: no email reaches the app until you add the Email automation, so off only turned it away.
-    var emailCapture = true
     var faceID = true
     var hideAmounts = false
     var indianFormat = true
     var showPaise = false
+    /// The taps, clicks and chimes (Blip).
+    var appSounds = true
     var notifyReview = true
     var notifyBills = true
     var notifyGroups = true

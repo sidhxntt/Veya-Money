@@ -129,10 +129,12 @@ struct MonthInsightsView: View {
                             sharedCard
                         }
                         .fixedSize(horizontal: false, vertical: true)
+                        if let topic = paidWithTopic { AskWrenCard(topic: topic) }
                         friendsCard
                     case .habits:
                         habitsLine
                         habitsGrid
+                        if let topic = habitsTopic { AskWrenCard(topic: topic) }
                         MonthCalendar(monthsAgo: monthsAgo)
                     case .cashFlow:
                         cashFlowHero
@@ -369,7 +371,7 @@ struct MonthInsightsView: View {
     private var takeaways: some View {
         let items = takeawayItems
         if !items.isEmpty {
-            FormCard(title: "What stands out") {
+            FormCard(title: "What stands out", wren: takeawaysTopic) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: LineIcon.line(item.symbol))
@@ -399,7 +401,7 @@ struct MonthInsightsView: View {
         let start = LedgerChart.Point(label: store.dayLabel(1, monthsAgo: monthsAgo), value: 0)
         let points: [LedgerChart.Point] = [start] + actual.enumerated().map { LedgerChart.Point(label: store.dayLabel($0.offset + 1, monthsAgo: monthsAgo), value: $0.element) }
         let ghost: [Int]? = usual.map { [0] + Array($0.prefix(actual.count)) }
-        return FormCard(title: "Pace") {
+        return FormCard(title: "Pace", wren: paceTopic) {
             VStack(alignment: .leading, spacing: 12) {
                 // The Logger's line: this month so far, a usual month by the same day dashed under it,
                 // and where it's heading at this pace as the dashed level.
@@ -458,7 +460,7 @@ struct MonthInsightsView: View {
         let usual = usualByCategory
         let rows = categoryRows
         if !rows.isEmpty {
-            FormCard(title: usual.isEmpty ? "Where it's going" : "Categories against a usual month") {
+            FormCard(title: usual.isEmpty ? "Where it's going" : "Categories against a usual month", wren: categoriesTopic) {
                 VStack(alignment: .leading, spacing: 12) {
                     ValueBars(items: rows.map { row in
                                   let diff = row.spent - row.expected
@@ -485,7 +487,7 @@ struct MonthInsightsView: View {
         let spend = store.spendByCategory(monthsAgo: monthsAgo)
         let budgets = store.budgets.filter { $0.value > 0 }.sorted { (spend[$0.key] ?? 0) * 100 / $0.value > (spend[$1.key] ?? 0) * 100 / $1.value }
         if !budgets.isEmpty {
-            FormCard(title: "Budgets") {
+            FormCard(title: "Budgets", wren: budgetsTopic) {
                 ForEach(Array(budgets.enumerated()), id: \.offset) { index, item in
                     let spent = spend[item.key] ?? 0
                     let projected = isCurrent ? store.projectedSpend(item.key) : spent
@@ -529,7 +531,7 @@ struct MonthInsightsView: View {
         let values = dailyFlexible
         let average = values.isEmpty ? 0 : values.reduce(0, +) / values.count
         let points: [LedgerChart.Point] = values.enumerated().map { LedgerChart.Point(label: store.dayLabel($0.offset + 1, monthsAgo: monthsAgo), value: $0.element) }
-        return FormCard(title: "Day-to-day, each day") {
+        return FormCard(title: "Day-to-day, each day", wren: dailyTopic) {
             VStack(alignment: .leading, spacing: 12) {
                 // The Logger's line, a day at a time, with the average as the dashed level.
                 LedgerChart(points: points,
@@ -668,7 +670,7 @@ struct MonthInsightsView: View {
     @ViewBuilder
     private var friendsCard: some View {
         if isCurrent {
-            FormCard(title: "Between friends") {
+            FormCard(title: "Between friends", wren: friendsTopic) {
                 InfoRow(label: "Friends owe you", value: store.inr(store.totalOwedToMe), valueColor: Till.good)
                 InfoRow(label: "You owe friends", value: store.inr(store.totalIOwe), valueColor: Till.ink)
             }
@@ -684,7 +686,7 @@ struct MonthInsightsView: View {
         let refunds = store.txns.filter { $0.monthsAgo == monthsAgo && $0.kind == .refund && $0.status == .logged }.reduce(0) { $0 + $1.total }
         let paidBack = store.txns.filter { $0.monthsAgo == monthsAgo && $0.kind == .received }.reduce(0) { $0 + $1.total }
         if moneyIn > 0 || refunds > 0 || paidBack > 0 {
-            FormCard(title: "Money in") {
+            FormCard(title: "Money in", wren: moneyInTopic) {
                 ForEach(byType, id: \.key) { type, amount in
                     HStack(spacing: 10) {
                         IncomeIcon(type: type, size: 30)
@@ -715,7 +717,7 @@ struct MonthInsightsView: View {
     private var comingUpCard: some View {
         let upcoming = store.upcomingFixed
         if !upcoming.isEmpty {
-            FormCard(title: "Still to come this month") {
+            FormCard(title: "Still to come this month", wren: comingUpTopic) {
                 ForEach(upcoming.prefix(6)) { item in
                     HStack(spacing: 10) {
                         CategoryIcon(category: item.category, size: 30)
@@ -762,7 +764,7 @@ struct MonthInsightsView: View {
         let slices = [DialDonut.Slice(label: "Fixed", value: fixed, color: ChartTone.orange),
                       DialDonut.Slice(label: "Still due", value: due, color: ChartTone.plum),
                       DialDonut.Slice(label: "Day-to-day", value: flexible, color: ChartTone.blue)].filter { $0.value > 0 }
-        return FormCard(title: "Fixed and day-to-day") {
+        return FormCard(title: "Fixed and day-to-day", wren: fixedTopic) {
             VStack(alignment: .leading, spacing: 12) {
                 DialDonut(title: "Fixed and day-to-day",
                           slices: slices.isEmpty ? [DialDonut.Slice(label: "Nothing yet", value: 1, color: ChartTone.blue)] : slices,
@@ -790,6 +792,233 @@ struct MonthInsightsView: View {
         }
     }
 
+    // MARK: Wren on each card
+
+    /// Days still to come this month, after today.
+    private var daysAhead: Int { max(0, store.daysInMonth(ago: monthsAgo) - lastDay) }
+
+    /// Where the month stands, for Wren: goes with every card's own figures. Real amounts, never on the screen.
+    private var monthFacts: String {
+        var out = "\(monthName): \(store.inrShown(spent)) spent by day \(lastDay) of \(store.daysInMonth(ago: monthsAgo))."
+        if let curve = usualCumulative, let total = curve.last {
+            let byNow = curve[min(lastDay, curve.count) - 1]
+            out += " A usual month is at \(store.inrShown(byNow)) by that day and ends at \(store.inrShown(total))."
+        }
+        if isCurrent { out += " Heading for \(store.inrShown(projected)) by the end." }
+        return out
+    }
+
+    /// The month's biggest payees in a category (or in all of it): "Swiggy ₹4,200 (9 payments), …".
+    private func payees(_ category: Category?, limit: Int = 4) -> [(name: String, amount: Int, count: Int)] {
+        let rows = counted.filter { category == nil || $0.category == category }
+        let byName = Dictionary(grouping: rows, by: { MerchantNames.key($0.title) })
+        let totals: [(name: String, amount: Int, count: Int)] = byName.values.map { group in
+            (name: group[0].title, amount: group.reduce(0) { $0 + $1.share }, count: group.count)
+        }
+        return Array(totals.filter { $0.amount > 0 }.sorted { $0.amount > $1.amount }.prefix(limit))
+    }
+
+    private func payeesLine(_ list: [(name: String, amount: Int, count: Int)]) -> String {
+        list.map { "\($0.name) \(store.inrShown($0.amount)) (\($0.count) payment\($0.count == 1 ? "" : "s"))" }.joined(separator: ", ")
+    }
+
+    private var takeawaysTopic: WrenTopic {
+        let up: [CategoryRow] = categoryRows.filter { $0.expected > 0 && $0.spent > $0.expected }
+        let hot: CategoryRow? = up.max { $0.spent - $0.expected < $1.spent - $1.expected }
+        let take: String
+        if let hot {
+            take = "\(hot.category.label) is the one to look at first. It\u{2019}s the furthest over usual."
+        } else if usualByCategory.isEmpty {
+            take = "Once a full month is logged I can tell you what\u{2019}s unusual here."
+        } else {
+            take = isCurrent ? "No category is above its usual. Ask me what to keep an eye on." : "Ask me what \(monthName) says about the months after it."
+        }
+        return WrenTopic(title: "what stands out in \(monthName)", take: take,
+                         question: isCurrent ? "What should I look at first this month?" : "What can I learn from \(monthName)?",
+                         facts: monthFacts + "\n" + takeawayItems.map { $0.text }.joined(separator: "\n"))
+    }
+
+    private var paceTopic: WrenTopic {
+        let usualTotal = usualCumulative?.last ?? 0
+        let take: String
+        if isCurrent, usualTotal > 0, daysAhead > 0 {
+            let room = (usualTotal - spent) / daysAhead
+            take = room > 0 ? "About \(store.inr(room)) a day from here, bills included, lands you on a usual month."
+                : "You\u{2019}ve already spent what a usual month costs, with \(daysAhead) day\(daysAhead == 1 ? "" : "s") to go."
+        } else if usualTotal > 0 {
+            let gap = spent - usualTotal
+            take = gap == 0 ? "\(monthName) ended right on a usual month."
+                : "\(monthName) ended \(store.inr(abs(gap))) \(gap > 0 ? "above" : "below") a usual month."
+        } else {
+            take = isCurrent ? "Once a full month is logged I can tell you if this pace is normal for you." : "This is the month the next ones are measured against."
+        }
+        return WrenTopic(title: "the pace in \(monthName)", take: take,
+                         question: isCurrent ? "Is my pace this month okay, and what is driving it?" : "Why did \(monthName) cost what it did?",
+                         facts: monthFacts + "\nMost went to: " + payeesLine(payees(nil)))
+    }
+
+    private var categoriesTopic: WrenTopic? {
+        let rows = categoryRows
+        guard let top = rows.first else { return nil }
+        let label = top.category.label
+        let places = payees(top.category)
+        let gap = top.spent - top.expected
+        let take: String
+        if gap < 0 {
+            take = "\(label) has come down the most, \(store.inr(-gap)) under a usual month."
+        } else if let place = places.first {
+            take = "In \(label), most went to \(place.name): \(store.inr(place.amount))\(place.count > 1 ? " over \(place.count) payments" : "")."
+        } else {
+            take = "\(label) has moved the most."
+        }
+        let list: [String] = rows.map { row -> String in
+            let usual: String = row.expected > 0 ? " (usually \(store.inrShown(row.expected)))" : ""
+            return "\(row.category.label) \(store.inrShown(row.spent))\(usual)"
+        }
+        let facts = "\(monthFacts)\nBy category: \(list.joined(separator: ", ")).\nIn \(label): \(payeesLine(places))"
+        return WrenTopic(title: "categories in \(monthName)", take: take, question: "What is behind my \(label) spending?", facts: facts)
+    }
+
+    private var budgetsTopic: WrenTopic {
+        let spend = store.spendByCategory(monthsAgo: monthsAgo)
+        var list: [(category: Category, spent: Int, limit: Int)] = []
+        for (category, limit) in store.budgets where limit > 0 { list.append((category, spend[category] ?? 0, limit)) }
+        list.sort { Double($0.spent) / Double($0.limit) > Double($1.spent) / Double($1.limit) }
+        let over = list.filter { $0.spent > $0.limit }
+        let tightest = list.first { $0.spent <= $0.limit }
+        let take: String
+        if !isCurrent {
+            take = "\(list.count - over.count) of \(list.count) budget\(list.count == 1 ? "" : "s") held in \(monthName)."
+        } else if let tightest {
+            let perDay = (tightest.limit - tightest.spent) / max(1, daysAhead + 1)
+            take = "\(tightest.category.label) stays inside its budget at \(store.inr(perDay)) a day from today."
+        } else {
+            take = "Every budget is used up. Ask me which limit was set too low."
+        }
+        let lines: [String] = list.map { "\($0.category.label) \(store.inrShown($0.spent)) of \(store.inrShown($0.limit))" }
+        return WrenTopic(title: "budgets in \(monthName)", take: take,
+                         question: isCurrent ? "How do I stay inside my budgets?" : "Are my budgets set right?",
+                         facts: "\(monthFacts)\nBudgets: \(lines.joined(separator: ", "))")
+    }
+
+    private var fixedTopic: WrenTopic {
+        let fixed = store.fixedSpend(monthsAgo: monthsAgo)
+        let flexible = store.flexibleSpend(monthsAgo: monthsAgo)
+        let tenth = flexible / max(1, lastDay) * 30 / 10
+        let biggest = store.txns.filter { $0.monthsAgo == monthsAgo && store.isFixed($0) }.sorted { $0.share > $1.share }.prefix(6)
+        let names: [String] = biggest.map { "\($0.title) \(store.inrShown($0.share))" }
+        var facts: String = "\(monthFacts)\nFixed \(store.inrShown(fixed)), day-to-day \(store.inrShown(flexible))."
+        if isCurrent { facts += " Still due: \(store.inrShown(store.fixedStillDue))." }
+        facts += "\nBiggest fixed costs: \(names.joined(separator: ", "))"
+        let take: String = tenth > 0 ? "A tenth less on day-to-day frees about \(store.inr(tenth)) a month." : "Ask me what counts as a fixed cost here."
+        return WrenTopic(title: "fixed and day-to-day costs", take: take, question: "Which of my costs could I bring down?", facts: facts)
+    }
+
+    /// Under the two donuts: how you paid, and how much of it was with groups.
+    private var paidWithTopic: WrenTopic? {
+        let parts = paidParts
+        let total = parts.reduce(0) { $0 + $1.amount }
+        guard total > 0, let top = parts.max(by: { $0.amount < $1.amount }) else { return nil }
+        let shared = max(0, store.spendEntries(monthsAgo: monthsAgo).filter { $0.txn.groupID != nil }.reduce(0) { $0 + $1.amount })
+        var take: String = "\(top.kind.rawValue) carries \(top.amount * 100 / total)% of it"
+        take += shared > 0 ? ", and \(min(100, shared * 100 / total))% is your part of group bills." : "."
+        let ways: [String] = parts.map { "\($0.kind.rawValue) \(store.inrShown($0.amount))" }
+        return WrenTopic(title: "how you paid in \(monthName)", take: take, question: "What does the way I pay say about my spending?",
+                         facts: "\(monthFacts)\nPaid with: \(ways.joined(separator: ", ")). Your share of group bills: \(store.inrShown(shared)).")
+    }
+
+    private var friendsTopic: WrenTopic? {
+        let owed = store.totalOwedToMe, owe = store.totalIOwe
+        guard owed > 0 || owe > 0 else { return nil }
+        let perDay = store.flexibleSpend(monthsAgo: monthsAgo) / max(1, lastDay)
+        let days = perDay > 0 ? owed / perDay : 0
+        let take: String
+        if owed >= owe, days >= 1 {
+            take = "What friends owe you covers about \(days) day\(days == 1 ? "" : "s") of your day-to-day spending."
+        } else if owed == owe {
+            take = "It evens out: you owe as much as you\u{2019}re owed."
+        } else if owed > owe {
+            take = "Friends owe you \(store.inr(owed - owe)) more than you owe them."
+        } else {
+            take = "Once everyone settles, you pay out \(store.inr(owe - owed)) more than you get back."
+        }
+        let people: [String] = store.balancesAcrossGroups().filter { $0.net != 0 }.map { balance -> String in
+            let who = store.name(balance.person)
+            return balance.net > 0 ? "\(who) owes you \(store.inrShown(balance.net))" : "you owe \(who) \(store.inrShown(-balance.net))"
+        }
+        return WrenTopic(title: "money between friends", take: take, question: "Who should I settle up with first?",
+                         facts: "Friends owe you \(store.inrShown(owed)); you owe friends \(store.inrShown(owe)). \(people.joined(separator: ", "))")
+    }
+
+    private var dailyTopic: WrenTopic? {
+        let values = dailyFlexible
+        let total = values.reduce(0, +)
+        guard total > 0 else { return nil }
+        let top = values.enumerated().sorted { $0.element > $1.element }.prefix(3).filter { $0.element > 0 }
+        let share = top.reduce(0) { $0 + $1.element } * 100 / total
+        let days: [String] = top.map { day -> String in
+            let date = day.offset + 1
+            var line = "\(store.dayLabel(date, monthsAgo: monthsAgo)) \(store.inrShown(day.element))"
+            if let biggest = counted.filter({ $0.day == date }).max(by: { $0.share < $1.share }) {
+                line += " (biggest: \(biggest.title) \(store.inrShown(biggest.share)))"
+            }
+            return line
+        }
+        let take = top.count == 1 ? "All of it was on one day." : "Your \(top.count) biggest days make up \(share)% of this."
+        return WrenTopic(title: "day-to-day spending in \(monthName)", take: take, question: "What drove my biggest spending days?",
+                         facts: monthFacts + "\nBiggest day-to-day days: " + days.joined(separator: ", "))
+    }
+
+    /// Under the habits tiles.
+    private var habitsTopic: WrenTopic? {
+        let rows = counted
+        guard !rows.isEmpty else { return nil }
+        let small = rows.filter { $0.share > 0 && $0.share < 300 }
+        let sum = small.reduce(0) { $0 + $1.share }
+        let aMonth = sum * 30 / max(1, lastDay)
+        let often = payees(nil, limit: 50).max { $0.count < $1.count }
+        let take: String
+        if small.count >= 3 {
+            take = "Spends under ₹300 come to about \(store.inr(aMonth * 12)) a year at this rate."
+        } else if let often, often.count > 1 {
+            take = "\(often.name) is your most regular stop: \(often.count) times, \(store.inr(often.amount))."
+        } else {
+            take = "Not much of a pattern yet. It shows after a few more days."
+        }
+        return WrenTopic(title: "your habits in \(monthName)", take: take, question: "Which of my habits costs me the most?",
+                         facts: "\(monthFacts)\n\(small.count) spends under ₹300, \(store.inrShown(sum)) in all.\nMost went to: \(payeesLine(payees(nil, limit: 6)))")
+    }
+
+    private var moneyInTopic: WrenTopic? {
+        let byType = store.incomeByType(monthsAgo: monthsAgo)
+        let moneyIn = byType.values.reduce(0, +)
+        guard moneyIn > 0 else { return nil }
+        let kept = moneyIn - spent
+        let fifth = moneyIn / 5
+        let due = isCurrent ? store.fixedStillDue : 0
+        let take: String
+        if kept - due >= fifth {
+            take = isCurrent ? "That leaves more than a fifth even after what\u{2019}s still due. Give it a job before it gets spent." : "That was more than a fifth kept."
+        } else {
+            take = "Keeping a fifth would be \(store.inr(fifth)). You\(isCurrent ? "\u{2019}re" : " were") \(store.inr(fifth - (kept - due))) away from that\(due > 0 ? " after what\u{2019}s still due" : "")."
+        }
+        let kinds: [String] = byType.sorted { $0.value > $1.value }.map { "\($0.key.label) \(store.inrShown($0.value))" }
+        var facts: String = "\(monthFacts)\nMoney in \(store.inrShown(moneyIn)): \(kinds.joined(separator: ", "))."
+        if due > 0 { facts += " Bills and other fixed costs still due: \(store.inrShown(due))." }
+        return WrenTopic(title: "money in and kept in \(monthName)", take: take, question: "How am I doing at keeping what comes in?", facts: facts)
+    }
+
+    private var comingUpTopic: WrenTopic? {
+        let upcoming = store.upcomingFixed
+        guard let biggest = upcoming.max(by: { $0.amount < $1.amount }) else { return nil }
+        let due = store.fixedStillDue
+        let left = store.moneyIn(monthsAgo: 0) - spent - due
+        let items: [String] = upcoming.prefix(10).map { "\($0.title) \(store.inrShown($0.amount)) on \($0.day) \(store.monthShort)" }
+        let take = left >= 0 ? "What\u{2019}s come in this month covers all of it, with \(store.inr(left)) over."
+            : "\(biggest.title) is the big one, \(store.inr(biggest.amount)) on \(biggest.day) \(store.monthShort)."
+        return WrenTopic(title: "what\u{2019}s still to come", take: take, question: "Can I cover everything that\u{2019}s still to come this month?",
+                         facts: "\(monthFacts)\nMoney in so far: \(store.inrShown(store.moneyIn(monthsAgo: 0))). Still due \(store.inrShown(due)): \(items.joined(separator: ", "))")
+    }
 }
 
 // MARK: - Pages

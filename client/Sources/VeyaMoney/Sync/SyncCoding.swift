@@ -318,6 +318,8 @@ struct GroupExtra: Codable {
     var presence: [String: DayRange] = [:]
     /// Members in the order the app shows them (contact ids, "me" for you).
     var memberOrder: [String] = []
+    /// The member row of each person named above: their ids are the writing phone's own (see `SharedPeople`).
+    var who: [String: String]? = nil
 }
 
 /// Who a group member is in the app: the contact id, avatar and initials.
@@ -325,6 +327,9 @@ struct MemberExtra: Codable {
     var personId: String?
     var initials: String?
     var gender: Gender?
+    /// The row of whoever made the group. Older versions wrote `personId: "me"` instead, which every other phone
+    /// in the group took for itself.
+    var creator: Bool?
 }
 
 /// Expense fields beyond title, amount, payers and splits. Money here is in paise, like the rest of the row.
@@ -337,6 +342,9 @@ struct ExpenseExtra: Codable {
     var foreignAmount: Double?
     var reimbursed = false
     var refunded = 0
+    /// The member row of each person named in `paidBy`, `payments` and the items: their ids are the writing
+    /// phone's own (see `SharedPeople`).
+    var who: [String: String]? = nil
 }
 
 /// Settle-up fields beyond who paid whom: the kind and the day.

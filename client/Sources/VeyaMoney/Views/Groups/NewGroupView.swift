@@ -1,39 +1,38 @@
 import SwiftUI
 
 /// Start a group: name and look, who's in it, and how it should work, with a live preview of
-/// the card at the top and the create button pinned at the bottom.
+/// the card at the top and the create button pinned at the bottom. People you've been in a group with are
+/// suggested and go straight in; everyone else joins from the invite link, which opens as soon as it's made.
 struct NewGroupView: View {
     @Environment(AppStore.self) private var store
     @State private var name = ""
     @State private var colorIndex = 3
-    @State private var members: Set<String> = []
-    /// People added by name who aren't in your contacts.
-    @State private var newPeople: [String] = []
+    @State private var members: Set<String>
     @State private var tripMode = false
     @State private var simplify = true
     @State private var defaultSplit: SplitDefault = .equal
     @State private var budgetText = ""
-    @State private var showNewPerson = false
-    @State private var newPersonName = ""
+    @State private var search = ""
     @FocusState private var nameFocused: Bool
+
+    /// `with`: someone already picked (from the People list).
+    init(with person: String? = nil) {
+        _members = State(initialValue: person.map { [$0] } ?? [])
+    }
 
     private var cleanName: String { name.trimmingCharacters(in: .whitespaces) }
 
-    /// Picked people in a steady order: contacts first, then anyone added by name.
-    private var picked: [String] {
-        store.contacts.map(\.id).filter { members.contains($0) } + newPeople.filter { members.contains($0) }
-    }
+    /// Picked people in a steady order.
+    private var picked: [String] { store.knownPeople.map(\.id).filter { members.contains($0) } }
 
-    private var missing: String? {
-        cleanName.isEmpty ? "Name the group" : members.isEmpty ? "Add at least one person" : nil
-    }
+    private var missing: String? { cleanName.isEmpty ? "Name the group" : nil }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 preview
                 section("Name & look") { detailsCard }
-                section("People", trailing: members.isEmpty ? "" : "\(members.count) added") { peopleCard }
+                section("People", trailing: members.isEmpty ? "" : "\(members.count) picked") { peopleCard }
                 section("How it works") { optionsCard }
             }
             .padding(.horizontal, 16)
@@ -44,13 +43,6 @@ struct NewGroupView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .almanacScreen("New group")
-        .alert("Add someone", isPresented: $showNewPerson) {
-            TextField("Their name", text: $newPersonName)
-            Button("Add") { addNewPerson() }
-            Button("Cancel", role: .cancel) { newPersonName = "" }
-        } message: {
-            Text("For someone who isn't in your contacts yet.")
-        }
     }
 
     // MARK: Preview
@@ -150,37 +142,43 @@ struct NewGroupView: View {
     // MARK: People
 
     private var peopleCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            FlowLayout(spacing: 8) {
-                ForEach(store.contacts.map(\.id) + newPeople, id: \.self) { person in
-                    personChip(person)
-                }
-                Button {
-                    showNewPerson = true
-                } label: {
-                    Label("Someone new", systemImage: "plus")
-                        .font(Almanac.font(13, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 14)
-                        .frame(height: 40)
-                        .background(Capsule().strokeBorder(Theme.tabIdle, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
-                }
-                .buttonStyle(.plain)
-            }
-            if store.contacts.count > 1 {
-                Button(members.count == store.contacts.count + newPeople.count ? "Clear all" : "Add everyone") {
-                    withAnimation(.snappy) {
-                        if members.count == store.contacts.count + newPeople.count {
-                            members = []
-                        } else {
-                            members = Set(store.contacts.map(\.id) + newPeople)
-                        }
+        let known = store.knownPeople
+        let wanted = search.trimmingCharacters(in: .whitespaces)
+        let shown = wanted.isEmpty ? known : known.filter { $0.name.localizedCaseInsensitiveContains(wanted) }
+        return VStack(alignment: .leading, spacing: 14) {
+            if !known.isEmpty {
+                Text("People you\u{2019}ve been in a group with").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                if known.count > 8 {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.subtle)
+                        TextField("Search", text: $search).font(Almanac.font(15, .medium)).autocorrectionDisabled()
                     }
+                    .padding(.horizontal, 14)
+                    .frame(height: 42)
+                    .background(Capsule().strokeBorder(Theme.softLine, lineWidth: 1.5))
                 }
-                .font(Almanac.font(13, .semibold))
-                .foregroundStyle(Theme.ink)
-                .underline()
-                .buttonStyle(.plain)
+                FlowLayout(spacing: 8) {
+                    ForEach(shown) { person in personChip(person.id) }
+                }
+                if shown.isEmpty {
+                    Text("Nobody called \u{201C}\(wanted)\u{201D}. Send them the invite link instead.")
+                        .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                }
+                RowDivider()
+            }
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "link")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 34, height: 34)
+                    .overlay(Circle().strokeBorder(Theme.softLine, lineWidth: 1.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(known.isEmpty ? "Invite people with a link" : "Everyone else joins with a link")
+                        .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                    Text("You\u{2019}ll get it as soon as the group is made. Send it to anyone, or let them scan the code.")
+                        .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(20)
@@ -214,17 +212,6 @@ struct NewGroupView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(store.name(person))
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func addNewPerson() {
-        let trimmed = newPersonName.trimmingCharacters(in: .whitespaces)
-        newPersonName = ""
-        guard !trimmed.isEmpty else { return }
-        let id = store.addGuest(named: trimmed)
-        withAnimation(.snappy) {
-            newPeople.append(id)
-            members.insert(id)
-        }
     }
 
     // MARK: How it works
@@ -311,9 +298,16 @@ struct NewGroupView: View {
 
     private func create() {
         guard missing == nil else { return }
-        store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked, tripMode: tripMode,
+        let id = store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked, tripMode: tripMode,
                           budget: tripMode && rupees(budgetText) > 0 ? rupees(budgetText) : nil,
                           simplify: simplify, defaultSplit: defaultSplit)
         store.pop()
+        store.push(.group(id))
+        // The way in for everyone else.
+        guard AppConfig.shared.invites else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            store.sheet = .inviteQR(id)
+        }
     }
 }

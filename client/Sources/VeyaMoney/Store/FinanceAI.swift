@@ -6,10 +6,21 @@ import SwiftUI
 extension AppStore {
     /// One request: kept in the history (Asked before) and answered on the phone when it can; anything
     /// else goes to Wren on the server. The screen plays it out.
-    func askAI(_ question: String) async -> ChatMessage {
+    ///
+    /// Asked from an insight or a magazine story (`topic`), it goes to the server first with that card's figures: the
+    /// phone's rules go by words in the question and would answer about the month instead.
+    func askAI(_ question: String, about topic: WrenTopic? = nil) async -> ChatMessage {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         var reply = answer(text)
-        if reply.unknown, let server = await askServer(text) { reply = server }
+        if let topic {
+            if let server = await askServer(text, about: topic) {
+                reply = server
+            } else if text == topic.question || reply.unknown {
+                reply = answerOffline(topic)
+            }
+        } else if reply.unknown, let server = await askServer(text) {
+            reply = server
+        }
         chat.append(ChatMessage(fromAI: false, text: text))
         chat.append(reply)
         return reply
@@ -377,7 +388,7 @@ extension AppStore {
 
         if matches(q, ["spend", "spent", "month", "total", "categor", "where", "money"]) {
             let rows = spend.sorted { $0.value > $1.value }.map { ($0.key.label, $0.value, $0.key.color) }
-            var text = "You've spent \(inr(total)) so far in \(monthName). That's your share only, across bank SMS, alert emails, screenshots and group expenses."
+            var text = "You've spent \(inr(total)) so far in \(monthName). That's your share only, across bank SMS, what you added and group expenses."
             var steps = ["Read \(paymentsThisMonth) payments in \(monthName)", "Your share: \(inr(total))"]
             if let top = rows.first {
                 text += " \(top.0) is your biggest category."

@@ -136,8 +136,18 @@ struct AddExpenseView: View {
         }
         .onChange(of: screenshotItem) { _, item in
             guard let item else { return }
+            // From the moment it's picked: fetching one from iCloud can take longer than reading it.
+            withAnimation(.snappy) {
+                reading = true
+                fillMessage = nil
+            }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self) { await readScreenshot(data) }
+                if let data = await PhotoIntake.load(item) {
+                    await readScreenshot(data)
+                } else {
+                    withAnimation(.snappy) { fillMessage = PhotoIntake.failed }
+                }
+                withAnimation(.snappy) { reading = false }
                 screenshotItem = nil
             }
         }
@@ -280,9 +290,8 @@ struct AddExpenseView: View {
             HStack(spacing: 6) {
                 Text(done ? (txnID == nil ? "Logged" : "Saved") : what)
                     .foregroundStyle(done ? Till.good : Till.ink)
-                Text("· \(dayText) · \(method.rawValue)")
+                Text("· \(dayText) · \(method.label)")
                     .foregroundStyle(Till.ink3)
-                if reading { ProgressView().controlSize(.small).tint(Till.ink2) }
             }
             .font(.system(size: 14, weight: .medium, design: .monospaced))
             .lineLimit(1)
@@ -290,7 +299,7 @@ struct AddExpenseView: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Amount \(store.inr(amount)), \(what), \(dayText), \(method.rawValue)")
+        .accessibilityLabel("Amount \(store.inr(amount)), \(what), \(dayText), \(method.label)")
     }
 
     private var dayText: String {
@@ -394,12 +403,13 @@ struct AddExpenseView: View {
             Button { showScanner = true } label: { FillPill(title: "Scan bill", symbol: "doc.viewfinder") }
                 .buttonStyle(TillPress(scale: 0.95))
             PhotosPicker(selection: $screenshotItem, matching: .images) {
-                FillPill(title: "Photo", symbol: "photo")
+                FillPill(title: reading ? "Reading\u{2026}" : "Photo", symbol: "photo", busy: reading)
             }
             .buttonStyle(TillPress(scale: 0.95))
             Button { pasteAlert() } label: { FillPill(title: "Paste alert", symbol: "doc.on.clipboard") }
                 .buttonStyle(TillPress(scale: 0.95))
         }
+        .disabled(reading)
     }
 
     /// Fills in what the scanner read, without overwriting anything you typed. The page is attached.
@@ -445,7 +455,7 @@ struct AddExpenseView: View {
 
     private func pasteAlert() {
         guard let text = UIPasteboard.general.string, let alert = AlertParser.parse(text, ownUPI: store.settings.upi, ownDigits: store.accountDigits) else {
-            withAnimation(.snappy) { fillMessage = "Copy a bank SMS or alert email first, then tap Paste alert." }
+            withAnimation(.snappy) { fillMessage = "Copy a bank SMS first, then tap Paste alert." }
             return
         }
         withAnimation(.snappy) {
@@ -545,7 +555,7 @@ struct AddExpenseView: View {
                 } label: {
                     VStack(spacing: 7) {
                         Image(systemName: LineIcon.line(option.symbol)).font(.system(size: 18, weight: .light))
-                        Text(option.rawValue).font(.system(size: 12.5, weight: .semibold))
+                        Text(option.label).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(selected ? Till.ground : Till.ink)
                     .frame(maxWidth: .infinity, minHeight: 66)
@@ -775,7 +785,7 @@ struct AddExpenseView: View {
                     .foregroundStyle(Till.ink)
                     .frame(width: 30, height: 20)
                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.white.opacity(0.08)))
-                Text(isIncome ? "Into \(method.rawValue)" : "Paid with \(method.rawValue)")
+                Text(method == .bank ? (isIncome ? "By bank transfer" : "Paid by bank transfer") : isIncome ? "Into \(method.label)" : "Paid with \(method.label)")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Till.ink)
                 Spacer(minLength: 8)
@@ -984,10 +994,15 @@ struct LineIcon: View {
 private struct FillPill: View {
     let title: String
     let symbol: String
+    var busy = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .light))
+            if busy {
+                ProgressView().controlSize(.small).tint(Till.ink)
+            } else {
+                Image(systemName: symbol).font(.system(size: 14, weight: .light))
+            }
             Text(title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(Till.ink)

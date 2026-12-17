@@ -293,6 +293,7 @@ final class AppStore {
         clearAll()
         goTab(.logger)
         AppLock.shared.follow(false)
+        AlertPrints.clear()
         UserDefaults.standard.set(false, forKey: onboardingDoneKey)
     }
 
@@ -336,6 +337,12 @@ final class AppStore {
     var contacts: [Person] {
         people.values.filter { $0.id != "me" && !$0.isGuest }.sorted { $0.name < $1.name }
     }
+
+    /// The people with Veya Money you've been in a group with: who a new group suggests.
+    var knownPeople: [Person] { contacts.filter { $0.accountID != nil } }
+
+    /// Your groups this person is in now, in the order of the Groups tab.
+    func sharedGroups(with person: String) -> [FinGroup] { orderedGroups.filter { $0.members.contains(person) } }
 
     // MARK: - Money model
 
@@ -739,6 +746,23 @@ final class AppStore {
         if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }
         showToast("Transaction deleted")
+    }
+
+    /// Swiped away in To review: not logged, and its alert won't bring it back. Undo puts it back in the deck.
+    func ignoreReview(_ id: String) {
+        guard let index = txns.firstIndex(where: { $0.id == id }) else { return }
+        let t = txns[index]
+        let before = deletedAlerts
+        forgetAlerts(of: t)
+        txns.remove(at: index)
+        Toasts.shared.show(Toast(
+            id: "ignored", tone: .done, title: "Ignored", body: "\(t.title) \(inr(t.total)) won\u{2019}t be logged.", action: "Undo",
+            perform: { [weak self] in
+                guard let self, self.txn(id) == nil else { return }
+                self.keepDeletedAlerts(before)
+                self.txns.insert(t, at: min(index, self.txns.count))
+            },
+            then: ("Put back", "It\u{2019}s in To review again.")))
     }
 
     func clearReviewInbox() {
@@ -1150,8 +1174,9 @@ final class AppStore {
         groups[id] = group
     }
 
+    @discardableResult
     func createGroup(name: String, colorIndex: Int, members: [String], tripMode: Bool, budget: Int? = nil,
-                     simplify: Bool = true, defaultSplit: SplitDefault = .equal) {
+                     simplify: Bool = true, defaultSplit: SplitDefault = .equal) -> String {
         let id = nextID("g")
         groups[id] = FinGroup(id: id, name: name, colorIndex: colorIndex, members: ["me"] + members, tripMode: tripMode,
                               simplifyDebts: simplify, meta: tripMode ? "Trip" : "New group", budget: budget,
@@ -1159,6 +1184,7 @@ final class AppStore {
         groupOrder.append(id)
         selectedGroupID = id
         showToast("\(name) created")
+        return id
     }
 
     func addMember(_ personID: String, to groupID: String) {
@@ -1199,7 +1225,8 @@ final class AppStore {
                             excludeReason: bill.notSpending ? "Bill payment" : nil), at: 0)
             showToast("\(bill.name) marked paid" + (bill.notSpending ? " · not counted as spending" : " · added to Home"))
         } else {
-            txns.removeAll { $0.billID == id }
+            // This month's payment only: earlier months' stay in the history.
+            txns.removeAll { $0.billID == id && $0.monthsAgo == 0 }
             showToast("\(bill.name) marked unpaid")
         }
     }

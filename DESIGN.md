@@ -66,7 +66,7 @@ Each screen modifier sets `.environment(\.colorScheme, .dark)`, an inline naviga
 
 `Theme.personPalette` holds six soft avatar swatches (`Swatch(bg:fg:)`): peach `#FFE2B8`/`#7A4300`, mint `#D7F7E8`/`#0B5A37`, blue `#DCE6FF`/`#1E3A8A`, lilac `#EDE5FF`/`#4B2A99`, rose `#FFDCDC`/`#8A1C1C`, butter `#FFF4B8`/`#5C4A00`. `settledSwatch`, `owedSwatch` and `subSwatch` reuse mint, rose and lilac.
 
-`Theme.sourceColor(_:)` colours the dot that says where a payment was captured: HDFC SMS `#2F6BFF`, ICICI SMS `#6FA3FF`, Card `#111317`, Screenshot `#3DDC97`, Bill scan `#FFB547`, Group `#FFC94D`, any UPI app `#7C5CFF`, anything else `#B4B9C2`.
+`Theme.sourceColor(_:)` colours the dot that says where a payment was captured: HDFC SMS `#2F6BFF`, ICICI SMS `#6FA3FF`, Card `#111317`, Screenshot (older rows) `#3DDC97`, Bill scan `#FFB547`, Group `#FFC94D`, any UPI app `#7C5CFF`, anything else `#B4B9C2`.
 
 `Theme.outline` is `2` (pt): the sticker outline width in the light look.
 
@@ -333,6 +333,14 @@ Wren sits on Till's ground and inks so it matches the other tabs.
 Sounds through `Blip`: 520→880 when you hold and it starts listening, 300→220 when a hold is let go or cancelled, 880 then 660 when the request is sent, a 2100 Hz noise click as each step ticks, 784 then 1175 when the answer is finished, 300→620 then 1480 when Keep flies the card into the tray, 420→200 when the card is dismissed, 420→240 on Stop, and a 1500 Hz noise click for New chat. Wren declares no haptics of its own.
 
 **Reduce Motion:** the drop's clock stops, its envelope holds at 0.7, eased values jump to their targets, and the whole answer shows at once.
+
+### Wren on an insight (`Views/AI/AskWren.swift`)
+
+Every insight card ends with a row: `WrenMark` (the drop, 26pt and still), one line at 13.5 medium, "Ask Wren" at 12 semibold in `Till.ink2`, and the arrow. `FormCard(title:wren:)` puts it inside the card after a divider; `AskWrenCard` gives it a tile for a pair of cards or a whole section. The line says something the card doesn't (what to do, what a number means), never repeats it, and never names a product to buy. One per card, one per section in group insights.
+
+## The Money Edit (`Views/Magazine/MagazineView.swift`)
+
+The weekly magazine, in Ember: black, `Ember.tile` cards, the system face. Pages swipe: the cover, a page a story, the sources. `MagazineArt` is the only colour: the story's kind as Ember's glow from the top right under the grain (spending `Ember.toneColor`, saving and investing `#1FA971`, a fact `#D9822B`), darkened at the bottom where the headline sits. "For you" lines are `Ember.accent`.
 
 ## Shared components (`Design/Components.swift`)
 
