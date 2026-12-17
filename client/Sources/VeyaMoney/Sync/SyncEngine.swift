@@ -51,6 +51,8 @@ final class SyncEngine {
     @ObservationIgnored private var sentGroups: [String: SentGroup] = [:]
     /// Each group's member row id for each person in it ("me" is you).
     @ObservationIgnored private var memberIDs: [String: [String: String]] = [:]
+    /// Your member row in a group, to tell your own changes in its history.
+    func myMemberID(in groupID: String) -> String? { memberIDs[groupID]?["me"] }
 
     @ObservationIgnored private var watching = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -523,7 +525,11 @@ final class SyncEngine {
         }
         let twins = Self.twins(in: txns)
         store.refill(\.txns, txns.filter { !twins.contains($0.id) }.sorted { ($0.monthsAgo, -$0.sortKey) < ($1.monthsAgo, -$1.sortKey) })
-        store.refill(\.bills, list("bill", Bill.self) { MonthRoll.bill($0, passed: $1) })
+        var endedBills: [String] = []
+        store.refill(\.bills, list("bill", Bill.self) { bill, passed in
+            guard !MonthRoll.billEnded(bill, passed: passed) else { endedBills.append(bill.id); return nil }
+            return MonthRoll.bill(bill, passed: passed)
+        })
         store.refill(\.subscriptions, list("subscription", Subscription.self) { MonthRoll.subscription($0, passed: $1) })
         store.refill(\.lent, list("lent", LentItem.self))
         store.refill(\.goals, list("goal", Goal.self))
@@ -647,14 +653,15 @@ final class SyncEngine {
             for (id, row) in cache.expenses { if let version = row["version"] as? Int { expenseVersions[id] = version } }
         }
         sentRecords = personalRecords().mapValues { Wire.fingerprint($0.data) }
-        // A twin left out above is still on the server: the next save deletes it there.
+        // A twin left out above is still on the server: the next save deletes it there. So is a one-off bill that's over.
         for id in twins { sentRecords["txn/\(id)"] = Data() }
         // Held back: never sent, so the offline copy keeps them with the changes still to go.
         for t in held { sentRecords["txn/\(t.id)"] = Data() }
+        for id in endedBills { sentRecords["bill/\(id)"] = Data() }
         sentMe = Wire.fingerprint(meDoc())
         sentGroups = groupWires().mapValues(Self.fingerprints)
         loaded = true
-        if !twins.isEmpty, !fromCopy { scheduleSave() }
+        if !twins.isEmpty || !endedBills.isEmpty, !fromCopy { scheduleSave() }
         if fromCopy {
             // What hadn't gone up before the app closed still has to: mark it unsent.
             for key in pendingOverlay.keys { sentRecords[key] = Data() }
@@ -663,7 +670,13 @@ final class SyncEngine {
         }
         if store.chat.isEmpty { store.resetChat() }  // a reload keeps the conversation
         // Not on the copy: another phone may have logged this month's already.
-        if !fromCopy { store.runRecurring(quiet: true) }
+        if !fromCopy {
+            store.runRecurring(quiet: true)
+            // Group expenses that repeat monthly: this month's copy, on its day (R4).
+            store.runGroupRepeats()
+            // Envelopes whose leftover goes to savings: last month's counts as saved this month.
+            store.settleEnvelopeLeftover()
+        }
         return fromCopy
     }
 
@@ -1374,6 +1387,8 @@ final class SyncEngine {
                 extra.foreignAmount = e.foreignAmount
                 extra.reimbursed = e.reimbursed
                 extra.refunded = Paise.from(rupees: e.refunded)
+                extra.repeatMonthly = e.repeatMonthly
+                extra.repeatOf = e.repeatOf
                 let items = (Wire.object(e.items) as? [JSON] ?? []).map { item -> JSON in
                     var item = item
                     item["price"] = Paise.from(rupees: (item["price"] as? Int) ?? 0)

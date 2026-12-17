@@ -945,7 +945,7 @@ final class AppStore {
 
     /// Keeps the Logger row for a group expense matching it: your share, how you paid, whether it counts.
     /// The Logger only holds this month, so older expenses only affect the group.
-    private func syncTxn(for expense: GroupExpense, source: String) {
+    func syncTxn(for expense: GroupExpense, source: String) {
         let mine = expense.splits["me"] ?? 0
         let iPaid = (expense.paidAmounts["me"] ?? 0) > 0
         let myMethod = expense.payments.first { $0.person == "me" }?.method ?? expense.method
@@ -1328,14 +1328,19 @@ final class AppStore {
         showToast("Bill deleted")
     }
 
-    func addBill(name: String, amount: Int, due: Int) {
+    /// `every` other than monthly counts from `from` (a month index; this month when nil).
+    func addBill(name: String, amount: Int, due: Int, every: BillEvery = .monthly, from: Int? = nil) {
         bills.append(Bill(id: nextID("b"), name: name, amount: amount, due: due, paid: false, source: "Added by you",
-                          repeats: "Monthly", category: .bills))
+                          repeats: every.rawValue, category: .bills,
+                          fromMonth: every == .monthly ? nil : Bill.monthText(from ?? monthIndex)))
         showToast("\(name) added")
     }
 
-    func addSubscription(name: String, amount: Int, renewsDay: Int) {
-        subscriptions.append(Subscription(id: nextID("u"), name: name, amount: amount, renews: "\(renewsDay) \(monthShort)", groupID: nil))
+    /// A yearly one renews in the month `month` (a month index; this month when nil) every year.
+    func addSubscription(name: String, amount: Int, renewsDay: Int, yearly: Bool = false, month: Int? = nil) {
+        let named = yearly ? Planner.monthNames[(month ?? monthIndex) % 12] : monthShort
+        subscriptions.append(Subscription(id: nextID("u"), name: name, amount: amount, renews: "\(renewsDay) \(named)", groupID: nil,
+                                          yearly: yearly ? true : nil))
         showToast("\(name) added")
     }
 
@@ -1402,14 +1407,6 @@ final class AppStore {
     func addGoal(name: String, target: Int, groupID: String?) {
         goals.append(Goal(id: nextID("go"), name: name, target: target, saved: 0, groupID: groupID, contributions: []))
         showToast("\(name) created")
-    }
-
-    func contribute(_ goalID: String, amount: Int) {
-        guard let index = goals.firstIndex(where: { $0.id == goalID }) else { return }
-        goals[index].saved += amount
-        // Every amount is kept, on your own goals too: each one is a marble in the goal's tank.
-        goals[index].contributions.append(Contribution(who: "You", amount: amount, date: Date()))
-        showToast("\(inr(amount)) added to \(goals[index].name)")
     }
 
     // MARK: - Rules

@@ -29,6 +29,7 @@ final class Notifications: NSObject {
         UIApplication.shared.registerForRemoteNotifications()
         scheduleWeeklyRecap()
         await scheduleBillReminders()
+        await schedulePlanReminders()
     }
 
     func registered(_ token: Data) {
@@ -122,20 +123,29 @@ extension Notifications {
     /// the month's end (31 in a 30-day month) falls on its last day, as on the server.
     nonisolated static func billReminders(bills: [Bill], emis: [EMI], now: Date, calendar: Calendar = .current,
                                           amount: (Int) -> String) -> [BillReminder] {
-        struct Item { let key: String; let name: String; let amount: Int; let day: Int; let paidNow: Bool; let thisMonth: Bool; let nextMonth: Bool }
-        let items: [Item] = bills.map { Item(key: "bill-\($0.id)", name: $0.name, amount: $0.amount, day: $0.due, paidNow: $0.paid,
-                                             thisMonth: true, nextMonth: true) }
-            + emis.map { Item(key: "bill-emi-\($0.id)", name: "\($0.name) EMI", amount: $0.amount, day: $0.day, paidNow: $0.paidThisMonth,
-                              // Unpaid this month, this month's instalment is one of those left.
-                              thisMonth: $0.monthsLeft > 0, nextMonth: $0.monthsLeft > ($0.paidThisMonth ? 0 : 1)) }
+        /// `due(offset, month)`: whether it reminds in the month `offset` months from now (`month`, its index).
+        struct Item { let key: String; let name: String; let amount: Int; let day: Int; let due: (Int, Int) -> Bool }
+        let items: [Item] = bills.map { bill in
+            // This month only while it's owed (not paid or skipped); a quarterly, yearly or one-off bill only in its months.
+            Item(key: "bill-\(bill.id)", name: bill.name, amount: bill.amount, day: bill.due) { offset, month in
+                offset == 0 ? !bill.paid && bill.skipped != true && bill.isDue(inMonth: month) : bill.isDue(inMonth: month)
+            }
+        }
+            + emis.map { emi in
+                Item(key: "bill-emi-\(emi.id)", name: "\(emi.name) EMI", amount: emi.amount, day: emi.day) { offset, _ in
+                    // Unpaid this month, this month's instalment is one of those left.
+                    offset == 0 ? emi.isOwed : emi.monthsLeft > (emi.paidThisMonth || emi.skipped == true ? 0 : 1)
+                }
+            }
         guard let monthStart = calendar.dateInterval(of: .month, for: now)?.start else { return [] }
         let horizon = now.addingTimeInterval(40 * 86_400)
         var out: [BillReminder] = []
         for offset in 0...2 {
             guard let month = calendar.date(byAdding: .month, value: offset, to: monthStart),
                   let days = calendar.range(of: .day, in: .month, for: month)?.count else { continue }
-            for item in items where item.day >= 1 {
-                if offset == 0 ? (item.paidNow || !item.thisMonth) : !item.nextMonth { continue }
+            let parts = calendar.dateComponents([.year, .month], from: month)
+            let index = (parts.year ?? 0) * 12 + (parts.month ?? 1) - 1
+            for item in items where item.day >= 1 && item.due(offset, index) {
                 guard let dueDay = calendar.date(byAdding: .day, value: min(item.day, days) - 1, to: month),
                       let due = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: dueDay) else { continue }
                 let stamp = calendar.dateComponents([.year, .month, .day], from: due)
@@ -179,7 +189,10 @@ extension Notifications: UNUserNotificationCenterDelegate {
     /// Tapping one opens what it's about: `link` is a veyamoney:// link.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let url = (response.notification.request.content.userInfo["link"] as? String).flatMap(URL.init(string:))
+        // The payday reminder's "Add to goals" button adds Save first's amounts as it opens.
+        let link = response.actionIdentifier == Notifications.saveFirstAction
+            ? "veyamoney://payday/save" : response.notification.request.content.userInfo["link"] as? String
+        let url = link.flatMap(URL.init(string:))
         let finish = Finish<Void>(call: { _ in completionHandler() })
         Task { @MainActor in
             if let url { AppStore.shared.open(url) }

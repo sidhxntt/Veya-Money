@@ -78,6 +78,74 @@ struct PlanHomeView: View {
         .enableInjection()
     }
 
+    /// Each envelope this month: what it holds (with last month's leftover or what it borrowed) and what's left.
+    private var envelopesCard: some View {
+        let list = store.envelopes()
+        let s = store.planner.styleSettings
+        return FormCard(title: "Envelopes") {
+            if list.isEmpty { emptyText("No envelopes filled yet.") }
+            ForEach(list) { envelope in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(envelope.category.label).font(Knead.font(15, .semibold))
+                        Spacer()
+                        Text(envelope.left <= 0 ? "Empty" : "\(store.inr(envelope.left)) left")
+                            .font(Knead.font(13, .semibold)).foregroundStyle(envelope.left <= 0 ? Theme.red : Theme.ink)
+                    }
+                    let notes: [String] = [
+                        envelope.rolledOver > 0 ? "\(store.inr(envelope.rolledOver)) rolled over from \(store.shortMonthName(ago: 1))" : nil,
+                        envelope.borrowedFrom.isEmpty ? nil : "Borrowed \(store.inr(envelope.borrowed)) from \(AppStore.list(Array(Set(envelope.borrowedFrom)).map(\.label).sorted()))",
+                        envelope.lentTo.isEmpty ? nil : "Lent \(store.inr(-envelope.borrowed)) to \(AppStore.list(Array(Set(envelope.lentTo)).map(\.label).sorted()))",
+                    ].compactMap { $0 }
+                    Text("\(store.inr(envelope.spent)) of \(store.inr(envelope.limit))" + notes.map { " · " + $0 }.joined())
+                        .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 10)
+                if envelope.id != list.last?.id { RowDivider() }
+            }
+            Text(s.whenEmpty == .borrow ? "An empty envelope borrows from the fullest one." : "You're warned at 80% and when one is empty.")
+                .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 10)
+        }
+    }
+
+    /// Each sinking fund: what's put aside, what it's for, and this month's amount to put in.
+    private var fundsCard: some View {
+        let funds = store.planner.styleSettings.funds.filter(\.on)
+        return FormCard(title: "Sinking funds") {
+            if funds.isEmpty { emptyText("No funds picked yet.") }
+            ForEach(funds) { fund in
+                let done = store.fundSetAside(fund)
+                let full = store.fundStillNeeded(fund) == 0
+                let tied = fund.billID.flatMap { id in
+                    id.hasPrefix("sub:") ? store.subscriptions.first { "sub:\($0.id)" == id }?.name : store.bills.first { $0.id == id }?.name
+                }
+                PlanRow(initial: String(fund.name.prefix(1)), swatch: Theme.subSwatch, title: fund.name,
+                        subtitle: "\(store.inr(fund.saved ?? 0)) of \(store.inr(fund.amount)) by \(Planner.monthNames[fund.month - 1])"
+                            + (tied.map { " · paying \($0) draws on it" } ?? ""),
+                        subtitleColor: Theme.subtle,
+                        amount: full ? "Ready" : store.inr(store.fundPerMonth(fund)) + "/mo",
+                        button: full || done ? ((full ? "Full" : "Put aside"), SmallButtonStyle.done) : ("Put aside", SmallButtonStyle.dark),
+                        open: nil, act: { if !full && !done { withAnimation(.snappy) { store.putAside(fund.id) } } })
+            }
+        }
+    }
+
+    /// Save first, once payday has come: one tap adds the month's amounts to the picked goals.
+    private func paydayCard(_ text: String) -> some View {
+        FormCard(title: "Payday") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(text.replacingOccurrences(of: " Tap to add it.", with: ""))
+                    .font(Knead.font(14)).foregroundStyle(Theme.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                SmallButton(title: "Add to goals", style: .dark, height: 34) { withAnimation(.snappy) { store.saveFirstNow() } }
+            }
+            .padding(.vertical, 12)
+        }
+    }
+
     private var addButton: some View {
         IconCircleButton(systemName: "plus", label: "Add a goal or to your plan") {
             store.push(.planAdd(.goal))
@@ -120,11 +188,14 @@ struct PlanHomeView: View {
     private var planContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let plan = store.plan {
+                if store.paydayPassed && !store.saveFirstDone, let payday = store.paydayMessage, payday.canAdd { paydayCard(payday.body) }
                 yourPlanCard
                 if let left = store.lastMonthLeftover { MonthEndCard(left: left) }
                 incomeCard
                 SectionLabel("Buckets · \(plan.buckets.count)").padding(.top, 2)
                 BucketsCard(plan: plan)
+                if store.planner.style == .envelopes { envelopesCard }
+                if store.planner.style == .sinkingFunds { fundsCard }
                 MonthReview(plan: plan)
                 PictureEntry()
                 Button {
@@ -367,8 +438,9 @@ struct PlanHomeView: View {
 
     // MARK: Bills, EMIs, subscriptions, lent
 
+    /// Overdue first, then what's due this month, then quarterly, yearly and one-off bills due in a later month.
     private var billList: [Bill] {
-        store.bills.filter { !$0.paid && (store.planDay == nil || $0.due == store.planDay) }.sorted { $0.due < $1.due }
+        store.planDay.map { day in store.billsOwed.filter { $0.due == day && !store.isOverdue($0) } } ?? (store.billsOwed + store.billsLater)
     }
 
     private var emiList: [EMI] {
@@ -381,10 +453,11 @@ struct PlanHomeView: View {
         SectionLabel("Bills").padding(.top, 10).padding(.bottom, 2)
         if list.isEmpty { emptyText(store.planDay == nil ? "No upcoming bills." : "No bills that day.") }
         ForEach(list) { bill in
+            let line = store.billLine(bill)
             PlanRow(initial: String(bill.name.prefix(1)), swatch: bill.category.swatch, title: bill.name,
-                    subtitle: "\(store.weekday(bill.due)), \(bill.due) \(store.monthShort) · \(bill.source)"
+                    subtitle: "\(line.text) · \(bill.source)"
                         + (store.planner.investmentBills.contains(bill.id) ? " · counts as saving" : ""),
-                    subtitleColor: bill.due <= store.today + 2 ? Theme.warn : Theme.subtle,
+                    subtitleColor: line.overdue ? Theme.red : store.isOwed(bill) && bill.due <= store.today + 2 ? Theme.warn : Theme.subtle,
                     amount: store.inr(bill.amount), button: ("Mark paid", .dark),
                     open: { store.push(.bill(bill.id)) }, act: { withAnimation(.snappy) { store.markBillPaid(bill.id) } })
         }
@@ -395,10 +468,9 @@ struct PlanHomeView: View {
             if emis.isEmpty { emptyText("No EMIs. Tap + to add a loan you're paying off.") }
             ForEach(emis) { emi in
                 PlanRow(initial: String(emi.name.prefix(1)), swatch: Category.bills.swatch, title: "\(emi.name) EMI",
-                        subtitle: emi.paidThisMonth
-                            ? "Paid this month · \(emi.monthsLeft) left"
-                            : "\(store.weekday(emi.day)), \(emi.day) \(store.monthShort) · \(emi.monthsLeft) left · about \(store.inr(emi.leftToPay)) to go",
-                        subtitleColor: emi.paidThisMonth ? Theme.green : emi.day <= store.today + 2 ? Theme.warn : Theme.subtle,
+                        subtitle: store.emiLine(emi),
+                        subtitleColor: emi.paidThisMonth ? Theme.green : emi.isOverdue(today: store.today) ? Theme.red
+                            : emi.isOwed && emi.day <= store.today + 2 ? Theme.warn : Theme.subtle,
                         amount: store.inr(emi.amount),
                         button: emi.paidThisMonth ? ("Paid", SmallButtonStyle.done) : ("Mark paid", SmallButtonStyle.dark),
                         open: { store.sheet = .emi(emi.id) }, act: { withAnimation(.snappy) { store.toggleEMIPaid(emi.id) } })
@@ -411,7 +483,7 @@ struct PlanHomeView: View {
             ForEach(store.subscriptions) { sub in
                 let group = sub.groupID.flatMap { store.groups[$0] }
                 PlanRow(initial: String(sub.name.prefix(1)), swatch: Theme.subSwatch, title: sub.name,
-                        subtitle: group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? "Monthly · renews \(sub.renews)",
+                        subtitle: group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? store.subscriptionLine(sub),
                         subtitleColor: group == nil ? Theme.subtle : Theme.green,
                         amount: store.inr(sub.amount), button: group == nil ? ("Split?", SmallButtonStyle.dark) : ("Unsplit", SmallButtonStyle.done),
                         open: nil, act: {

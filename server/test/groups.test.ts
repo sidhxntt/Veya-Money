@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { prisma } from '../src/lib/db.js';
 import { api, signIn, uuid } from './helpers.js';
 import { inviteCode } from '../src/routes/groups.js';
 
@@ -349,6 +350,60 @@ describe('people you know', () => {
     await api().post(`/v1/invites/${code}/accept`).set(bilal.auth).send({}).expect(201);
     await api().delete(`/v1/groups/${g}`).set(asha.auth).expect(200);
     expect((await api().get('/v1/people').set(asha.auth).expect(200)).body.people).toEqual([{ userId: bilal.userId, name: 'Bilal' }]);
+  });
+});
+
+describe('restoring and history (R5, R6)', () => {
+  it('brings back a deleted expense within 30 days, balances and all, and shows who did what', async () => {
+    const { owner, sam, g, m } = await flat();
+    const e = uuid();
+    await api().post(`/v1/groups/${g}/expenses`).set(owner.auth).send({
+      id: e, title: 'Wi-Fi', amount: 120_000, spentOn: today,
+      payers: [{ memberId: m.owner, amount: 120_000 }], splits: [{ memberId: m.owner, amount: 60_000 }, { memberId: m.sam, amount: 60_000 }],
+    }).expect(201);
+    await api().delete(`/v1/groups/${g}/expenses/${e}`).set(sam.auth).expect(200);
+    const gone = await api().get(`/v1/groups/${g}/balances`).set(owner.auth).expect(200);
+    expect(gone.body.total).toBe(0);
+
+    const list = await api().get(`/v1/groups/${g}/deleted`).set(sam.auth).expect(200);
+    expect(list.body.expenses.map((x: { id: string; title: string }) => `${x.id}:${x.title}`)).toEqual([`${e}:Wi-Fi`]);
+    const back = await api().post(`/v1/groups/${g}/expenses/${e}/restore`).set(sam.auth).expect(200);
+    expect(back.body.expense.deleted).toBe(false);
+    expect((await api().get(`/v1/groups/${g}/balances`).set(owner.auth).expect(200)).body.total).toBe(120_000);
+    expect((await api().get(`/v1/groups/${g}/deleted`).set(sam.auth).expect(200)).body.expenses).toEqual([]);
+    // Twice is harmless.
+    await api().post(`/v1/groups/${g}/expenses/${e}/restore`).set(sam.auth).expect(200);
+
+    // One expense's history, newest first, with who did it.
+    const history = await api().get(`/v1/groups/${g}/activity?expenseId=${e}`).set(owner.auth).expect(200);
+    expect(history.body.events.map((x: { kind: string; actorName: string }) => `${x.kind}:${x.actorName}`))
+      .toEqual(['expense.restored:Sam', 'expense.deleted:Sam', 'expense.added:Kabir']);
+    expect(history.body.events[0].actorMemberId).toBe(m.sam);
+
+    // Older than 30 days: gone for good.
+    const old = uuid();
+    await api().post(`/v1/groups/${g}/expenses`).set(owner.auth).send({
+      id: old, title: 'Old', amount: 10_000, spentOn: today,
+      payers: [{ memberId: m.owner, amount: 10_000 }], splits: [{ memberId: m.owner, amount: 10_000 }],
+    }).expect(201);
+    await api().delete(`/v1/groups/${g}/expenses/${old}`).set(owner.auth).expect(200);
+    await prisma.expense.update({ where: { id: old }, data: { updatedAt: new Date(Date.now() - 31 * 24 * 3600_000) } });
+    await api().post(`/v1/groups/${g}/expenses/${old}/restore`).set(owner.auth).expect(404);
+  });
+
+  it('lets the owner bring back a deleted group for 30 days', async () => {
+    const { owner, sam, g } = await flat();
+    await api().delete(`/v1/groups/${g}`).set(owner.auth).expect(200);
+    await api().get(`/v1/groups/${g}`).set(sam.auth).expect(404);
+    const mine = await api().get('/v1/groups/deleted').set(owner.auth).expect(200);
+    expect(mine.body.groups.map((x: { id: string }) => x.id)).toContain(g);
+    expect((await api().get('/v1/groups/deleted').set(sam.auth).expect(200)).body.groups).toEqual([]);
+    await api().post(`/v1/groups/${g}/restore`).set(sam.auth).expect(403);
+    const back = await api().post(`/v1/groups/${g}/restore`).set(owner.auth).expect(200);
+    expect(back.body.group.name).toBe('Flat');
+    await api().get(`/v1/groups/${g}`).set(sam.auth).expect(200);
+    const listed = await api().get('/v1/groups').set(sam.auth).expect(200);
+    expect(listed.body.groups.map((x: { id: string }) => x.id)).toContain(g);
   });
 });
 

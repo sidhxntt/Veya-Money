@@ -135,6 +135,12 @@ struct SinkingFund: Codable, Identifiable, Hashable, Sendable {
     /// Month it's due, 1–12.
     var month: Int
     var on = false
+    /// What's been put aside so far. Paying the bill it's tied to draws on it (PlanFollowThrough.swift).
+    var saved: Int? = nil
+    /// The bill it saves for (`Bill.id`), or "sub:<id>" for a yearly subscription.
+    var billID: String? = nil
+    /// The month this month's amount was put aside, "2026-12", so it goes in once.
+    var setAsideIn: String? = nil
 }
 
 /// What each kind of plan remembers. Kept per kind, so switching plans and back keeps your answers.
@@ -218,8 +224,9 @@ extension AppStore {
         return gap == 0 ? 12 : gap
     }
 
+    /// What's still needed (the amount less what's put aside), over the months left.
     func fundPerMonth(_ fund: SinkingFund) -> Int {
-        Int((Double(fund.amount) / Double(monthsUntil(fund.month))).rounded(.up))
+        Int((Double(fundStillNeeded(fund)) / Double(monthsUntil(fund.month))).rounded(.up))
     }
 
     /// Turns rupee amounts into whole percents of income that add up to exactly 100.

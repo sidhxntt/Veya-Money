@@ -11,10 +11,10 @@ struct BillDetailView: View {
         ScrollView {
             VStack(spacing: 18) {
                 if let bill {
+                    let line = store.billLine(bill)
                     DetailHero(initials: String(bill.name.prefix(1)), swatch: bill.category.swatch, title: bill.name,
                                amount: store.inr(bill.amount),
-                               subtitle: bill.paid ? "Paid this month"
-                                   : "Due \(store.weekday(bill.due)), \(bill.due) \(store.monthShort)" + (bill.notSpending ? " · not counted as spending" : ""))
+                               subtitle: (bill.skipped == true ? "Skipped this month" : line.text) + (bill.notSpending ? " · not counted as spending" : ""))
 
                     FormCard(title: "Details") {
                         InputRow(label: "Amount (₹)", text: $amountText, keyboard: .numberPad)
@@ -30,14 +30,22 @@ struct BillDetailView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Repeats").font(Knead.font(13)).foregroundStyle(Theme.subtle)
                             FlowLayout {
-                                ForEach(["Monthly", "Quarterly", "Yearly", "Once"], id: \.self) { option in
-                                    ChipButton(label: option, selected: bill.repeats == option) {
-                                        store.updateBill(bill.id) { $0.repeats = option }
+                                ForEach(BillEvery.allCases, id: \.self) { option in
+                                    ChipButton(label: option.rawValue, selected: bill.every == option) {
+                                        store.setBillRepeats(bill.id, option)
                                     }
                                 }
                             }
                         }
                         .padding(.vertical, 12)
+                        if bill.every != .monthly, let start = bill.startMonth {
+                            RowDivider()
+                            // Any of its due months will do: quarterly and yearly bills count on from it.
+                            StepperRow(label: bill.every == .once ? "Due in" : "Next due in",
+                                       value: store.monthLabel(bill.nextDue(from: store.monthIndex) ?? start),
+                                       minus: { store.setBillRepeats(bill.id, bill.every, from: max(store.monthIndex, (bill.nextDue(from: store.monthIndex) ?? start) - 1)) },
+                                       plus: { store.setBillRepeats(bill.id, bill.every, from: (bill.nextDue(from: store.monthIndex) ?? start) + 1) })
+                        }
                         RowDivider()
                         ToggleRow(label: "It's an investment",
                                   subtitle: "Like a SIP or a recurring deposit. Paying it counts as saving in your money plan.",
@@ -50,6 +58,14 @@ struct BillDetailView: View {
                     FormCard {
                         ActionRow(label: bill.paid ? "Mark as unpaid" : "Mark as paid") { store.markBillPaid(bill.id) }
                         RowDivider()
+                        if bill.skipped == true {
+                            ActionRow(label: "Due this month after all") { store.skipBill(bill.id, false) }
+                            RowDivider()
+                        } else if store.isOwed(bill) {
+                            // Paid some other way, or it didn't come this month: it stops counting as due.
+                            ActionRow(label: "Skip this month") { store.skipBill(bill.id) }
+                            RowDivider()
+                        }
                         ActionRow(label: "Delete bill", color: Theme.red) {
                             store.ask("Delete \(bill.name)?", "It will stop showing in Goals & plans.", action: "Delete") {
                                 store.pop()

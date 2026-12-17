@@ -539,6 +539,10 @@ struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
     var reimbursed: Bool = false
     /// How much has been refunded so far (already taken off `amount` and the splits).
     var refunded: Int = 0
+    /// Added again on its day every month, with the same split (GroupRepeats.swift). Set on the first one.
+    var repeatMonthly: Bool? = nil
+    /// For a month's copy: the expense it repeats.
+    var repeatOf: String? = nil
 
     /// What each person paid towards this expense.
     var paidAmounts: [String: Int] {
@@ -807,6 +811,10 @@ struct Bill: Codable, Identifiable, Hashable, Sendable {
     var repeats: String
     var category: Category
     var notSpending: Bool = false
+    /// For a quarterly, yearly or one-off bill: a month it's due in ("2026-12"). See BillSchedule.swift.
+    var fromMonth: String? = nil
+    /// Skipped for this month only: it stops counting as due. Cleared when the month changes (`MonthRoll`).
+    var skipped: Bool? = nil
 }
 
 struct Subscription: Codable, Identifiable, Hashable, Sendable {
@@ -815,6 +823,8 @@ struct Subscription: Codable, Identifiable, Hashable, Sendable {
     var amount: Int
     var renews: String
     var groupID: String?
+    /// Renews once a year, in the month `renews` names, instead of every month.
+    var yearly: Bool? = nil
 }
 
 enum LentDirection: String, Codable, Hashable, Sendable { case lent, borrowed }
@@ -829,11 +839,28 @@ struct LentItem: Codable, Identifiable, Hashable, Sendable {
     var reminded: Bool = false
 }
 
+/// One amount into a goal, or out of it (a negative amount: money taken out).
 struct Contribution: Codable, Hashable, Sendable {
     var who: String
     var amount: Int
     /// When it was added. Nil for amounts added before entries were dated.
     var date: Date? = nil
+    /// Older entries have none; they can't be deleted one by one.
+    var id: String? = nil
+    /// Where it came from: nil when typed in (self-reported: nothing checked that money moved), "bank" when the bank
+    /// SMS of a bill, SIP or rule tied to the goal put it there, "bill" when that bill was ticked by hand.
+    var source: String? = nil
+
+    var fromBank: Bool { source == "bank" }
+    /// The day of the month it went in, from `date`.
+    var day: Int? { date.map { Calendar(identifier: .gregorian).component(.day, from: $0) } }
+    /// The month it went in, "2026-12", from `date`.
+    var month: String? {
+        date.map { (date: Date) -> String in
+            let index: Int = DayCalendar.index(of: date)
+            return String(format: "%04d-%02d", index / 12, index % 12 + 1)
+        }
+    }
 }
 
 struct Goal: Codable, Identifiable, Hashable, Sendable {
@@ -852,6 +879,8 @@ struct Goal: Codable, Identifiable, Hashable, Sendable {
     var isEmergency: Bool? = nil
     /// Finished with "I spent it": kept for the record, out of the goals list, the plan and the Invest tab.
     var archived: Bool? = nil
+    /// A bill, SIP or RD (`Bill.id`) whose payment fills the goal: its bank SMS adds the amount (GoalMoney.swift).
+    var billID: String? = nil
 
     var progress: Double { target > 0 ? Double(saved) / Double(target) : 0 }
     var isArchived: Bool { archived == true }
@@ -878,6 +907,8 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
     /// The UPI ID it was learnt from ("rahulk@okicici"), lowercased. A payment that names a UPI ID matches only
     /// this one, so two payees with the same name keep their own categories. Nil: by name alone.
     var upi: String? = nil
+    /// Money saved or invested that matches (an RD, a SIP's SMS) goes into this goal.
+    var goalID: String? = nil
 }
 
 // MARK: - Settings

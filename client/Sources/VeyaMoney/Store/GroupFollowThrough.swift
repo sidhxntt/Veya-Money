@@ -64,7 +64,8 @@ extension AppStore {
     func askDeleteGroup(_ groupID: String) {
         guard let group = groups[groupID] else { return }
         let base = "It goes for everyone in it. Your share of its expenses stays on Home as personal spending."
-        let message = openBalancesLine(groupID).map { "\($0) Settle up first, or those balances go too. \(base)" } ?? base
+        let restore = "You can bring it back for 30 days (Groups › Recently deleted)."
+        let message = (openBalancesLine(groupID).map { "\($0) Settle up first, or those balances go too. \(base)" } ?? base) + " " + restore
         ask("Delete \(group.name)?", message, action: openBalancesLine(groupID) == nil ? "Delete group" : "Delete anyway") { [weak self] in
             self?.deleteGroup(groupID)
         }

@@ -18,6 +18,28 @@ const fallsOn = (dueDay: number, date: { y: number; m: number; d: number }) => M
 /** "2026-12" for a date. */
 const monthOf = (date: { y: number; m: number }) => `${date.y}-${String(date.m + 1).padStart(2, '0')}`;
 
+/** A month index (year × 12 + month − 1) from "2026-12", or null. */
+function monthIndex(text: unknown): number | null {
+  if (typeof text !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})/.exec(text);
+  if (!m) return null;
+  const month = Number(m[2]);
+  return month >= 1 && month <= 12 ? Number(m[1]) * 12 + month - 1 : null;
+}
+
+/**
+ * Whether a bill is due in a month at all: a quarterly, yearly or one-off bill only in its own months, counted from
+ * `fromMonth` (the app's BillSchedule.swift). Bills without one (monthly, or from older apps) are due every month.
+ */
+export function billDueIn(data: Record<string, unknown>, date: { y: number; m: number }): boolean {
+  const start = monthIndex(data.fromMonth);
+  if (start === null) return true;
+  const month = date.y * 12 + date.m;
+  const step = data.repeats === 'Quarterly' ? 3 : data.repeats === 'Yearly' ? 12 : data.repeats === 'Once' ? 0 : 1;
+  if (step === 0) return month === start;
+  return (((month - start) % step) + step) % step === 0;
+}
+
 type Due = { userId: string; id: string; name: string; amount: number; when: 'today' | 'soon' };
 
 /**
@@ -25,6 +47,9 @@ type Due = { userId: string; id: string; name: string; amount: number; when: 'to
  * The app schedules the same reminders on the phone (Notifications.scheduleBillReminders), so the push skips
  * phones that do and have opened lately (worker/push.ts `remindsItself`): it reaches older app versions and
  * phones that haven't opened the app in weeks.
+ *
+ * A quarterly, yearly or one-off bill reminds only in its own months (`billDueIn`), and one skipped for the month
+ * doesn't remind that month.
  *
  * "Paid" is only true of one month: the record says which (`forMonth`, written by the app's MonthRoll), or for one
  * from an older app, the month it was last saved in. A bill paid in December still reminds in January, even if
@@ -63,8 +88,13 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
       const paid = r.entity === 'bill' ? data.paid === true : data.paidThisMonth === true;
       if (!Number.isInteger(day)) continue;
       if (r.entity === 'emi' && Number(data.monthsLeft) <= 0) continue;
-      const paidFor = !paid ? '' : typeof data.forMonth === 'string' ? data.forMonth : monthOf(istDate(r.updatedAt, 0));
-      const owed = (date: typeof today) => fallsOn(day, date) && paidFor < monthOf(date);
+      const savedFor = typeof data.forMonth === 'string' ? data.forMonth : monthOf(istDate(r.updatedAt, 0));
+      const paidFor = !paid ? '' : savedFor;
+      // Skipped for the month it was saved for (a payment holiday, or paid some other way).
+      const skippedFor = data.skipped === true ? savedFor : '';
+      const owed = (date: typeof today) =>
+        fallsOn(day, date) && paidFor < monthOf(date) && skippedFor !== monthOf(date)
+        && (r.entity !== 'bill' || billDueIn(data, date));
       const when = owed(today) ? 'today' : owed(soon) ? 'soon' : null;
       if (!when) continue;
       due.push({ userId: r.userId, id: r.id, name: String(data.name ?? 'A bill'), amount: Number(data.amount ?? 0), when });

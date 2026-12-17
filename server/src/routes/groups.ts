@@ -107,6 +107,41 @@ groupsRouter.get('/', async (req, res) => {
   res.json({ groups });
 });
 
+/** How long a deleted group or expense can be brought back. */
+const RESTORE_DAYS = 30;
+const restoreSince = () => new Date(Date.now() - RESTORE_DAYS * 24 * 3600_000);
+
+/** Groups you made and deleted in the last 30 days, which you can restore (R5). */
+groupsRouter.get('/deleted', async (req, res) => {
+  const rows = await prisma.groupMember.findMany({
+    where: { userId: me(req), role: 'owner', leftAt: null, group: { deleted: true, updatedAt: { gte: restoreSince() } } },
+    include: { group: true },
+    orderBy: { group: { updatedAt: 'desc' } },
+  });
+  res.json({ groups: rows.map((m) => ({ id: m.group.id, name: m.group.name, total: Number(m.group.total), deletedAt: m.group.updatedAt })) });
+});
+
+/** Brings back a group its owner deleted in the last 30 days, with everything in it, for everyone in it. */
+groupsRouter.post('/:groupId/restore', async (req, res) => {
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  const group = await prisma.group.findUnique({ where: { id: groupId } });
+  if (!group) throw notFound('Group not found');
+  const member = await prisma.groupMember.findFirst({ where: { groupId, userId, leftAt: null } });
+  if (!member) throw forbidden("You're not in this group");
+  if (group.deleted) {
+    if (member.role !== 'owner') throw forbidden('Only the person who made the group can bring it back');
+    if (group.updatedAt < restoreSince()) throw notFound(`Deleted groups can be brought back for ${RESTORE_DAYS} days`);
+    await groupTransaction(async (tx) => {
+      await tx.group.update({ where: { id: groupId }, data: { deleted: false } });
+      await bump(tx, 'groups', groupId);
+      await groupEvent(tx, groupId, userId, 'group.restored', { name: group.name },
+        { title: group.name, body: `${member.name} brought back ${group.name}` });
+    });
+  }
+  res.json(await groupDetail(groupId, userId));
+});
+
 groupsRouter.post('/', async (req, res) => {
   const userId = me(req);
   const input = body(req, z.object({
@@ -430,6 +465,37 @@ groupsRouter.delete('/:groupId/expenses/:expenseId', async (req, res) => {
   res.json({ deleted: true });
 });
 
+/** Expenses deleted from the group in the last 30 days, newest first, which anyone in it can restore (R5). */
+groupsRouter.get('/:groupId/deleted', async (req, res) => {
+  const groupId = req.params.groupId!;
+  await memberOf(groupId, me(req));
+  const rows = await prisma.expense.findMany({
+    where: { groupId, deleted: true, updatedAt: { gte: restoreSince() } }, orderBy: { updatedAt: 'desc' }, take: 100,
+  });
+  res.json({ expenses: rows.map((e) => ({ id: e.id, title: e.title, amount: Number(e.amount), spentOn: e.spentOn, deletedAt: e.updatedAt })) });
+});
+
+/** Brings a deleted expense back as it was, splits and all, and puts balances back. */
+groupsRouter.post('/:groupId/expenses/:expenseId/restore', async (req, res) => {
+  const userId = me(req);
+  const { groupId, expenseId } = req.params as { groupId: string; expenseId: string };
+  const { group, member } = await memberOf(groupId, userId);
+  const current = await prisma.expense.findFirst({ where: { id: expenseId, groupId } });
+  if (!current) throw notFound('Expense not found');
+  if (current.deleted) {
+    if (current.updatedAt < restoreSince()) throw notFound(`Deleted expenses can be brought back for ${RESTORE_DAYS} days`);
+    await groupTransaction(async (tx) => {
+      await tx.expense.update({ where: { id: expenseId }, data: { deleted: false, version: { increment: 1 } } });
+      await bump(tx, 'expenses', expenseId);
+      await recomputeBalances(tx, groupId);
+      await groupEvent(tx, groupId, userId, 'expense.restored', { expenseId, title: current.title, amount: Number(current.amount) },
+        { title: group.name, body: `${member.name} brought back ${current.title}` });
+    });
+  }
+  const restored = await prisma.expense.findUniqueOrThrow({ where: { id: expenseId }, include: expenseInclude });
+  res.json({ expense: expenseShape(restored) });
+});
+
 // ---------------------------------------------------------------- settlements
 
 groupsRouter.post('/:groupId/settlements', async (req, res) => {
@@ -562,9 +628,20 @@ async function groupChanges(group: Awaited<ReturnType<typeof memberOf>>['group']
 groupsRouter.get('/:groupId/activity', async (req, res) => {
   const groupId = req.params.groupId!;
   await memberOf(groupId, me(req));
-  const { limit } = query(req, z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }));
-  const events = await prisma.groupEvent.findMany({ where: { groupId }, orderBy: { createdAt: 'desc' }, take: limit });
-  res.json({ events });
+  const { limit, expenseId } = query(req, z.object({
+    limit: z.coerce.number().int().min(1).max(100).default(30),
+    /** One expense's history: added, edited, deleted, brought back (R6). */
+    expenseId: uuid.optional(),
+  }));
+  const events = await prisma.groupEvent.findMany({
+    where: { groupId, ...(expenseId ? { payload: { path: ['expenseId'], equals: expenseId } } : {}) },
+    orderBy: { createdAt: 'desc' }, take: limit,
+  });
+  // Who did it, by their name in this group (the app shows the list as it is: older apps ignore the extra field).
+  const actors = [...new Set(events.map((e) => e.actorId).filter((id): id is string => !!id))];
+  const members = await prisma.groupMember.findMany({ where: { groupId, userId: { in: actors } }, select: { userId: true, id: true, name: true } });
+  const byUser = new Map(members.map((m) => [m.userId, m]));
+  res.json({ events: events.map((e) => ({ ...e, actorMemberId: byUser.get(e.actorId ?? '')?.id ?? null, actorName: byUser.get(e.actorId ?? '')?.name ?? null })) });
 });
 
 // ---------------------------------------------------------------- people

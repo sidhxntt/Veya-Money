@@ -287,6 +287,8 @@ struct SheetHost: View {
         case .loanDetail(let id): LoanDetailSheet(emiID: id).environment(\.till, true)
         case .correctFigure(let figure): CorrectFigureSheet(figure: figure).environment(\.till, true)
         case .reportSMS(let draft): SMSReportSheet(draft: draft)
+        case .groupHistory(let id): GroupHistorySheet(groupID: id)
+        case .deletedGroups: DeletedGroupsSheet()
         }
     }
 }

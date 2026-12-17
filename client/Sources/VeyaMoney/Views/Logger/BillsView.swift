@@ -14,11 +14,12 @@ struct BillsView: View {
     }
 
     private var dueThisWeek: [Bill] {
-        store.bills.filter { !$0.paid && $0.due >= store.today && $0.due <= store.today + 6 }
+        store.billsOwed.filter { $0.due >= store.today && $0.due <= store.today + 6 }
     }
 
+    /// Overdue first, then what's due this month, then quarterly, yearly and one-off bills due in a later month.
     private var billList: [Bill] {
-        store.bills.filter { !$0.paid && (day == nil || $0.due == day) }.sorted { $0.due < $1.due }
+        day.map { day in store.billsOwed.filter { $0.due == day && !store.isOverdue($0) } } ?? (store.billsOwed + store.billsLater)
     }
 
     private var emiList: [EMI] {
@@ -65,10 +66,11 @@ struct BillsView: View {
                     let list = billList
                     if list.isEmpty { emptyText(day == nil ? "No upcoming bills." : "No bills that day.") }
                     ForEach(list) { bill in
+                        let line = store.billLine(bill)
                         PlanRow(initial: String(bill.name.prefix(1)), swatch: bill.category.swatch, title: bill.name,
-                                subtitle: "\(store.weekday(bill.due)), \(bill.due) \(store.monthShort) · \(bill.source)"
+                                subtitle: "\(line.text) · \(bill.source)"
                                     + (store.planner.investmentBills.contains(bill.id) ? " · counts as saving" : ""),
-                                subtitleColor: bill.due <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
+                                subtitleColor: line.overdue ? Till.bad : store.isOwed(bill) && bill.due <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
                                 amount: store.inr(bill.amount), button: ("Mark paid", .dark),
                                 open: { store.push(.bill(bill.id)) },
                                 act: { withAnimation(.snappy) { store.markBillPaid(bill.id) } })
@@ -82,10 +84,9 @@ struct BillsView: View {
                         if emis.isEmpty { emptyText("No EMIs. Tap + to add a loan you're paying off.") }
                         ForEach(emis) { emi in
                             PlanRow(initial: String(emi.name.prefix(1)), swatch: Category.bills.swatch, title: "\(emi.name) EMI",
-                                    subtitle: emi.paidThisMonth
-                                        ? "Paid this month · \(emi.monthsLeft) left"
-                                        : "\(store.weekday(emi.day)), \(emi.day) \(store.monthShort) · \(emi.monthsLeft) left · about \(store.inr(emi.leftToPay)) to go",
-                                    subtitleColor: emi.paidThisMonth ? Till.good : emi.day <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
+                                    subtitle: store.emiLine(emi),
+                                    subtitleColor: emi.paidThisMonth ? Till.good : emi.isOverdue(today: store.today) ? Till.bad
+                                        : emi.isOwed && emi.day <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
                                     amount: store.inr(emi.amount),
                                     button: emi.paidThisMonth ? ("Paid", SmallButtonStyle.done) : ("Mark paid", SmallButtonStyle.dark),
                                     open: { store.sheet = .emi(emi.id) },
@@ -101,7 +102,7 @@ struct BillsView: View {
                         ForEach(store.subscriptions) { sub in
                             let group = sub.groupID.flatMap { store.groups[$0] }
                             PlanRow(initial: String(sub.name.prefix(1)), swatch: Theme.subSwatch, title: sub.name,
-                                    subtitle: group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? "Monthly · renews \(sub.renews)",
+                                    subtitle: group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? store.subscriptionLine(sub),
                                     subtitleColor: group == nil ? Till.ink2 : Till.good,
                                     amount: store.inr(sub.amount),
                                     button: group == nil ? ("Split?", SmallButtonStyle.dark) : ("Unsplit", SmallButtonStyle.done),

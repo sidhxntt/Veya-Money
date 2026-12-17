@@ -256,7 +256,7 @@ struct LoggerHomeView: View {
         let hasPlan = planLimit > 0
         let today = store.spendByDay(monthsAgo: 0)[store.today] ?? 0
         let amount = hasPlan ? store.safePerDay : today
-        let next = store.bills.filter { !$0.paid && $0.due >= store.today }.min { $0.due < $1.due }
+        let next = store.billsOwed.filter { $0.due >= store.today }.min { $0.due < $1.due }
         return VStack(spacing: 14) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -311,7 +311,7 @@ struct LoggerHomeView: View {
 
     private func below(filter: Binding<LoggerFilter>) -> some View {
         let reviewCount = store.reviewTxns.count
-        let week = store.bills.filter { !$0.paid && $0.due >= store.today && $0.due <= store.today + 6 }
+        let week = store.billsOwed.filter { $0.due >= store.today && $0.due <= store.today + 6 }
         let emis = store.planner.emis.filter { !$0.paidThisMonth && $0.day >= store.today && $0.day <= store.today + 6 }
         let billsDue = week.reduce(0) { $0 + $1.amount } + emis.reduce(0) { $0 + $1.amount }
         let nextDue = (week.map(\.due) + emis.map(\.day)).min()

@@ -223,6 +223,12 @@ struct PlanStyleSetupView: View {
                     return fund
                 }
             }
+            // Yearly bills and subscriptions you track are funds already tied to them (S11, S20).
+            for fund in store.fundsFromYearlyCosts where !s.funds.contains(where: { $0.billID == fund.billID }) {
+                var fund = fund
+                fund.on = true
+                s.funds.insert(fund, at: 0)
+            }
         case .debtPayoff:
             // Rates you gave for a loan in the financial picture; the rest stay assumed until set.
             for loan in store.picture.loans where s.rates[loan.id] == nil { s.rates[loan.id] = loan.rate }

@@ -136,6 +136,8 @@ struct SharedPeople {
         expense.foreignAmount = extra.foreignAmount
         expense.reimbursed = extra.reimbursed
         expense.refunded = extra.refunded / 100
+        expense.repeatMonthly = extra.repeatMonthly
+        expense.repeatOf = extra.repeatOf
         expense.receiptKey = e["receiptKey"] as? String
         return expense
     }
