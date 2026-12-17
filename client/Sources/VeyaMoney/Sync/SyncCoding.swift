@@ -239,6 +239,10 @@ struct SettingsExtras: Codable {
     var groupOrder: [String] = []
     /// Alerts whose rows you deleted (hash → when), so no iPhone logs them again. Capped (`AppStore.capped`).
     var deletedAlerts: [String: Date]? = nil
+    /// Wallets whose top-ups count as spending (`AppStore.walletsSpentOnTopUp`).
+    var walletsSpentOnTopUp: [String]? = nil
+    /// Account digits you said aren't yours (`AppStore.notOwnDigits`).
+    var notOwnDigits: [String]? = nil
 
     init() {}
 
@@ -256,6 +260,8 @@ struct SettingsExtras: Codable {
         dismissedRecurring = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedRecurring) ?? []
         groupOrder = try c.decodeIfPresent([String].self, forKey: .groupOrder) ?? []
         deletedAlerts = try? c.decodeIfPresent([String: Date].self, forKey: .deletedAlerts)
+        walletsSpentOnTopUp = try? c.decodeIfPresent([String].self, forKey: .walletsSpentOnTopUp)
+        notOwnDigits = try? c.decodeIfPresent([String].self, forKey: .notOwnDigits)
     }
 }
 

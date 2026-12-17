@@ -59,6 +59,17 @@ struct ParsedAlert: Hashable, Sendable {
     var app: String? = nil
     /// Who sent the SMS, when the automation passes it. Nil: only the text was handed over.
     var sender: SMSSender? = nil
+    /// The UPI reference, RRN or UTR, when the alert gives one: the same on both sides of one transfer.
+    var reference: String? = nil
+    /// The other side's digits end the same way as an account of yours, but nothing else says it's yours (no
+    /// bank to match, your name or UPI ID): maybe a stranger's account (`docs/edge-cases.md`, F5). Asked.
+    var maybeOwnDigits: String? = nil
+    /// Paying back a pay-later account (Simpl, LazyPay, Amazon or Flipkart Pay Later): a bill, like a card's.
+    var isPayLater = false
+    /// UPI Lite's unspent balance sent back to your account (Lite switched off).
+    var isLiteReturn = false
+    /// The wallet, FASTag or prepaid card a top-up or spend is about ("Paytm wallet", "FASTag", "Forex card").
+    var wallet: String? = nil
     var raw: String
 }
 
@@ -83,7 +94,9 @@ enum AlertParser {
         }
     }
 
-    static func parse(_ text: String, ownUPI: String = "", ownDigits: OwnAccounts = [:], sender: SMSSender? = nil) -> ParsedAlert? {
+    /// `ownName` is your name from your profile: money to or from it is your own money moving.
+    static func parse(_ text: String, ownUPI: String = "", ownDigits: OwnAccounts = [:], sender: SMSSender? = nil,
+                      ownName: String = "") -> ParsedAlert? {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         let lower = raw.lowercased()
@@ -94,6 +107,7 @@ enum AlertParser {
         alert.foreignAmount = money.foreign
         alert.balance = balance(in: raw)
         alert.date = alertDate(in: raw)
+        alert.reference = reference(in: raw)
 
         // Accounts: which bank or card this is, and which of your accounts (AccountDetection.swift).
         let read = accounts(in: raw, ownDigits: ownDigits)
@@ -130,6 +144,13 @@ enum AlertParser {
 
         let counterparty = self.counterparty(in: raw, direction: direction)
         alert.counterparty = counterparty ?? ""
+        // Paid straight to the card's issuer ("to SBICARD", "ccpay.…@icici"): a card bill without the words.
+        if direction == .debit, !alert.isCardBill, !alert.isFee, !alert.isEMI, !alert.isWalletLoad, !alert.isATM,
+           let counterparty, matches(cardIssuerPayee, counterparty) {
+            alert.isCardBill = true
+            alert.isInvestment = false
+        }
+        let named = counterparty.map { MerchantNames.clean(withoutRail($0)) }
 
         // Your own money moving: to another account of yours, or between your own UPI IDs (every one the alert
         // names is yours). `ownUPI` can hold several, separated by commas or spaces.
@@ -138,16 +159,27 @@ enum AlertParser {
         let ownVPA = !mine.isEmpty && !vpas.isEmpty && vpas.allSatisfy(mine.contains)
         let twoOwnAccounts = Set(ownAccounts).count >= 2
         let selfWords = lower.contains("self transfer") || lower.contains("own account")
-        alert.isSelfTransfer = ownVPA || twoOwnAccounts || selfWords
+        // Sent to, or from, your own name: an account of yours the app hasn't learnt yet (I2).
+        let namedSelf = !alert.isCardBill && !alert.isATM && !alert.isSalary
+            && (named.map { Ledger.sameName(ownName, $0) } ?? false)
+        alert.isSelfTransfer = ownVPA || twoOwnAccounts || selfWords || namedSelf
+        // Digits alone that end like an account of yours: maybe a stranger's (F5).
+        if !alert.isSelfTransfer, let maybe = read.maybeOwn { alert.maybeOwnDigits = maybe.digits }
 
-        let named = counterparty.map { MerchantNames.clean(withoutRail($0)) }
         if alert.isATM {
             alert.name = alert.isReturned ? "ATM reversal" : "ATM withdrawal"
         } else if alert.isSelfTransfer {
             let other = ownAccounts.dropFirst().first ?? ownAccounts.first
-            alert.name = other.map { "\(direction == .debit ? "To" : "From") \($0.shortName)" + (ownDigits[$0].map { " ••\($0)" } ?? "") } ?? "Own account"
+            if ownAccounts.count < 2, namedSelf {
+                let way = direction == .debit ? "To" : "From"
+                alert.name = alert.counterpartyDigits.map { "\(way) your account ••\($0)" } ?? "\(way) your own account"
+            } else {
+                alert.name = other.map { "\(direction == .debit ? "To" : "From") \($0.shortName)" + (ownDigits[$0].map { " ••\($0)" } ?? "") } ?? "Own account"
+            }
         } else if alert.isCardBill {
-            alert.name = "Credit card bill"
+            alert.name = alert.isPayLater ? "\(payLaterName(lower)) bill" : "Credit card bill"
+        } else if alert.isLiteReturn {
+            alert.name = "UPI Lite balance back"
         } else if alert.isWalletLoad {
             alert.name = "\(walletName(lower)) top-up"
         } else if alert.isCashDeposit {
@@ -188,7 +220,37 @@ enum AlertParser {
                 .trimmingCharacters(in: .whitespaces)
             alert.name = employer.isEmpty ? "Salary" : "Salary · \(employer)"
         }
+        // Which wallet, FASTag or prepaid card it's about, for "count top-ups as spending" (I11, I12, I15).
+        if !alert.isCardBill, alert.instrument != .upiLite,
+           alert.isWalletLoad || alert.instrument == .wallet || alert.instrument == .prepaid || matches(#"fas\s?tag"#, lower) {
+            alert.wallet = walletName(lower)
+        }
         return alert
+    }
+
+    /// The other side of a card bill paid straight to the card's issuer, as the bank writes it: "SBICARD", "SBI Card",
+    /// "AMEX", "ccpay.4111…@icici", "Credit Card bill".
+    static let cardIssuerPayee = #"\bsbi\s*cards?\b|sbicard|\bamex\b|american\s*express|americanexpress|^aebc|\bonecard\b|\bbob\s*card|bobcard|^ccpay|\bccpay\b|^cc\.|^cc\d{6,}|\bcredit\s*card\b|\bcard\s*(?:bill|dues)\b|\bcc\s*(?:bill|payment|dues)\b|\bccbill"#
+
+    /// Pay-later accounts: what you buy on them is your spending; paying them back is a bill, like a card's.
+    static let payLaterWords = #"\bsimpl\b|getsimpl|lazy\s*pay|\bpay\s*later\b|paylater|\bpostpe\b|zestmoney|\bkissht\b"#
+
+    static func payLaterName(_ lower: String) -> String {
+        if matches(#"\bsimpl\b|getsimpl"#, lower) { return "Simpl" }
+        if matches(#"lazy\s*pay"#, lower) { return "LazyPay" }
+        if matches(#"amazon"#, lower) { return "Amazon Pay Later" }
+        if matches(#"flipkart"#, lower) { return "Flipkart Pay Later" }
+        if matches(#"\bpostpe\b"#, lower) { return "PostPe" }
+        if matches(#"zestmoney"#, lower) { return "ZestMoney" }
+        if matches(#"\bkissht\b"#, lower) { return "Kissht" }
+        return "Pay later"
+    }
+
+    /// The payment's UPI reference or RRN (12 digits), or a NEFT/RTGS UTR.
+    static func reference(in raw: String) -> String? {
+        if let rrn = AlertPrint.reference(in: raw) { return rrn }
+        return firstMatch(#"\butr\s*(?:no\.?|number|#)?\s*[:\-]?\s*([a-z0-9]{12,22})\b"#, in: raw)
+            .flatMap { $0.filter(\.isNumber).count >= 6 ? $0.uppercased() : nil }
     }
 
     // MARK: Not a payment
@@ -337,16 +399,44 @@ enum AlertParser {
         let viaApp = alert.direction == .debit && has(#"\bcred\b|cred\.club|@cred\b"#)
         let notBill = has(#"refund|cashback|reversal|reversed|charge\s*-?back|\bspent\b|\bused\b|\bpurchase\b|\bat\s+(?!your\b|the\b|our\b|branch\b|atm\b)[a-z]"#)
         alert.isCardBill = ((creditCard && billWords) || viaApp || has(#"\b(?:card|cc)\s+bill\b"#)) && !notBill && !otherBill
+        // Paying back a pay-later account, from your bank or as its own "payment received" (I10). What's bought on
+        // it ("spent on Zomato using Simpl") stays spending.
+        let paysLater = has(#"(?:to|towards|for)\s+(?:vpa\s+)?[a-z0-9.@ ]{0,20}(?:simpl\b|lazy\s*pay|pay\s*later|paylater|postpe|zestmoney|kissht)|(?:simpl|lazypay|paylater)[a-z0-9.\-]*@|\brepa(?:y|id|yment)\b|\bbill\b|\bdues\b"#)
+            && !has(#"(?:using|via|through|with|on)\s+(?:your\s+)?(?:simpl\b|lazy\s*pay|[a-z]+\s+pay\s*later|pay\s*later|paylater|postpe|zestmoney|kissht)"#)
+        if !alert.isCardBill, has(payLaterWords), !notBill, paysLater,
+           alert.direction == .debit || has(#"payment[^.]{0,40}\breceived\b|\breceived\b[^.]{0,20}payment|\brepaid\b|\brepayment\b"#) {
+            alert.isCardBill = true
+            alert.isPayLater = true
+        }
         if alert.isCardBill { alert.direction = .debit }
 
-        // UPI Lite and wallet top-ups.
-        if has(#"upi\s*lite"#) && has(#"load|top[- ]?up|topped|add(?:ed)?\s+money|added\s+to|transferred\s+to|sent\s+to|recharge|to\s+(?:your\s+)?upi\s*lite"#) {
+        // UPI Lite's unspent balance coming back when Lite is switched off (I13).
+        let liteLoad = has(#"\bload|top[- ]?up|topped|add(?:ed)?\s+money|added\s+to\s+(?:your\s+)?upi\s*lite|to\s+(?:your\s+)?upi\s*lite"#)
+        if has(#"upi\s*lite"#), !liteLoad, !alert.isCardBill,
+           has(#"disabl|deactivat|\bclos(?:ed|ing|ure)\b|returned|refund|(?:transferred|credited|sent|moved|returned)\b[^.]{0,30}\b(?:to|in|into)\s+(?:your\s+)?(?:bank\s+)?(?:a/?c|account|savings)"#) {
+            alert.isLiteReturn = true
+            alert.direction = .credit
+            alert.instrument = .upiLite
+        } else if alert.isCardBill {
+            // A bill, not a top-up, whatever app it went through.
+        } else if has(#"upi\s*lite"#) && has(#"load|top[- ]?up|topped|add(?:ed)?\s+money|added\s+to|transferred\s+to|sent\s+to|recharge|to\s+(?:your\s+)?upi\s*lite"#) {
             alert.isWalletLoad = true
             alert.instrument = .upiLite
         } else if has(#"add(?:ed)?[- ]money|added\s+to\s+(?:your\s+)?[a-z ]{0,20}(?:wallet|balance)|(?:load|loaded|top[- ]?up|topped\s+up)[^.]{0,25}(?:wallet|balance)|wallet\s*(?:load|top[- ]?up)|to\s+(?:your\s+)?(?:paytm|amazon\s*pay|mobikwik|freecharge|phonepe|ola\s+money)?\s*wallet\b"#),
                   has(#"paytm|amazon\s*pay|mobikwik|freecharge|phonepe|airtel\s+money|jio\s*money|ola\s+money|\bwallet\b"#) {
             alert.isWalletLoad = true
             alert.instrument = .wallet
+        } else if has(#"fas\s?tag"#), has(#"recharg|top[- ]?up|topped|\bload(?:ed)?\b|add(?:ed)?\s+money|added\s+to|credited\s+(?:to|in|into)"#),
+                  !has(#"\btoll\b|\bplaza\b"#) {
+            // A FASTag works like a wallet: loading it moves your money, the tolls are the spending (I11).
+            alert.isWalletLoad = true
+            alert.instrument = .wallet
+        } else if has(#"(?:forex|prepaid|pre-paid|gift|travel|multi[- ]?currency)\s*card"#),
+                  has(#"\bload(?:ed|ing)?\b|\breload|top[- ]?up|topped|add(?:ed)?\s+money|added\s+to|credited\s+(?:to|in|into)\s+(?:your\s+)?[^.]{0,20}card"#),
+                  !has(#"\bspent\b|\bpurchase[ds]?\b|\bbought\b|\bused\b|\bat\s+(?!your\b|the\b)[a-z]"#) {
+            // Forex, gift and prepaid cards too (I15).
+            alert.isWalletLoad = true
+            alert.instrument = .prepaid
         }
         if alert.isWalletLoad && has(#"\bdebited\b|from\s+(?:your\s+)?a/?c\b|a/?c\s*(?:no\.?\s*)?[x*]+\d"#) { alert.direction = .debit }
 
@@ -387,6 +477,18 @@ enum AlertParser {
         let lender = has(#"financ|finserv|\bfin\b|loan|capital|bajaj|\bhdb\b|housing|lending|fullerton|muthoot|manappuram|kreditbee|moneyview|\bnavi\b|cashe|home\s+credit|shriram"#)
         alert.isEMI = debit && !alert.isInvestment && !alert.isFee && !alert.isCardBill && (emiWords || (mandate && lender))
         alert.isLoan = credit && !emiWords && has(#"disburs|loan\s+amount|(?:personal|home|car|gold|education|business|two\s+wheeler)\s+loan"#)
+        // Lite's own balance coming home: not a returned transfer, a refund or savings.
+        if alert.isLiteReturn {
+            alert.isReturned = false
+            alert.isRefund = false
+            alert.isInvestment = false
+            alert.isATM = false
+        }
+        // A pay-later bill isn't an EMI or a loan, though it says "repayment".
+        if alert.isPayLater {
+            alert.isEMI = false
+            alert.isLoan = false
+        }
     }
 
     /// What paid, from the words in the alert, when the account reader doesn't say.
@@ -401,6 +503,10 @@ enum AlertParser {
 
     static func walletName(_ lower: String) -> String {
         if matches(#"upi\s*lite"#, lower) { return "UPI Lite" }
+        if matches(#"fas\s?tag"#, lower) { return "FASTag" }
+        if matches(#"forex\s*card|multi[- ]?currency\s*card|travel\s*card"#, lower) { return "Forex card" }
+        if matches(#"gift\s*card"#, lower) { return "Gift card" }
+        if matches(#"pre-?paid\s*card"#, lower) { return "Prepaid card" }
         if matches(#"amazon\s*pay"#, lower) { return "Amazon Pay" }
         if matches(#"paytm"#, lower) { return "Paytm wallet" }
         if matches(#"mobikwik"#, lower) { return "MobiKwik" }

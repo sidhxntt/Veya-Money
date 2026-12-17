@@ -677,6 +677,22 @@ struct SourcesSettingsView: View {
                     .padding(.horizontal, 4)
                     .padding(.top, -22)
             }
+            // Wallets, FASTags and prepaid cards you've topped up: count the top-up, or what's paid from it.
+            let wallets = store.toppedUpWallets
+            if !wallets.isEmpty {
+                FormCard(title: "Wallets and cards you top up") {
+                    ForEach(wallets, id: \.self) { wallet in
+                        ToggleRow(label: wallet, subtitle: "Count top-ups as spending", isOn: Binding(
+                            get: { store.walletsSpentOnTopUp.contains(wallet) },
+                            set: { store.setTopUpsSpent(wallet, $0) }
+                        ))
+                        if wallet != wallets.last { RowDivider() }
+                    }
+                }
+                NoteRow(text: "Off: a top-up only moves your money, and what you pay from it is the spending. On, for one that sends no SMS when you pay: the top-up counts, and its payments don\u{2019}t.")
+                    .padding(.horizontal, 4)
+                    .padding(.top, -22)
+            }
             FormCard(title: "Bank statements") {
                 InfoRow(label: "Account Aggregator", value: "Coming soon", valueColor: Theme.subtle)
             }

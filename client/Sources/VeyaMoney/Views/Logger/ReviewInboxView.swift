@@ -328,6 +328,8 @@ private struct ReviewDeck: View {
             return (ReviewChoice(word: "Not income", title: "Not income", symbol: "xmark") { store.rejectIncome(credit.id) },
                     ReviewChoice(word: "Income", title: "It's income", symbol: "checkmark") { store.confirmIncome(credit.id) },
                     nil)
+        case .payment(let txn) where txn.reviewAsk != nil:
+            return askChoices(txn)
         case .payment(let txn) where txn.kind == .expense:
             let suggested = txn.suggestedGroupID.flatMap { store.groups[$0] }
             let split = suggested.map { group in
@@ -371,6 +373,46 @@ private struct ReviewDeck: View {
                 store.convert(txn.id, to: .transfer)
             }
             return (left, right, own)
+        }
+    }
+
+    /// The answers to a payment's own question (`ReviewAsk`): yours or not, card bill or not, spent or lent.
+    private func askChoices(_ txn: Txn) -> (left: ReviewChoice, right: ReviewChoice, extra: ReviewChoice?) {
+        let more = ReviewChoice(word: "", title: "Open the payment", symbol: "ellipsis", leaves: false) { store.push(.transaction(txn.id)) }
+        let mine = ReviewChoice(word: "Mine", title: "Between my own accounts", symbol: "arrow.left.arrow.right") {
+            store.convert(txn.id, to: .transfer)
+        }
+        let moneyIn = ReviewChoice(word: "Money in", title: "It's money in", symbol: "arrow.down") { store.convert(txn.id, to: .income) }
+        let personal = ReviewChoice(word: "Personal", title: "Personal", symbol: "person.fill") { store.keepPersonal(txn.id) }
+        switch txn.reviewAsk {
+        case .ownAccount where txn.kind == .expense:
+            return (personal, mine, more)
+        case .ownAccount:
+            let refund = ReviewChoice(word: "", title: "It's a refund", symbol: "arrow.uturn.backward") { store.convert(txn.id, to: .refund) }
+            return (moneyIn, mine, refund)
+        case .cardApp:
+            let bill = ReviewChoice(word: "Card bill", title: "It's a card bill", symbol: "creditcard") { store.markCardBill(txn.id) }
+            return (personal, bill, more)
+        case .othersCard:
+            let spent = ReviewChoice(word: "Spending", title: "My spending", symbol: "person.fill") { store.keepPersonal(txn.id) }
+            let lent = ReviewChoice(word: "Lent", title: "Money I lent", symbol: "arrow.uturn.right") { store.markLent(txn.id) }
+            return (spent, lent, more)
+        case .cashDeposit, nil:
+            let own = ReviewChoice(word: "My cash", title: "My own cash", symbol: "banknote") { store.convert(txn.id, to: .transfer) }
+            return (moneyIn, own, nil)
+        }
+    }
+
+    /// The line a payment's own question shows on its card.
+    private func askLine(_ txn: Txn) -> String? {
+        switch txn.reviewAsk {
+        case .ownAccount:
+            return txn.otherDigits.map { "Is \u{2022}\u{2022}\($0) yours? From \(txn.source)." } ?? "Between your own accounts? From \(txn.source)."
+        case .cardApp: return "A card bill, or rent or CRED\u{2019}s store? Your card\u{2019}s SMS settles it on its own."
+        case .othersCard:
+            return "Card \u{2022}\u{2022}\(txn.otherDigits ?? "") isn\u{2019}t one of yours. Your spending, or money you lent?"
+        case .cashDeposit: return "None of your ATM cash came before it. Your own cash, or money someone paid in?"
+        case nil: return nil
         }
     }
 
@@ -450,13 +492,13 @@ private struct ReviewDeck: View {
                 let owe = txn.personID.map { store.debtsIOwe(to: $0).reduce(0) { $0 + $1.amount } } ?? 0
                 let settling = txn.personID.flatMap { owe > 0 ? "You owe \(store.name($0)) \(store.inr(owe)). From \(txn.source)." : nil }
                 return Look(kind: txn.category.label, date: date, line: "\(store.inr(txn.total)) at \(txn.title)",
-                            quote: settling ?? suggested.map { "Looks like \($0.name). From \(txn.source)." } ?? "From \(txn.source).",
+                            quote: askLine(txn) ?? settling ?? suggested.map { "Looks like \($0.name). From \(txn.source)." } ?? "From \(txn.source).",
                             symbol: txn.category.symbol, card: suggested.map { Almanac.tint(group: $0.colorIndex) } ?? Self.card(for: txn.category),
                             raw: txn.rawText, receipt: txn.receipt)
             }
             let owed = txn.personID.map { store.debtsOwedToMe(by: $0).reduce(0) { $0 + $1.amount } } ?? 0
             let who = txn.personID.map { store.name($0) }
-            let quote = owed > 0 && who != nil ? "\(who!) owes you \(store.inr(owed)). From \(txn.source)." : "From \(txn.source)."
+            let quote = askLine(txn) ?? (owed > 0 && who != nil ? "\(who!) owes you \(store.inr(owed)). From \(txn.source)." : "From \(txn.source).")
             return Look(kind: txn.kind == .refund ? "Refund" : "Money in", date: date, line: "\(store.inr(txn.total)) from \(txn.title)",
                         quote: quote, symbol: txn.kind == .refund ? "arrow.uturn.backward" : "arrow.down", card: Self.moneyIn,
                         raw: txn.rawText, receipt: txn.receipt)
@@ -550,7 +592,7 @@ private struct ReviewDeck: View {
                     .font(.system(size: 12.5, weight: .light))
                     .foregroundStyle(photo ? .white : .white.opacity(0.72))
                     .lineSpacing(3)
-                    .lineLimit(2)
+                    // A question (`ReviewAsk`) can take a third line: it wraps, never cut short.
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) {

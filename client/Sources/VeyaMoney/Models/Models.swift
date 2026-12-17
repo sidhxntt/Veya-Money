@@ -584,6 +584,18 @@ struct Debt: Hashable, Sendable {
 // MARK: - Personal ledger
 
 enum TxnStatus: String, Codable, Hashable, Sendable { case review, logged }
+
+/// A question a caught payment asks in To review, beyond "personal or split" (`docs/edge-cases.md`, section I).
+enum ReviewAsk: String, Codable, Hashable, Sendable {
+    /// Money to or from an account that might be yours ("Is ••5555 yours?").
+    case ownAccount
+    /// Paid to CRED: a card bill only once the card says the payment arrived.
+    case cardApp
+    /// A card bill for a card that isn't one of yours: spending, or money lent?
+    case othersCard
+    /// Cash paid into your account with none of your own ATM cash before it: yours, or someone's (rent)?
+    case cashDeposit
+}
 /// What a Logger row is. Only `.expense` counts as spending; refunds take money off it.
 enum TxnKind: String, Codable, Hashable, Sendable {
     /// Money you spent (or your share of a group bill).
@@ -729,8 +741,17 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// A "not logged" row the balance check offered: the moment its window started (`AppStore.moment`). A
     /// payment SMS that arrives late, dated in that window, takes its amount off this row.
     var gapFrom: Int? = nil
+    /// Digits the alert named for the other side ("to A/c XX5555"), so the other side of your own transfer can
+    /// be found and that account learnt. Parsed from the SMS, which stays on the phone.
+    var otherDigits: String? = nil
+    /// The payment's UPI reference, RRN or UTR. The same one on a debit and a credit of yours is a transfer.
+    var reference: String? = nil
+    /// The question this row asks in To review (`ReviewAsk`), as its raw value so an unknown one reads as none.
+    var ask: String? = nil
     /// Still waiting for you to say whether it's real.
     var inDoubt: Bool { doubtful == true && status == .review }
+    /// The question it asks in To review, while it waits there.
+    var reviewAsk: ReviewAsk? { status == .review ? ask.flatMap(ReviewAsk.init) : nil }
 
     var sortKey: Int { day * 10_000 + minute }
     /// How its source reads on screen.

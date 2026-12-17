@@ -129,7 +129,7 @@ extension AppStore {
         }
         let from = SMSSender(sender)
         if from == .promotional { return "A promotional message, so nothing was logged." }
-        guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from) else {
+        guard let alert = AlertParser.parse(text, ownUPI: settings.upi, ownDigits: accountDigits, sender: from, ownName: settings.name) else {
             if from?.isPerson != true, learnCardDues(from: text, received: received) { return "Card dues noted. There's no payment to log in that message." }
             // Only a balance (or a Re 1 check): it refreshes that account's balance, and is checked like any other.
             if from?.isPerson != true, var only = AlertParser.balanceOnly(in: text, ownDigits: accountDigits, sender: from) {
@@ -227,9 +227,14 @@ extension AppStore {
             return cancelled
         }
 
+        // Sent to an account of yours the app hadn't learnt (your own name on it): it's learnt now (I2).
+        if alert.isSelfTransfer { learnOtherSide(alert.counterpartyDigits) }
+
         var t = Txn(id: nextID("a"), title: alert.name, total: alert.amount, share: alert.amount, category: .other, source: source,
                     day: when.day, minute: when.minute, status: .review, monthsAgo: when.monthsAgo, rawText: alert.raw)
         t.accountID = ownAccountID(for: alert)
+        t.otherDigits = alert.counterpartyDigits ?? alert.maybeOwnDigits
+        t.reference = alert.reference
         let thisMonth = when.monthsAgo == 0
         if let code = alert.currency {
             let foreign = Currency.format(alert.foreignAmount ?? 0, code: code)
@@ -241,9 +246,20 @@ extension AppStore {
             t.share = 0
             t.kind = alert.direction == .credit ? .income : .expense
             t.note += ". Add the rupee amount from your bank statement."
+        } else if Ledger.throughCardAppOnly(alert) {
+            // Paid to CRED, which takes rent and its own store too: a card bill only once a card of yours says the
+            // payment arrived (`pairOtherSide`). Until then it asks (I9).
+            t.title = "Paid to CRED"
+            t.category = .bills
+            t.ask = ReviewAsk.cardApp.rawValue
+        } else if alert.isCardBill || Ledger.paysCardApp(alert), let card = othersCard(alert) {
+            // A card bill for a card that isn't yours: spending, or money lent? (I8)
+            t.title = "Card bill · ••\(card)"
+            t.category = .bills
+            t.ask = ReviewAsk.othersCard.rawValue
         } else if alert.isCardBill || Ledger.paysCardApp(alert) {
             // Paying a card bill (from the bank or an app like CRED) moves money you already counted
-            // when you spent on the card.
+            // when you spent on the card. A pay-later account's bill too (I10).
             if !alert.isCardBill { t.title = "Card bill · \(alert.name)" }
             t.category = .bills
             t.notSpending = true
@@ -315,20 +331,39 @@ extension AppStore {
             t.status = .logged
             t.arriving = false
         } else if alert.isWalletLoad {
+            let title = Ledger.isGeneric(alert.name) ? "Wallet top-up"
+                : alert.name.lowercased().hasSuffix("top-up") ? alert.name : "\(alert.name) wallet top-up"
             if Ledger.isUPILite(alert) {
                 // Payments from UPI Lite send no alert, so the top-up is the only record of them: it counts
                 // as spending, once, when you load it.
                 t.title = "UPI Lite top-up"
                 t.status = .logged
                 t.note = "UPI Lite payments send no alerts, so the top-up counts as your spending"
+            } else if let wallet = alert.wallet, walletsSpentOnTopUp.contains(wallet) {
+                // Set to count top-ups as spending (Accounts & sources): the wallet's own payments then don't (I12).
+                t.title = title
+                t.status = .logged
+                t.note = "\(wallet) top-ups count as your spending, so what you pay from it doesn\u{2019}t"
             } else {
-                // A wallet's own payments send alerts and are logged then: the top-up only moves your money.
+                // A wallet's own payments send alerts and are logged then: the top-up only moves your money. A
+                // FASTag (its tolls) and a forex or prepaid card (its spends) work the same way (I11, I15).
                 t.kind = .transfer
                 t.share = 0
                 t.status = .logged
                 t.arriving = false
-                t.title = Ledger.isGeneric(alert.name) ? "Wallet top-up" : "\(alert.name) wallet top-up"
+                t.title = title
             }
+        } else if Ledger.isUPILite(alert) {
+            // A payment from UPI Lite: its top-up already counted it (I13).
+            t.notSpending = true
+            t.excludeReason = "Counted when you topped up UPI Lite"
+            t.status = .logged
+        } else if let wallet = alert.wallet, walletsSpentOnTopUp.contains(wallet) {
+            // Paid from a wallet whose top-ups count as spending: counted then, not again (I12).
+            t.category = ruleFor(alert.name, counterparty: alert.counterparty)?.category ?? MerchantNames.category(for: alert.name) ?? .other
+            t.notSpending = true
+            t.excludeReason = "Counted when you topped up \(wallet)"
+            t.status = .logged
         } else if alert.isInvestment {
             t.notSpending = true
             t.excludeReason = "Saved or invested"
@@ -361,8 +396,34 @@ extension AppStore {
                 t.status = .logged
                 return rule?.groupID
             }
+            if asksOwn(alert) { t.ask = ReviewAsk.ownAccount.rawValue }
         }
         return nil
+    }
+
+    /// Whether to ask "Is ••5555 yours?" about money sent to an account: its digits end like one of yours with
+    /// nothing else to say so (F5), or they're an account the app doesn't know, and you haven't said no to them
+    /// before (I2). Paying someone in your groups isn't asked.
+    private func asksOwn(_ alert: ParsedAlert) -> Bool {
+        guard let digits = alert.maybeOwnDigits ?? alert.counterpartyDigits, alert.instrument != .creditCard,
+              !notOwnDigits.contains(digits), person(matching: alert) == nil else { return false }
+        return alert.maybeOwnDigits != nil || accountDigits.account(nil, digits: digits) == nil
+    }
+
+    /// Learns digits named for the other side of your own transfer as an account of yours, under "other banks"
+    /// until one of its own SMS names its bank.
+    func learnOtherSide(_ digits: String?) {
+        guard let digits, digits.count >= 3, accountDigits.account(nil, digits: digits) == nil else { return }
+        accountDigits.update(OwnAccount(bank: .otherBank, digits: digits))
+        notOwnDigits.remove(digits)
+    }
+
+    /// The card a card bill pays, when it isn't one of yours (I8): the bank's side names the card's digits and
+    /// no account or card of yours ends that way.
+    private func othersCard(_ alert: ParsedAlert) -> String? {
+        guard !alert.isPayLater, !Ledger.isCardSide(alert), let digits = alert.counterpartyDigits, !accountDigits.isEmpty,
+              accountDigits.account(nil, digits: digits) == nil else { return nil }
+        return digits
     }
 
     /// Money coming in: income, a refund, your own money moving, or money that only looks like income
@@ -370,7 +431,16 @@ extension AppStore {
     private func fillMoneyIn(_ t: inout Txn, _ alert: ParsedAlert, thisMonth: Bool) {
         t.share = 0
         let bank = alert.account?.shortName ?? "Bank"
-        if alert.isReturned || alert.isATM {
+        if alert.isLiteReturn {
+            // UPI Lite's unspent balance back: its top-up counted all of it as spending, so this comes off (I13).
+            let topUp = txns.filter { $0.kind == .expense && $0.title == "UPI Lite top-up" && !$0.notSpending }
+                .max { dayNumber($0) * 1440 + $0.minute < dayNumber($1) * 1440 + $1.minute }
+            t.kind = .refund
+            t.status = .logged
+            t.title = "UPI Lite balance back"
+            t.category = topUp?.category ?? .other
+            t.note = "What you didn\u{2019}t spend from UPI Lite, back in your account. It comes off your last top-up"
+        } else if alert.isReturned || alert.isATM {
             // Sent back by the bank, with nothing logged to cancel: not income either.
             t.kind = .transfer
             t.status = .logged
@@ -409,10 +479,18 @@ extension AppStore {
             if Ledger.isGeneric(alert.name) { t.title = "Loan received" }
             t.note = "A loan paid in. Not income"
         } else if alert.isCashDeposit {
-            t.kind = .transfer
-            t.status = .logged
             t.title = "Cash deposit"
             t.cashDeposit = true
+            if ownCashCovers(alert.amount, before: dayNumber(t)) {
+                t.kind = .transfer
+                t.status = .logged
+            } else {
+                // No cash of yours to pay in (none in hand, no ATM withdrawal before it): maybe a tenant or a
+                // customer paid it in. Asked: your own cash, or money in? (I14)
+                t.kind = .income
+                t.incomeType = .other
+                t.ask = ReviewAsk.cashDeposit.rawValue
+            }
         } else if alert.isInvestment, !alert.isInterest {
             t.kind = .transfer
             t.status = .logged
@@ -456,7 +534,16 @@ extension AppStore {
                 t.status = .logged
                 t.personID = nil
             }
+            if t.status == .review, asksOwn(alert) { t.ask = ReviewAsk.ownAccount.rawValue }
         }
+    }
+
+    /// Whether cash paid in could be your own: you had that much in hand, or took at least that much from an
+    /// ATM in the 45 days before (I14).
+    private func ownCashCovers(_ amount: Int, before day: Int) -> Bool {
+        if cashInHand >= amount { return true }
+        let withdrawn = txns.filter { $0.kind == .atm && (0...45).contains(day - dayNumber($0)) }.reduce(0) { $0 + $1.total }
+        return withdrawn >= amount
     }
 
     /// Which of your accounts or cards an alert was about, once `learnAccount` has seen it: by the digits it
@@ -633,23 +720,189 @@ extension AppStore {
     /// The other side of money that only moved between your own accounts and cards: a card bill paid from
     /// the bank and the card's "payment received", or a transfer leaving one account and arriving in
     /// another. One row, seen from both sides.
+    ///
+    /// Recognised sides join each other (I1, I6). A side the app couldn't recognise joins too, when something
+    /// says it's the same money (`docs/edge-cases.md`, I2–I4, I7, I9): the same reference on a debit and a credit
+    /// of yours; a plain credit and an open transfer out (or the reverse); a debit to digits a credit of yours
+    /// arrived in; the same amount leaving one of your savings accounts and arriving in another within two
+    /// hours; a card's "payment received" and a plain debit from your bank. The row already there becomes the
+    /// transfer or card bill, and the new alert is kept on it (`pairedHash`), so the balance check skips it.
     private func pairOtherSide(_ alert: ParsedAlert, hash: String, when: Ledger.Placement) -> String? {
+        guard alert.amount > 0, alert.currency == nil else { return nil }
         let cardBill = alert.isCardBill || Ledger.paysCardApp(alert)
-        let transfer = alert.isSelfTransfer || (alert.isWalletLoad && !Ledger.isUPILite(alert))
-        guard cardBill || transfer, alert.amount > 0 else { return nil }
-        let arriving = cardBill ? Ledger.isCardSide(alert) : alert.direction == .credit
+        let wallet = alert.isWalletLoad && !Ledger.isUPILite(alert)
+        let transfer = alert.isSelfTransfer || wallet
         let day = Ledger.dayNumber(month: DayCalendar.anchor - when.monthsAgo, day: when.day)
-        // A bank side that names your card can read as a transfer between your accounts, and the card's side as
-        // a card bill: when the alert is about a credit card, either pairs with either.
-        let onCard = cardBill || Ledger.isOnCreditCard(alert)
-            || alert.counterpartyDigits.flatMap({ accountDigits.account(nil, digits: $0) })?.kind == .creditCard
-        guard let index = txns.firstIndex(where: { t in
-            t.pairedHash == nil && t.arriving == !arriving && t.total == alert.amount && abs(dayNumber(t) - day) <= 3
-                && (t.excludeReason == Ledger.cardBillReason ? onCard : t.kind == .transfer)
-        }) else { return nil }
+        let at = day * 1440 + when.minute
+        let credit = alert.direction == .credit
+        let account = ownAccountID(for: alert)
+        let transferSaid = "Transfer of \(inr(alert.amount)) seen leaving one account and arriving in another · noted once"
+        let billSaid = "Card bill of \(inr(alert.amount)) seen from your bank and your card · counted once"
+        /// Unpaired, the same amount, within three days.
+        let near = { (t: Txn) in t.pairedHash == nil && !t.inDoubt && t.gapFrom == nil && t.total == alert.amount && abs(self.dayNumber(t) - day) <= 3 }
+
+        // The same UPI reference, RRN or UTR on a debit and a credit, both on accounts of yours: the surest sign (I4).
+        if let reference = alert.reference, !cardBill, let account, alert.isSelfTransfer || isPlain(alert), let index = txns.firstIndex(where: { t in
+            near(t) && t.reference == reference && t.accountID != nil && t.accountID != account
+                && t.excludeReason != Ledger.cardBillReason && (t.kind == .transfer ? t.arriving == !credit : Self.transferable(t) && t.kind.isMoneyIn == !credit)
+        }) {
+            joinAsTransfer(index, hash: hash, otherAccount: account)
+            return say(transferSaid)
+        }
+
+        if cardBill || transfer {
+            let arriving = cardBill ? Ledger.isCardSide(alert) : credit
+            // A bank side that names your card can read as a transfer between your accounts, and the card's side as
+            // a card bill: when the alert is about a credit card, either pairs with either.
+            let onCard = cardBill || Ledger.isOnCreditCard(alert)
+                || alert.counterpartyDigits.flatMap({ accountDigits.account(nil, digits: $0) })?.kind == .creditCard
+            if let index = txns.firstIndex(where: { t in
+                near(t) && t.arriving == !arriving
+                    && (t.excludeReason == Ledger.cardBillReason ? onCard
+                        : t.kind == .transfer || (wallet && t.kind == .expense && t.arriving == false))
+            }) {
+                txns[index].pairedHash = hash
+                return say(cardBill ? billSaid : transferSaid)
+            }
+            // The card's "payment received", and a plain debit from your bank for it: a payment to the issuer, through
+            // BillDesk or another app, to CRED, or for a card the app didn't know was yours (I7, I8, I9).
+            if cardBill, arriving, let index = txns.firstIndex(where: { t in
+                near(t) && t.kind == .expense && Self.plain(t) && t.arriving == nil && !isCardRow(t)
+            }) {
+                joinAsCardBill(index, hash: hash)
+                return say(billSaid)
+            }
+            // Your own transfer, recognised on this side only: the other side waits in review as a plain payment or
+            // money in (I3). It has to be on another account of yours, and the digits, when named, have to fit.
+            if alert.isSelfTransfer, let index = txns.firstIndex(where: { t in
+                near(t) && Self.transferable(t) && t.kind.isMoneyIn == !credit && t.accountID != account
+                    && digitsFit(t, other: alert) && !isCardRow(t)
+            }) {
+                joinAsTransfer(index, hash: hash, otherAccount: account)
+                return say(transferSaid)
+            }
+            return nil
+        }
+
+        guard isPlain(alert) else { return nil }
+        // A plain credit (or debit) and an open transfer the other way, recognised from its own side (I3).
+        if let index = txns.firstIndex(where: { t in
+            near(t) && t.kind == .transfer && t.arriving == !credit && t.cashDeposit != true && !t.title.lowercased().hasSuffix("top-up")
+                && t.accountID != nil && t.accountID != account && digitsFit(alert: alert, account: account, transfer: t)
+        }) {
+            txns[index].pairedHash = hash
+            if txns[index].otherDigits == nil { txns[index].otherDigits = alert.lastFour }
+            return say(transferSaid)
+        }
+        // Two plain sides of the same money, each on an account of yours (I2): the debit named the digits the
+        // credit arrived in (or the reverse), or the same amount left one savings account and reached another
+        // within two hours.
+        if let account, let index = txns.firstIndex(where: { t in
+            guard near(t), Self.transferable(t), t.status == .review, t.kind.isMoneyIn == !credit, let theirs = t.accountID, theirs != account
+            else { return false }
+            if namesAccount(t.otherDigits, account) || namesAccount(alert.counterpartyDigits, theirs) { return true }
+            let savings = ownAccount(id: account)?.kind == .savings && ownAccount(id: theirs)?.kind == .savings
+            let close = abs(moment(of: t) - at) <= 120 || (!when.exact && dayNumber(t) == day)
+            return savings && close
+        }) {
+            joinAsTransfer(index, hash: hash, otherAccount: account)
+            return say(transferSaid)
+        }
+        // A plain debit through a payment gateway after the card's "payment received" came in first (I7).
+        if !credit, !isCardAccount(account), AlertParser.matches(Ledger.billGateways, alert.counterparty + " " + alert.name),
+           let index = txns.firstIndex(where: { t in near(t) && t.excludeReason == Ledger.cardBillReason && t.arriving == true }) {
+            txns[index].pairedHash = hash
+            return say(billSaid)
+        }
+        return nil
+    }
+
+    /// A payment or money in that's only that: nothing about it says what else it is (not a card or wallet, a
+    /// salary, refund, fee, investment, cash, loan or anything the app already knows how to treat).
+    private func isPlain(_ a: ParsedAlert) -> Bool {
+        let special = a.isATM || a.isRefund || a.isCardBill || a.isSalary || a.isInterest || a.isCashback || a.isSelfTransfer || a.isFee
+            || a.isEMI || a.isInvestment || a.isWalletLoad || a.isCashDeposit || a.isReturned || a.isTaxRefund || a.isRemittance
+            || a.isLoan || a.isChargeback || a.isLiteReturn || a.isPayLater
+        guard !special, a.wallet == nil, a.currency == nil, !Ledger.paysCardApp(a), !Ledger.isUPILite(a) else { return false }
+        guard a.instrument == nil || a.instrument == .savings else { return false }
+        return person(matching: a) == nil && !knownSender(a)
+    }
+
+    /// A payment or money in waiting in review, from an alert, not split, settled or a cash deposit.
+    private static func plain(_ t: Txn) -> Bool {
+        (t.kind == .expense || t.kind == .income) && t.status == .review && !t.notSpending && t.fromAlert && t.groupExpenseID == nil
+            && t.settlementID == nil && t.personID == nil && t.cashDeposit != true
+    }
+
+    /// A plain row that could be one side of your own transfer: not a card bill still asking (CRED, a card that
+    /// isn't yours), which only a card's side settles.
+    private static func transferable(_ t: Txn) -> Bool {
+        plain(t) && t.ask != ReviewAsk.cardApp.rawValue && t.ask != ReviewAsk.othersCard.rawValue
+    }
+
+    private func isCardAccount(_ id: String?) -> Bool {
+        guard let id, let account = ownAccount(id: id) else { return false }
+        return account.kind == .creditCard || account.kind == .prepaid
+    }
+
+    private func isCardRow(_ t: Txn) -> Bool { isCardAccount(t.accountID) }
+
+    /// Whether digits name the account with this id.
+    private func namesAccount(_ digits: String?, _ id: String) -> Bool {
+        guard let digits, let account = ownAccount(id: id) else { return false }
+        return account.matches(digits)
+    }
+
+    /// A row of yours and a transfer alert seen from the other side: the transfer's other digits, when named,
+    /// are the row's account.
+    private func digitsFit(_ t: Txn, other alert: ParsedAlert) -> Bool {
+        guard let digits = alert.counterpartyDigits, let id = t.accountID, ownAccount(id: id) != nil else { return true }
+        return namesAccount(digits, id)
+    }
+
+    /// A plain alert and an open transfer: the transfer's other digits, when named, are the alert's account.
+    private func digitsFit(alert: ParsedAlert, account: String?, transfer t: Txn) -> Bool {
+        guard let digits = t.otherDigits, let account, ownAccount(id: account) != nil else { return true }
+        return namesAccount(digits, account)
+    }
+
+    /// Makes a row the transfer between two accounts of yours, with the other side's alert kept on it.
+    private func joinAsTransfer(_ index: Int, hash: String, otherAccount: String?) {
+        let arriving = txns[index].kind == .transfer ? txns[index].arriving ?? false : txns[index].kind.isMoneyIn
+        let other = otherAccount.flatMap { ownAccount(id: $0) }
+        if txns[index].kind != .transfer, let other {
+            txns[index].title = "\(arriving ? "From" : "To") \(other.name)"
+        }
+        txns[index].kind = .transfer
+        txns[index].share = 0
+        txns[index].status = .logged
+        txns[index].notSpending = false
+        txns[index].excludeReason = nil
+        txns[index].category = .other
+        txns[index].incomeType = nil
+        txns[index].suggestedGroupID = nil
+        txns[index].ask = nil
+        txns[index].doubtful = nil
+        txns[index].arriving = arriving
         txns[index].pairedHash = hash
-        return say(cardBill ? "Card bill of \(inr(alert.amount)) seen from your bank and your card · counted once"
-                            : "Transfer of \(inr(alert.amount)) seen leaving one account and arriving in another · noted once")
+    }
+
+    /// Makes a plain debit the bank's side of a card bill, with the card's alert kept on it.
+    private func joinAsCardBill(_ index: Int, hash: String) {
+        let title = txns[index].title
+        if title == "Paid to CRED" {
+            txns[index].title = "Card bill · CRED"
+        } else if !title.hasPrefix("Card bill"), title != "Credit card bill" {
+            txns[index].title = "Card bill · \(title)"
+        }
+        txns[index].category = .bills
+        txns[index].notSpending = true
+        txns[index].excludeReason = Ledger.cardBillReason
+        txns[index].status = .logged
+        txns[index].suggestedGroupID = nil
+        txns[index].ask = nil
+        txns[index].arriving = false
+        txns[index].pairedHash = hash
     }
 
     /// Money the bank sent back (an ATM that didn't give the cash, a transfer that bounced) undoes the
@@ -788,6 +1041,7 @@ extension AppStore {
 
     /// Money in from the review inbox: income, a refund, or your own transfer.
     func convert(_ id: String, to kind: TxnKind) {
+        let before = txn(id)
         // Confirming money in from review: if it's an income the money plan expects, tick it off
         // there and remember the sender, so the next one logs itself.
         if kind == .income, let t = txn(id), t.status == .review, t.kind == .income,
@@ -803,13 +1057,101 @@ extension AppStore {
             t.status = .logged
             t.share = kind == .expense ? t.total : 0
             if kind == .income, t.incomeType == nil { t.incomeType = .other }
+            t.ask = nil
         }
         switch kind {
         case .income: showToast("Logged as money in")
         case .refund: showToast("Logged as a refund · comes off \(txn(id)?.category.label ?? "spending")")
-        case .transfer: showToast("Marked as a transfer between your accounts")
+        case .transfer:
+            if let before, before.kind != .transfer, before.cashDeposit != true, joinOwnTransfer(id, was: before) {
+                showToast("Marked as a transfer between your accounts · both sides joined")
+            } else {
+                showToast("Marked as a transfer between your accounts")
+            }
         default: showToast("Updated")
         }
+    }
+
+    /// "Between my own accounts", tapped (I5): the other account is learnt as yours, so the next one isn't asked,
+    /// and the other side of the same money (the same amount the other way, within three days, on another account)
+    /// joins this row instead of waiting as a second one. True when a side joined.
+    @discardableResult
+    private func joinOwnTransfer(_ id: String, was before: Txn) -> Bool {
+        let arriving = before.kind.isMoneyIn
+        updateTxn(id) { t in
+            t.arriving = arriving
+            t.notSpending = false
+            t.excludeReason = nil
+            t.doubtful = nil
+        }
+        learnOtherSide(before.otherDigits)
+        let day = dayNumber(before)
+        let candidates = txns.indices.filter { i in
+            let o = txns[i]
+            guard o.id != id, o.pairedHash == nil, !o.inDoubt, o.gapFrom == nil, o.total == before.total, abs(dayNumber(o) - day) <= 3,
+                  o.accountID == nil || before.accountID == nil || o.accountID != before.accountID else { return false }
+            return o.kind == .transfer ? o.arriving == !arriving && o.cashDeposit != true : Self.transferable(o) && o.kind.isMoneyIn == !arriving
+        }
+        // The side on the account this one named comes first.
+        guard let index = candidates.first(where: { i in txns[i].accountID.map { namesAccount(before.otherDigits, $0) } ?? false })
+                ?? candidates.first else { return false }
+        let other = txns[index]
+        guard let hash = other.rawText.map(Txn.alertHash) ?? other.rawHash else { return false }
+        txns.remove(at: index)
+        updateTxn(id) { t in
+            t.pairedHash = hash
+            if t.otherDigits == nil, let account = other.accountID.flatMap({ self.ownAccount(id: $0) }) { t.otherDigits = account.digits }
+        }
+        return true
+    }
+
+    /// "It's a card bill", for a payment to CRED: not spending, like any card bill.
+    func markCardBill(_ id: String) {
+        updateTxn(id) { t in
+            if t.title == "Paid to CRED" { t.title = "Card bill · CRED" }
+            t.kind = .expense
+            t.category = .bills
+            t.notSpending = true
+            t.excludeReason = Ledger.cardBillReason
+            t.status = .logged
+            t.arriving = false
+            t.ask = nil
+        }
+        showToast("Logged as a card bill · not spending")
+    }
+
+    /// "Lent", for a card bill you paid for someone else (I8): on your Lent list, and not your spending.
+    func markLent(_ id: String) {
+        guard let t = txn(id) else { return }
+        let name = t.otherDigits.map { "Card ••\($0)" } ?? t.title
+        lent.append(LentItem(id: nextID("l"), name: name, amount: t.total, direction: .lent, note: "Paid their card bill"))
+        updateTxn(id) { t in
+            t.notSpending = true
+            t.excludeReason = "Lent to \(name)"
+            t.status = .logged
+            t.ask = nil
+        }
+        showToast("Added to your Lent list · not counted as spending")
+    }
+
+    /// The wallets, FASTags and prepaid cards you've topped up, for Accounts & sources (I12).
+    var toppedUpWallets: [String] {
+        var names = Set(walletsSpentOnTopUp)
+        for t in txns where t.title.hasSuffix("top-up") && t.title != "UPI Lite top-up" {
+            let name = t.title.replacingOccurrences(of: #"\s*(?:wallet\s+)?top-up$"#, with: "", options: .regularExpression)
+            if !name.isEmpty, name != "Wallet" { names.insert(Self.walletLabel(name)) }
+        }
+        return names.sorted()
+    }
+
+    /// A wallet's name as `ParsedAlert.wallet` gives it, from a top-up row's title ("Paytm" → "Paytm wallet").
+    private static func walletLabel(_ name: String) -> String {
+        ["Paytm", "PhonePe"].contains(name) ? "\(name) wallet" : name
+    }
+
+    /// Counts a wallet's top-ups as spending (and its payments not), or the other way round.
+    func setTopUpsSpent(_ wallet: String, _ spent: Bool) {
+        if spent { walletsSpentOnTopUp.insert(wallet) } else { walletsSpentOnTopUp.remove(wallet) }
     }
 
     /// Money from someone that was them paying you back in a group.
@@ -1179,6 +1521,19 @@ enum Ledger {
         alert.direction == .debit && alert.counterparty.lowercased().contains("cred.club")
             && !AlertParser.matches(AlertParser.billerWords, alert.raw.lowercased())
     }
+
+    /// Paid to CRED with nothing saying it's a card bill (no card named, no other kind of bill): CRED takes rent
+    /// and its own store too, so it's a card bill only once a card of yours says the payment arrived (I9).
+    static func throughCardAppOnly(_ alert: ParsedAlert) -> Bool {
+        guard alert.direction == .debit, !alert.isPayLater, !isCardSide(alert) else { return false }
+        let lower = alert.raw.lowercased()
+        let cred = alert.counterparty.lowercased().contains("cred.club") || AlertParser.matches(#"\bcred\b|cred\.club|@cred\b"#, lower)
+        guard cred, !AlertParser.matches(AlertParser.billerWords, lower) else { return false }
+        return !AlertParser.matches(#"credit\s*card|\bcc\b|\bcard\s+(?:bill|dues)\b|\bcard\s*(?:no\.?\s*)?(?:ending|[x*]+\d)"#, lower)
+    }
+
+    /// Payment gateways a card bill paid outside your bank's own card-bill page goes through (I7).
+    static let billGateways = #"billdesk|bill\s*desk|\bpayu\b|razorpay|\bbbps\b|ccavenue|cashfree|bharat\s*bill"#
 
     /// The card's side of a card bill ("payment received, thank you") rather than the bank's debit.
     static func isCardSide(_ alert: ParsedAlert) -> Bool {
