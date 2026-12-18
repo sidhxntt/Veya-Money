@@ -6,7 +6,7 @@ import { badRequest, conflict, forbidden, notFound, unavailable } from '../lib/e
 import { config } from '../config.js';
 import { logger } from '../lib/logger.js';
 import { deleteKeys } from '../lib/s3.js';
-import { body, day, paise, query, uuid } from '../lib/validate.js';
+import { body, day, paise, pastDay, query, uuid } from '../lib/validate.js';
 import { UPI_PATTERN } from './upi.js';
 import { me } from '../middleware/auth.js';
 import { inviteLimiter } from '../middleware/rateLimit.js';
@@ -628,7 +628,7 @@ const expenseInput = z.object({
   title: z.string().trim().min(1).max(120),
   amount: groupPaise.refine((v) => v > 0, 'Amount must be more than ₹0'),
   category: z.string().max(30).default('other'),
-  spentOn: day,
+  spentOn: pastDay,
   method,
   note: z.string().max(500).default(''),
   items: z.array(z.unknown()).max(200).refine((v) => JSON.stringify(v).length <= 100_000, 'Too many item details').default([]),

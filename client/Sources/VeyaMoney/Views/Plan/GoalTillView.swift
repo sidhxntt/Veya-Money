@@ -177,12 +177,11 @@ struct GoalTillView: View {
                     .font(.system(size: 22, weight: .bold))
                     .tracking(-0.4)
                     .foregroundStyle(Till.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(group.map { "With \($0.name)" } ?? "Personal goal")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Till.ink2)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if let group {
@@ -261,8 +260,7 @@ struct GoalTillView: View {
             .font(.system(size: 14, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(Till.ink2)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 6)
         }
         .padding(.horizontal, 24)
@@ -346,7 +344,7 @@ struct GoalTillView: View {
 
     private func below(_ goal: Goal) -> some View {
         let schedule = store.goalSchedule(goal)
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let recorded = goal.contributions.reduce(0) { $0 + $1.amount }
         let earlier = max(0, goal.saved - recorded)
         return VStack(alignment: .leading, spacing: 0) {
@@ -557,7 +555,7 @@ struct GoalTillView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .tracking(-0.15)
                     .foregroundStyle(Till.ink)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(detail)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Till.ink2)

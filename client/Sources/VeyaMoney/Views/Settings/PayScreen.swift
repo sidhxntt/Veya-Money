@@ -514,7 +514,7 @@ struct PayScreen: View {
                 HStack(spacing: 7) {
                     PayMark().fill(tone).frame(width: 18, height: 14)
                     Text(groupName?.lowercased() ?? "pay").font(.system(size: 17, weight: .semibold)).tracking(-0.5)
-                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .foregroundStyle(paper)
                 Spacer()
@@ -556,7 +556,7 @@ struct PayScreen: View {
                             .frame(width: 39, height: 42)
                         .offset(y: on ? -5 : 0)
                         .scaleEffect(on ? 1.08 : 1)
-                        .animation(.spring(response: 0.45, dampingFraction: 0.55), value: on)
+                        .animation(reduced ? nil : .spring(response: 0.45, dampingFraction: 0.55), value: on)
                     }
                     .buttonStyle(PayPress(scale: 0.88))
                     .accessibilityLabel(item.name)
@@ -592,7 +592,7 @@ struct PayScreen: View {
                 .frame(height: 57.6, alignment: .leading)
                 .padding(.trailing, 6)
                 .scaleEffect(on ? 1 : 0.94, anchor: UnitPoint(x: 0, y: 0.6))
-                .animation(.spring(response: 0.5, dampingFraction: 0.55), value: on)
+                .animation(reduced ? nil : .spring(response: 0.5, dampingFraction: 0.55), value: on)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PayPress(scale: 0.9))
@@ -620,15 +620,15 @@ struct PayScreen: View {
                 PersonAvatar(personID: person.id, size: 42)
             }
             VStack(alignment: .leading, spacing: 5) {
+                // A long name wraps onto a second line (IN4), and only shrinks if that still doesn't fit the room
+                // between the blob and the people below.
                 Text(person?.name ?? "no one yet")
                     .font(.system(size: 26, weight: .medium))
                     .tracking(-0.9)
-                    .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Text(detail)
                     .font(.system(size: 13.5))
                     .foregroundStyle(busy ? onTone.opacity(0.72) : dim)
-                    .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if mode == .send, let changed = person?.upiChanged, !(person?.upi ?? "").isEmpty {
                     Text(changed)
@@ -641,7 +641,7 @@ struct PayScreen: View {
         .foregroundStyle(busy ? onTone : paper)
         .id(person?.id ?? "")
         .transition(.asymmetric(insertion: .offset(y: 9).combined(with: .opacity), removal: .opacity))
-        .frame(width: 214, alignment: .leading)
+        .frame(width: 214, height: 78, alignment: .topLeading)
         .offset(x: 20, y: 466)
         .allowsHitTesting(false)
     }
@@ -840,8 +840,8 @@ struct PayScreen: View {
                     .offset(x: away ? 46 : 0)
                     .rotationEffect(.degrees(mode == .send ? -45 : 135))
                     .opacity(away ? 0 : 1)
-                    .animation(away ? .easeIn(duration: 0.35) : .spring(response: 0.6, dampingFraction: 0.55), value: away)
-                    .animation(.spring(response: 0.6, dampingFraction: 0.55), value: mode)
+                    .animation(reduced ? nil : (away ? Animation.easeIn(duration: 0.35) : Animation.spring(response: 0.6, dampingFraction: 0.55)), value: away)
+                    .animation(reduced ? nil : .spring(response: 0.6, dampingFraction: 0.55), value: mode)
                 PayTick()
                     .trim(from: 0, to: landed ? 1 : 0)
                     .stroke(ground, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
@@ -948,7 +948,7 @@ struct PayScreen: View {
 
     private func choose(_ index: Int) {
         guard index != who, phase == .compose else { return }
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { who = index }
+        withAnimation(reduced ? nil : .spring(response: 0.5, dampingFraction: 0.55)) { who = index }
         engine.poke(PayEngine.bx, PayEngine.by + 40, 110)
         Blip.shared.play([.init(f: 340 + Double(index) * 40, to: 200, d: 0.05, g: 0.045),
                           .init(f: 620 + Double(index) * 60, d: 0.025, g: 0.025, at: 0.05)])

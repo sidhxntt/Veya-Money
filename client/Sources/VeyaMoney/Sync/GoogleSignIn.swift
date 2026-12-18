@@ -14,6 +14,9 @@ final class GoogleSignIn: NSObject {
     struct Result {
         var idToken: String
         var nonce: String
+        /// Google's refresh token for this app, to ask later whether the access still stands (AC5). Kept on this
+        /// iPhone only; it never goes to our server.
+        var refreshToken: String? = nil
     }
 
     /// The iOS client id ("1234-abc.apps.googleusercontent.com"), or nil while it isn't set.
@@ -44,6 +47,7 @@ final class GoogleSignIn: NSObject {
             .init(name: "nonce", value: nonce),
             .init(name: "state", value: state),
             .init(name: "prompt", value: "select_account"),
+            .init(name: "access_type", value: "offline"),
         ]
 
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
@@ -88,7 +92,34 @@ final class GoogleSignIn: NSObject {
             Log.auth.error("Google's token exchange failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public))")
             throw GoogleSignInError.failed
         }
-        return Result(idToken: idToken, nonce: nonce)
+        return Result(idToken: idToken, nonce: nonce, refreshToken: reply["refresh_token"] as? String)
+    }
+
+    /// What Google says about a refresh token (AC5), from its token endpoint.
+    enum Grant: Equatable { case granted, revoked, unknown }
+
+    /// Only a definite "invalid_grant" (access removed, the password changed, the token revoked) is `revoked`. A
+    /// network error, a server error or anything unclear is `unknown`, and nothing happens.
+    nonisolated static func grant(status: Int, body: Data) -> Grant {
+        if (200..<300).contains(status) { return .granted }
+        let reply = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        if (status == 400 || status == 401), reply?["error"] as? String == "invalid_grant" { return .revoked }
+        return .unknown
+    }
+
+    /// Asks Google whether this app's access still stands, by renewing the refresh token (what Google's SDK does in
+    /// `restorePreviousSignIn`). The new access token is thrown away.
+    static func checkGrant(refreshToken: String) async -> Grant {
+        guard let clientID else { return .unknown }
+        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var form = URLComponents()
+        form.queryItems = [.init(name: "client_id", value: clientID), .init(name: "grant_type", value: "refresh_token"),
+                           .init(name: "refresh_token", value: refreshToken)]
+        request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return .unknown }
+        return grant(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
     }
 
     private static func random(_ bytes: Int) -> String {

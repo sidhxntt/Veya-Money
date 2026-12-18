@@ -26,6 +26,8 @@ enum Formatters {
         if let formatter = dates[pattern] { return formatter }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_IN")
+        // Days come from India's calendar (DT1), so they show as that day wherever the phone is.
+        formatter.timeZone = IndiaTime.zone
         formatter.dateFormat = pattern
         dates[pattern] = formatter
         return formatter

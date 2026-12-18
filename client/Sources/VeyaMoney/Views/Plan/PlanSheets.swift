@@ -283,7 +283,7 @@ struct IncomeSheet: View {
     @State private var day = 1
     @State private var frequency: IncomeFrequency = .monthly
     /// The month quarterly or yearly money lands in, 1 to 12.
-    @State private var month = Calendar(identifier: .gregorian).component(.month, from: Date())
+    @State private var month = Calendar.india.component(.month, from: Date())
     @State private var loaded = false
 
     var body: some View {

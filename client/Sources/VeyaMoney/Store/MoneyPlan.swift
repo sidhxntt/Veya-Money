@@ -31,7 +31,7 @@ struct Income: Codable, Identifiable, Hashable, Sendable {
     var month: Int? = nil
 
     /// What it adds up to this month.
-    var monthlyAmount: Int { amount(inMonth: Calendar(identifier: .gregorian).component(.month, from: Date())) }
+    var monthlyAmount: Int { amount(inMonth: Calendar.india.component(.month, from: Date())) }
 
     /// What it adds up to in a calendar month (1 to 12). Quarterly and yearly money counts only in the months it
     /// lands in, not spread over the year.
@@ -257,6 +257,7 @@ enum Planner {
     static func monthYear(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_IN")
+        formatter.timeZone = IndiaTime.zone
         formatter.dateFormat = "MMM yyyy"
         return formatter.string(from: date)
     }
@@ -411,7 +412,7 @@ extension AppStore {
     /// For a goal with a date: months left (this one included), what it needs each month, and what went in this month.
     func goalSchedule(_ goal: Goal) -> (date: Date, months: Int, perMonth: Int, thisMonth: Int)? {
         guard let date = planner.goalDates[goal.id] else { return nil }
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let gap = calendar.dateComponents([.month], from: AppCalendar.startOfMonth(todayDate), to: AppCalendar.startOfMonth(date)).month ?? 0
         let months = max(1, gap + 1)
         let thisMonth = planner.savings.filter { $0.goalID == goal.id }.reduce(0) { $0 + $1.amount }

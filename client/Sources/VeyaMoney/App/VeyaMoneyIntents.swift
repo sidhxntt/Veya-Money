@@ -100,8 +100,9 @@ enum Capture {
             host.notify("A payment wasn\u{2019}t logged", lockedLine)
             return lockedLine
         }
-        // Whose it is, so it's never logged into another account that signs in on this iPhone later.
-        item.account = APIClient.shared.userID
+        // Whose it is, so it's never logged into another account that signs in on this iPhone later. Signed out, it's
+        // the account last signed in here (LP6); only before any sign-in is it nobody's yet.
+        item.account = APIClient.shared.lastAccountID
         // On disk first: if iOS stops the action while the account loads or saves, the next run logs it.
         host.queue.add(item)
         Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public), queued")

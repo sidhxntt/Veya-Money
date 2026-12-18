@@ -45,12 +45,20 @@ struct NewGroupView: View {
     private var full: Bool { count >= AppStore.maxGroupMembers - 1 }
     private func sayFull() { store.showToast("A group can have up to \(AppStore.maxGroupMembers) people, you included") }
 
-    private var missing: String? { cleanName.isEmpty ? "Name the group" : nil }
+    /// The account has no name yet (AC4): asked here, before the group is made.
+    @State private var askName = false
+    @State private var myName = ""
+    private var cleanMyName: String { myName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var missing: String? {
+        cleanName.isEmpty ? "Name the group" : askName && cleanMyName.isEmpty ? "Add your name" : nil
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 preview
+                if askName { section("You") { YourNameField(text: $myName) } }
                 section("Name & look") { detailsCard }
                 section("People", trailing: count == 0 ? "" : full ? "\(count) picked, the most" : "\(count) picked") { peopleCard }
                 section("How it works") { optionsCard }
@@ -64,6 +72,7 @@ struct NewGroupView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .almanacScreen("New group")
+        .onAppear { if YourNameField.needed(store) { askName = true } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .tabSeparatedText, .plainText]) { result in
             readExport(result)
         }
@@ -393,8 +402,7 @@ struct NewGroupView: View {
                 Text(missing ?? "Ready to go")
                     .font(Almanac.font(12, .medium))
                     .foregroundStyle(missing == nil ? Theme.subtle : Theme.red)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(count == 0 ? "Just you" : "You + \(count)")
                     .font(Almanac.font(18, .bold)).tracking(-0.3)
                     .foregroundStyle(Theme.ink)
@@ -435,6 +443,7 @@ struct NewGroupView: View {
 
     private func create() {
         guard missing == nil else { return }
+        if askName, YourNameField.needed(store) { store.settings.name = cleanMyName }
         // People typed by name are made now, as full members who haven't joined yet.
         let named: [String] = typed.map { store.addPerson(named: $0) }
         let id = store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked + named, tripMode: tripMode,

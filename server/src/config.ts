@@ -76,6 +76,11 @@ const schema = z.object({
   REDIS_URL: z.string().url().optional(),
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  /**
+   * The key for secrets kept at rest (Apple's refresh token, the previous refresh token): its own, so changing
+   * JWT_SECRET (which signs everyone out) never leaves them unreadable. Unset, it's derived from JWT_SECRET as before.
+   */
+  SEAL_KEY: z.string().min(32, 'SEAL_KEY must be at least 32 characters').optional(),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().default(15 * 60),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(60),
   /** How long after a rotation the previous refresh token is still taken (a retry after a lost reply). */

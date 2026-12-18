@@ -13,6 +13,8 @@ final class AppleSignIn: NSObject {
         var nonce: String
         /// Apple only shares the name the first time someone signs in to the app.
         var name: String?
+        /// Apple's id for this person in this app, to ask Apple later whether the sign-in still stands (AC5).
+        var user: String = ""
     }
 
     private var continuation: CheckedContinuation<Result, Error>?
@@ -54,7 +56,7 @@ extension AppleSignIn: ASAuthorizationControllerDelegate {
         }
         let name = credential.fullName.map { PersonNameComponentsFormatter().string(from: $0) }
         finish(.success(Result(identityToken: token, authorizationCode: credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) },
-                               nonce: nonce, name: name)))
+                               nonce: nonce, name: name, user: credential.user)))
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {

@@ -105,7 +105,7 @@ extension AppStore {
         t.kind = out ? .expense : .income
         t.accountID = id
         t.gapFrom = start
-        let since = from.formatted(.dateTime.day().month(.abbreviated))
+        let since = from.formatted(.india.day().month(.abbreviated))
         t.note = "Your \(name) balance says \(inr(abs(gap))) more \(out ? "went out" : "came in") since \(since) than Veya Money saw: "
             + "a payment with no SMS, a bank charge or interest. Keep it to count it, or delete it if it\u{2019}s already logged."
         txns.insert(t, at: 0)

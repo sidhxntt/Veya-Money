@@ -309,6 +309,7 @@ extension AppStore {
         guard let index = recurring.firstIndex(where: { $0.id == id }) else { return }
         let r = recurring[index]
         recurring[index].skipped = false
+        markRecurringHandled(index)
         guard !txns.contains(where: { $0.recurringID == id && $0.monthsAgo == 0 }) else { return }
         txns.insert(Txn(id: nextID("t"), title: r.title, total: r.amount, share: r.kind == .expense ? r.amount : 0,
                         category: r.category, source: r.source, day: today, minute: tick(), kind: r.kind,
@@ -321,6 +322,7 @@ extension AppStore {
         guard let index = recurring.firstIndex(where: { $0.id == id }) else { return }
         recurring[index].skipped = skipped
         if skipped {
+            markRecurringHandled(index)
             txns.removeAll { $0.recurringID == id && $0.monthsAgo == 0 && !$0.fromAlert }
             showToast("\(recurring[index].title) skipped this month")
         } else {

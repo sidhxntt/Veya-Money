@@ -16,7 +16,7 @@ final class AppStore {
     /// This month, "Nov".
     var monthShort: String { shortMonthName(ago: 0) }
     /// Today's day of the month.
-    var today: Int { Calendar(identifier: .gregorian).component(.day, from: Date()) }
+    var today: Int { Calendar.india.component(.day, from: Date()) }
     /// When your account was made, from the server.
     var memberSince: Date?
 
@@ -196,7 +196,7 @@ final class AppStore {
 
     /// Days since 1 Jan of this year, so dates from different months sort and subtract correctly.
     func ordinal(day: Int, monthsAgo: Int = 0) -> Int {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)),
               let month = calendar.date(byAdding: .month, value: calendarMonthIndex - monthsAgo, to: start),
               let date = calendar.date(byAdding: .day, value: day - 1, to: month) else { return day - 30 * monthsAgo }
@@ -209,7 +209,7 @@ final class AppStore {
 
     /// "12 Nov" for an ordinal from `ordinal(day:monthsAgo:)`.
     func shortDate(_ ordinal: Int) -> String {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)),
               let date = calendar.date(byAdding: .day, value: ordinal, to: start) else { return "" }
         let parts = calendar.dateComponents([.month, .day], from: date)
@@ -218,31 +218,31 @@ final class AppStore {
 
     /// The start of today, for date pickers.
     var todayDate: Date {
-        Calendar(identifier: .gregorian).startOfDay(for: Date())
+        Calendar.india.startOfDay(for: Date())
     }
 
     /// The real date for an ordinal from `ordinal(day:monthsAgo:)`.
     func date(ordinal: Int) -> Date {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)) else { return todayDate }
         return calendar.date(byAdding: .day, value: ordinal, to: start) ?? todayDate
     }
 
     /// The ordinal for a real date (days since 1 Jan of this year).
     func ordinal(of date: Date) -> Int {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)) else { return 0 }
         return calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: date)).day ?? 0
     }
 
     /// The real date for a day-of-month some months back, for date pickers.
     func date(day: Int, monthsAgo: Int) -> Date {
-        Calendar(identifier: .gregorian).date(from: DateComponents(year: calendarYear, month: calendarMonthIndex + 1 - monthsAgo, day: day)) ?? todayDate
+        Calendar.india.date(from: DateComponents(year: calendarYear, month: calendarMonthIndex + 1 - monthsAgo, day: day)) ?? todayDate
     }
 
     /// A picked date as the app's day-of-month plus how many months back it is.
     func dayAndMonthsAgo(_ date: Date) -> (day: Int, monthsAgo: Int) {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        let parts = Calendar.india.dateComponents([.year, .month, .day], from: date)
         let monthsAgo = (calendarYear - (parts.year ?? calendarYear)) * 12 + (calendarMonthIndex + 1 - (parts.month ?? calendarMonthIndex + 1))
         return (parts.day ?? today, max(0, monthsAgo))
     }
@@ -257,15 +257,20 @@ final class AppStore {
     /// "Thu" for a day of this month.
     func weekday(_ day: Int) -> String {
         let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        return names[Calendar(identifier: .gregorian).component(.weekday, from: date(day: day, monthsAgo: 0)) - 1]
+        return names[Calendar.india.component(.weekday, from: date(day: day, monthsAgo: 0)) - 1]
     }
 
+    /// "8:15 pm", or "20:15" on a phone set to the 24-hour clock (IN5): a minute of the day in India time, through
+    /// the system's formatter rather than a hand-built string.
     func timeLabel(_ minute: Int) -> String {
-        var hour = minute / 60
-        let mins = minute % 60
-        let suffix = hour >= 12 ? "PM" : "AM"
-        hour = hour % 12 == 0 ? 12 : hour % 12
-        return "\(hour):" + String(format: "%02d", mins) + " " + suffix
+        Self.clockTime(minute)
+    }
+
+    nonisolated static func clockTime(_ minute: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        let clamped = min(max(minute, 0), 24 * 60 - 1)
+        let midnight = Calendar.india.startOfDay(for: Date(timeIntervalSince1970: 0))
+        let time = midnight.addingTimeInterval(TimeInterval(clamped * 60))
+        return time.formatted(Date.FormatStyle(time: .shortened, locale: locale, calendar: .india, timeZone: IndiaTime.zone))
     }
 
     // MARK: - People & groups
@@ -321,6 +326,8 @@ final class AppStore {
         goTab(.logger)
         AppLock.shared.follow(false)
         AlertPrints.clear()
+        AppleCredential.userID = nil
+        GoogleCredential.refreshToken = nil
         // An invite opened but not answered was for whoever was signed in then.
         PendingInvite.code = nil
         UserDefaults.standard.set(false, forKey: onboardingDoneKey)
@@ -340,11 +347,19 @@ final class AppStore {
         Task { @MainActor in _ = await deleteAccountNow() }
     }
 
+    /// A delete was sent in this run, so a 401 on the next try means the first one went through (AC7).
+    private static var deleteTried = false
+
     /// The same, for a button that waits on it: true once it's gone (and logging out has started), false if the
     /// server said no (a toast says why).
     func deleteAccountNow() async -> Bool {
+        let triedBefore = Self.deleteTried
+        Self.deleteTried = true
         do {
             try await APIClient.shared.send("DELETE", "/v1/me")
+        } catch let error as APIError where error.isUnauthorized && triedBefore {
+            // AC7: an earlier try reached the server but its answer was lost; the account is gone, and its session with it.
+            Log.auth.notice("Delete answered 401 after an earlier try: the account is already gone")
         } catch {
             showToast(SyncEngine.describe(error))
             return false
@@ -729,7 +744,7 @@ final class AppStore {
 
     /// The time now, in minutes after midnight, for something logged now.
     func tick() -> Int {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.hour, .minute], from: Date())
+        let parts = Calendar.india.dateComponents([.hour, .minute], from: Date())
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
     }
 
@@ -846,6 +861,7 @@ final class AppStore {
         if let t = txn(id), t.monthsAgo == 0, let recurringID = t.recurringID,
            let index = recurring.firstIndex(where: { $0.id == recurringID }) {
             recurring[index].skipped = true
+            markRecurringHandled(index)
         }
         if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }

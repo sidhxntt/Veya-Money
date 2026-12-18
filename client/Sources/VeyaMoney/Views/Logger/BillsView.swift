@@ -210,7 +210,6 @@ struct BillsView: View {
                 Text("\(week.count + emisThisWeek.count) payment\(week.count + emisThisWeek.count == 1 ? "" : "s") · \(store.inr(store.stillDue)) still to come this month")
                     .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Till.ink2)
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {

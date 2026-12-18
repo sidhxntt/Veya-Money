@@ -27,3 +27,12 @@ export const day = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return d <= last ? value : `${value.slice(0, 8)}${String(last).padStart(2, '0')}`;
 });
+
+/** India's date, YYYY-MM-DD, `days` from now: the calendar the app and the reminders use. */
+export const indiaDay = (days = 0, now = Date.now()) => new Date(now + 5.5 * 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * A day that has happened (DT4): no later than tomorrow in India, which leaves room for a phone a few hours ahead.
+ * The app's pickers stop at today; this catches a clock set wrong or an old app.
+ */
+export const pastDay = day.refine((value) => value <= indiaDay(1), "That date hasn't happened yet");

@@ -933,13 +933,13 @@ struct TillSalePill: View {
                 Text("\(sale.marble.title) · \(sale.marble.detail)")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Till.key)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.leading, 12)
         .padding(.trailing, 14)
-        .frame(height: 38)
+        .padding(.vertical, 6)
+        .frame(minHeight: 38)
         .background(
             Capsule().fill(Color(red: 30 / 255, green: 30 / 255, blue: 36 / 255).opacity(0.72))
                 .background(.ultraThinMaterial.opacity(0.4), in: Capsule())
@@ -1117,8 +1117,7 @@ struct TillLensTile: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(white ? (detailColor == Till.ink2 ? Color(hex: 0x55565E) : detailColor == Till.good ? Color(hex: 0x14753F) : Color(hex: 0xB3261E)) : detailColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
             .padding(.horizontal, 14)

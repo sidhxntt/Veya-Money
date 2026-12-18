@@ -82,7 +82,7 @@ private struct SyncStatusBanner: View {
     private func label(_ text: Text) -> some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small).tint(Theme.ink)
-            text.font(.system(size: 13, weight: .semibold)).lineLimit(2)
+            text.font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(Theme.ink)
         .padding(.horizontal, 14)

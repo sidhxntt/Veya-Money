@@ -286,8 +286,8 @@ private struct ReviewDeck: View {
                     Text("Drag right for \(picks.right.title.lowercased()), left for \(picks.left.title.lowercased()), up to ignore")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Till.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24)
                         .padding(.top, 22)
                         .accessibilityHidden(true)
@@ -849,7 +849,7 @@ private struct ReviewDeck: View {
                         Text(empty ? "Nothing to review." : "That's all \(sorted).")
                             .font(.system(size: 18, weight: .medium))
                             .tracking(-0.27)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .contentTransition(.numericText())
                     }
                     .shadow(color: Self.lineShadow, radius: 8, y: 1)
@@ -858,7 +858,6 @@ private struct ReviewDeck: View {
                         .font(.system(size: 12.5, weight: .light))
                         .foregroundStyle(.white.opacity(0.72))
                         .lineSpacing(3)
-                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 10)
                         .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.34)).frame(width: 2) }
@@ -917,7 +916,7 @@ struct SplitWithGroupSheet: View {
                     Text("\(info.title) · \(store.inr(info.amount)) · split equally, you paid")
                         .font(.system(size: 13.5))
                         .foregroundStyle(Till.ink2)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.bottom, 20)
 
@@ -969,7 +968,7 @@ struct SplitWithGroupSheet: View {
                             .font(Almanac.font(18, .semibold))
                             .tracking(-0.2)
                             .foregroundStyle(.white)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         if suggested {
                             Text("Suggested")
                                 .font(.system(size: 11, weight: .semibold))

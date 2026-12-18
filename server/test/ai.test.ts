@@ -98,7 +98,7 @@ describe('Wren daily cap', () => {
 
     // 2,200 used ≥ 2,000: no more calls to Anthropic today, streamed or not.
     const capped = await api().post('/v1/ai/chat').set(s.auth).send(ask).expect(429);
-    expect(capped.body.error).toEqual({ code: 'rate_limited', message: 'Wren has answered a lot today. Try again tomorrow.' });
+    expect(capped.body.error).toEqual({ code: 'rate_limited', message: 'Wren has answered a lot today. Ask again after midnight, India time.' });
     await api().post('/v1/ai/chat/stream').set(s.auth).send(ask).expect(429);
     expect(fetch).toHaveBeenCalledTimes(2);
 

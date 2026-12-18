@@ -280,6 +280,8 @@ Set:
 - `NODE_ENV=production`. The API refuses to start with the development `JWT_SECRET`, `CORS_ORIGIN=*`,
   `DEV_SIGN_IN` on (leave it unset or `false`), or the local storage keys.
 - a real `JWT_SECRET` (`openssl rand -hex 32`) and an `ADMIN_TOKEN` (the same way) if you want /admin
+- a `SEAL_KEY` (the same way), set once and never changed: it keeps Apple's refresh tokens readable when
+  `JWT_SECRET` is rotated, so deleting an account can still revoke Sign in with Apple
 - real S3 in ap-south-1 (leave `S3_ENDPOINT` unset)
 - the Apple keys (Sign in with Apple, APNs), `GOOGLE_CLIENT_IDS`, `ANTHROPIC_API_KEY`, `APP_LINK_DOMAIN`, `APP_STORE_URL`
 - `DB_POOL_SIZE` to suit the database plan (the API and the worker each keep a pool)

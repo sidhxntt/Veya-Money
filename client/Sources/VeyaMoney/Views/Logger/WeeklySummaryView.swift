@@ -135,7 +135,7 @@ struct WeeklySummaryView: View {
             Text(detail)
                 .font(.system(size: 12))
                 .foregroundStyle(Till.ink2)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -244,9 +244,9 @@ private struct RecurringRow: View {
                 CategoryIcon(category: item.category, size: 40)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).lineLimit(1)
+                Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
                 Text("\(item.kind == .income ? "+" : "")\(store.inr(item.amount)) · on the \(item.day) · \(item.source)")
-                    .font(.system(size: 12)).foregroundStyle(Till.ink2).lineLimit(1)
+                    .font(.system(size: 12)).foregroundStyle(Till.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: Binding(get: { item.enabled }, set: { store.setRecurringEnabled(item.id, $0) }))

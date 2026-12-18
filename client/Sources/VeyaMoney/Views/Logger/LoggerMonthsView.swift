@@ -262,7 +262,7 @@ private struct PastMonthsOverview: View {
                 .foregroundStyle(Till.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            Text(detail).font(.system(size: 12)).foregroundStyle(Till.ink2).lineLimit(1).minimumScaleFactor(0.8)
+            Text(detail).font(.system(size: 12)).foregroundStyle(Till.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -519,7 +519,7 @@ private struct MonthRow: View {
                     Text("\(payments) payment\(payments == 1 ? "" : "s")" + (top.map { " · mostly \($0.label.lowercased())" } ?? ""))
                         .font(.system(size: 12))
                         .foregroundStyle(Till.ink2)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
@@ -631,7 +631,7 @@ struct MonthCalendar: View {
         let lastDay = monthsAgo == 0 ? store.today : days
         let top = max(1, byDay.values.max() ?? 1)
         // Monday-first offset of the 1st.
-        let weekday = Calendar(identifier: .gregorian).component(.weekday, from: store.date(day: 1, monthsAgo: monthsAgo))
+        let weekday = Calendar.india.component(.weekday, from: store.date(day: 1, monthsAgo: monthsAgo))
         let offset = (weekday + 5) % 7
         let noSpend = (1...lastDay).filter { (byDay[$0] ?? 0) == 0 }.count
         FormCard(title: "Day by day") {

@@ -164,7 +164,7 @@ async function prepare(userId: string, input: z.infer<typeof chatInput>) {
     ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
   };
   const hold = await reserve(userId, estimateTokens(params));
-  if (!hold) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
+  if (!hold) throw tooMany('Wren has answered a lot today. Ask again after midnight, India time.');
   return { params, hold };
 }
 

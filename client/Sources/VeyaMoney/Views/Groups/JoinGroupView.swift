@@ -11,6 +11,10 @@ struct JoinGroupSheet: View {
     /// The person you say you are; nil joins as someone new.
     @State private var pick: String?
     @State private var joining = false
+    /// The account has no name yet (AC4): asked before joining, as the group shows everyone by name.
+    @State private var askName = false
+    @State private var myName = ""
+    private var nameReady: Bool { !askName || !myName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -19,7 +23,8 @@ struct JoinGroupSheet: View {
                 SheetHeader(title: "Join \(preview.groupName)",
                             subtitle: "\(preview.invitedBy ?? "Someone") added you as \u{201C}\(mine.name)\u{201D}. Is this you?")
                 personalCard(preview, mine)
-                PrimaryButton(title: joining ? "Joining\u{2026}" : "Yes, that\u{2019}s me", enabled: !joining) { join(preview) }
+                if askName { YourNameField(text: $myName) }
+                PrimaryButton(title: joining ? "Joining\u{2026}" : "Yes, that\u{2019}s me", enabled: !joining && nameReady) { join(preview) }
             } else if let preview {
                 SheetHeader(title: "Join \(preview.groupName)",
                             subtitle: preview.alreadyMember ? "You\u{2019}re already in this group." : "Pick who you are, so your share of what\u{2019}s been added comes with you.")
@@ -27,7 +32,8 @@ struct JoinGroupSheet: View {
                 if preview.alreadyMember {
                     PrimaryButton(title: "Open the group") { open(preview.groupID) }
                 } else {
-                    PrimaryButton(title: joining ? "Joining\u{2026}" : "Join group", enabled: !joining) { join(preview) }
+                    if askName { YourNameField(text: $myName) }
+                    PrimaryButton(title: joining ? "Joining\u{2026}" : "Join group", enabled: !joining && nameReady) { join(preview) }
                 }
             } else if let failed {
                 SheetHeader(title: "Can\u{2019}t open this invite", subtitle: failed)
@@ -44,6 +50,7 @@ struct JoinGroupSheet: View {
         .padding(20)
         .fitsSheetToContent()
         .task { await load() }
+        .onAppear { if YourNameField.needed(store) { askName = true } }
         // Answered, one way or the other: the invite isn't waiting any more.
         .onDisappear { if PendingInvite.code == code { PendingInvite.code = nil } }
     }
@@ -68,7 +75,6 @@ struct JoinGroupSheet: View {
                 Text("Already in: \(joined.joined(separator: ", "))")
                     .font(Almanac.font(13, .medium))
                     .foregroundStyle(Theme.ink.opacity(0.75))
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -109,7 +115,6 @@ struct JoinGroupSheet: View {
             Text(title)
                 .font(Almanac.font(14, .semibold))
                 .foregroundStyle(on ? Theme.onInk : Theme.ink)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 36)
@@ -135,6 +140,11 @@ struct JoinGroupSheet: View {
         Task { @MainActor in
             defer { joining = false }
             do {
+                // The name goes to the server first: joining puts the account's own name in the group.
+                if askName, YourNameField.needed(store) {
+                    store.settings.name = myName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    await SyncEngine.shared.saveNow()
+                }
                 let groupID = try await SyncEngine.shared.acceptInvite(code, as: pick)
                 store.showToast("You joined \(preview.groupName)")
                 open(groupID.isEmpty ? preview.groupID : groupID)

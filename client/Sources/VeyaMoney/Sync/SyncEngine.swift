@@ -165,6 +165,7 @@ final class SyncEngine {
             watch()
             await logQueued()
             sayDropped()
+            ClockWarning.checkAfterLoad()
             // Started in the background for a Shortcut: nobody's there to answer a permission prompt. It asks at
             // the end of onboarding; here it only registers if allowed (and asks someone who finished onboarding
             // on an older version, before it asked there).
@@ -289,14 +290,21 @@ final class SyncEngine {
 
     /// Signs in with Apple, then loads the account. Returns whether it's new.
     func signInWithApple() async throws -> Bool {
-        let isNew = try await api.signIn(apple: AppleSignIn().run())
+        let apple = try await AppleSignIn().run()
+        let isNew = try await api.signIn(apple: apple)
+        AppleCredential.userID = apple.user.isEmpty ? nil : apple.user
+        // Each check is for the way this session signed in: none left from an earlier one.
+        GoogleCredential.refreshToken = nil
         try await loadAfterSignIn()
         return isNew
     }
 
     /// Signs in with Google, then loads the account. Returns whether it's new.
     func signInWithGoogle() async throws -> Bool {
-        let isNew = try await api.signIn(google: GoogleSignIn().run())
+        let google = try await GoogleSignIn().run()
+        let isNew = try await api.signIn(google: google)
+        GoogleCredential.refreshToken = google.refreshToken
+        AppleCredential.userID = nil
         try await loadAfterSignIn()
         return isNew
     }
@@ -325,6 +333,70 @@ final class SyncEngine {
     /// Linking a sign-in that already has its own Veya Money account. `merge()` moves that account into this one.
     struct MergeNeeded: LocalizedError {
         var errorDescription: String?
+        /// What the merge would bring over, show twice or drop, from the server (AC6).
+        var preview: MergePreview? = nil
+    }
+
+    /// The server's `preview` of a merge (AC6), said in the question before anything moves.
+    struct MergePreview: Equatable {
+        var payments = 0
+        var records = 0
+        var groups = 0
+        var doubledPayments = 0
+        var doubledNamed = 0
+        /// Record kind → how many of the other account's this one already has (this one's are kept).
+        var dropped: [String: Int] = [:]
+
+        init(payments: Int = 0, records: Int = 0, groups: Int = 0, doubledPayments: Int = 0, doubledNamed: Int = 0,
+             dropped: [String: Int] = [:]) {
+            self.payments = payments
+            self.records = records
+            self.groups = groups
+            self.doubledPayments = doubledPayments
+            self.doubledNamed = doubledNamed
+            self.dropped = dropped
+        }
+
+        init?(_ json: JSON?) {
+            guard let json else { return nil }
+            payments = json["payments"] as? Int ?? 0
+            records = json["records"] as? Int ?? 0
+            groups = json["groups"] as? Int ?? 0
+            let doubled = json["doubled"] as? JSON
+            doubledPayments = doubled?["payments"] as? Int ?? 0
+            doubledNamed = doubled?["named"] as? Int ?? 0
+            dropped = (json["dropped"] as? JSON)?.compactMapValues { $0 as? Int } ?? [:]
+        }
+
+        /// "It has 120 payments, 14 other entries and 2 groups. 3 of its payments look like ones here…"
+        var summary: String {
+            func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+            var moving: [String] = []
+            if payments > 0 { moving.append(count(payments, "payment", "payments")) }
+            if records > 0 { moving.append(count(records, "other entry", "other entries")) }
+            if groups > 0 { moving.append(count(groups, "group", "groups")) }
+            var lines: [String] = [moving.isEmpty ? "It has nothing in it yet." : "It has \(Self.list(moving)), which move here."]
+            if doubledPayments > 0 {
+                lines.append(doubledPayments == 1
+                    ? "1 of its payments looks like one already here (the same amount on the same day) and would show twice."
+                    : "\(doubledPayments) of its payments look like ones already here (the same amount on the same day) and would show twice.")
+            }
+            if doubledNamed > 0 {
+                lines.append("\(count(doubledNamed, "bill, goal or contact has", "bills, goals or contacts have")) the same name as one here and would show twice.")
+            }
+            let names: [String: String] = ["plan": "money plan", "invest": "Grow answers", "picture": "financial picture",
+                                           "txn": "payments", "goal": "goals", "bill": "bills", "person": "contacts"]
+            let kept = dropped.filter { $0.value > 0 }.keys.sorted().map { names[$0] ?? "\($0) entries" }
+            if !kept.isEmpty {
+                lines.append("Where both have the same one, this account\u{2019}s is kept and the other\u{2019}s is dropped: its \(Self.list(Array(Set(kept)).sorted())).")
+            }
+            return lines.joined(separator: " ")
+        }
+
+        private static func list(_ items: [String]) -> String {
+            guard items.count > 1 else { return items.first ?? "" }
+            return items.dropLast().joined(separator: ", ") + " and " + items.last!
+        }
     }
 
     /// The link that found the other account, to send again with `merge: true` once you say so.
@@ -335,7 +407,7 @@ final class SyncEngine {
             return try await api.send("POST", path, body)
         } catch let error as APIError where error.status == 409 && ["apple_in_use", "google_in_use"].contains(error.code) {
             pendingMerge = (path, body)
-            throw MergeNeeded(errorDescription: error.message)
+            throw MergeNeeded(errorDescription: error.message, preview: MergePreview(error.details?["preview"] as? JSON))
         }
     }
 
