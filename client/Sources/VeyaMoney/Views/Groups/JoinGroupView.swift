@@ -72,7 +72,6 @@ struct JoinGroupSheet: View {
                 Text("Already in: \(joined.joined(separator: ", "))")
                     .font(Almanac.font(13, .medium))
                     .foregroundStyle(Theme.ink.opacity(0.75))
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -113,7 +112,6 @@ struct JoinGroupSheet: View {
             Text(title)
                 .font(Almanac.font(14, .semibold))
                 .foregroundStyle(on ? Theme.onInk : Theme.ink)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 36)

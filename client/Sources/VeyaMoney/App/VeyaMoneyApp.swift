@@ -30,6 +30,7 @@ struct VeyaMoneyApp: App {
                     AppLock.shared.scene(new)
                     if old == .background, new != .background { Task {
                         await AppleCredential.check()
+                        await GoogleCredential.check()
                         await AppConfig.shared.load()
                         await SyncEngine.shared.refresh(ifStale: true)
                         await CaptureLog.shared.flush()
@@ -47,7 +48,10 @@ struct VeyaMoneyApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
                     Task { @MainActor in await AppleCredential.check() }
                 }
-                .task { await AppleCredential.check() }
+                .task {
+                    await AppleCredential.check()
+                    await GoogleCredential.check()
+                }
                 // India's midnight (DT1): the day and month turn then, which on a phone west of India isn't its own
                 // midnight, so iOS's time-change notice doesn't come.
                 .task {

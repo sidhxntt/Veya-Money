@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { config } from '../src/config.js';
+import { seal, unseal } from '../src/lib/seal.js';
 import { indiaDay, pastDay } from '../src/lib/validate.js';
 import { mergePreview } from '../src/services/merge.js';
 import { api, signIn, uuid } from './helpers.js';
@@ -64,5 +66,22 @@ describe('accounts', () => {
       doubled: { payments: 1, named: 1 },
       dropped: { plan: 1 },
     });
+  });
+});
+
+describe('sealed secrets', () => {
+  const saved = { ...config };
+  afterEach(() => { Object.assign(config, saved); });
+
+  it('AC7: with a seal key of its own, a secret survives a new JWT_SECRET, and older ones still open', () => {
+    const before = seal('apple-refresh-old');  // sealed with the JWT_SECRET key, before SEAL_KEY was set
+    Object.assign(config, { SEAL_KEY: 's'.repeat(64) });
+    const sealed = seal('apple-refresh-new');
+    expect(unseal(sealed)).toBe('apple-refresh-new');
+    expect(unseal(before)).toBe('apple-refresh-old');
+    // JWT_SECRET rotated: what was sealed with SEAL_KEY still opens.
+    Object.assign(config, { JWT_SECRET: 'r'.repeat(64) });
+    expect(unseal(sealed)).toBe('apple-refresh-new');
+    expect(unseal('not.a.secret')).toBeNull();
   });
 });

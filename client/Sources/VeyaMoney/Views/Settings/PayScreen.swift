@@ -512,7 +512,7 @@ struct PayScreen: View {
                 HStack(spacing: 7) {
                     PayMark().fill(tone).frame(width: 18, height: 14)
                     Text(groupName?.lowercased() ?? "pay").font(.system(size: 17, weight: .semibold)).tracking(-0.5)
-                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .foregroundStyle(paper)
                 Spacer()
@@ -618,22 +618,22 @@ struct PayScreen: View {
                 PersonAvatar(personID: person.id, size: 42)
             }
             VStack(alignment: .leading, spacing: 5) {
+                // A long name wraps onto a second line (IN4), and only shrinks if that still doesn't fit the room
+                // between the blob and the people below.
                 Text(person?.name ?? "no one yet")
                     .font(.system(size: 26, weight: .medium))
                     .tracking(-0.9)
-                    .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Text(detail)
                     .font(.system(size: 13.5))
                     .foregroundStyle(busy ? onTone.opacity(0.72) : dim)
-                    .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
         }
         .foregroundStyle(busy ? onTone : paper)
         .id(person?.id ?? "")
         .transition(.asymmetric(insertion: .offset(y: 9).combined(with: .opacity), removal: .opacity))
-        .frame(width: 214, alignment: .leading)
+        .frame(width: 214, height: 78, alignment: .topLeading)
         .offset(x: 20, y: 466)
         .allowsHitTesting(false)
     }

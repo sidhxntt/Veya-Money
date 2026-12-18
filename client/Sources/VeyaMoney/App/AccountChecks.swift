@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import Security
 import UIKit
 
 /// AC5: someone who signed in with Apple can stop it from iOS Settings ("Stop using Apple ID" for the app). Apple
@@ -36,6 +37,44 @@ enum AppleCredential {
         guard userID != nil, APIClient.shared.isSignedIn else { return }
         AppStore.shared.logOutHere()
         AppStore.shared.showToast("Sign in with Apple was turned off for Veya Money, so you\u{2019}re signed out.")
+    }
+}
+
+/// AC5 for Google: someone who signed in with Google can remove the app's access in their Google Account. On
+/// opening, the app asks Google whether its access still stands, and signs out only when Google says it's gone.
+@MainActor
+enum GoogleCredential {
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "in.veyastudio.veyamoney",
+         kSecAttrAccount as String: "google-refresh"]
+    }
+
+    /// Google's refresh token from signing in with Google on this iPhone (Keychain, this device only).
+    static var refreshToken: String? {
+        get {
+            var lookup = query
+            lookup[kSecReturnData as String] = true
+            lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: AnyObject?
+            guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+        set {
+            SecItemDelete(query as CFDictionary)
+            guard let newValue, !newValue.isEmpty else { return }
+            var item = query
+            item[kSecValueData as String] = Data(newValue.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+
+    static func check() async {
+        guard let token = refreshToken, APIClient.shared.isSignedIn else { return }
+        guard await GoogleSignIn.checkGrant(refreshToken: token) == .revoked, refreshToken == token else { return }
+        Log.auth.notice("Google access was removed for this app: signing out")
+        AppStore.shared.logOutHere()
+        AppStore.shared.showToast("Veya Money\u{2019}s access to your Google Account was removed, so you\u{2019}re signed out.")
     }
 }
 

@@ -268,13 +268,18 @@ final class SyncEngine {
         let apple = try await AppleSignIn().run()
         let isNew = try await api.signIn(apple: apple)
         AppleCredential.userID = apple.user.isEmpty ? nil : apple.user
+        // Each check is for the way this session signed in: none left from an earlier one.
+        GoogleCredential.refreshToken = nil
         try await loadAfterSignIn()
         return isNew
     }
 
     /// Signs in with Google, then loads the account. Returns whether it's new.
     func signInWithGoogle() async throws -> Bool {
-        let isNew = try await api.signIn(google: GoogleSignIn().run())
+        let google = try await GoogleSignIn().run()
+        let isNew = try await api.signIn(google: google)
+        GoogleCredential.refreshToken = google.refreshToken
+        AppleCredential.userID = nil
         try await loadAfterSignIn()
         return isNew
     }

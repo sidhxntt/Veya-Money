@@ -212,8 +212,7 @@ struct LoggerHomeView: View {
             .font(.system(size: 14, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(Till.ink2)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 6)
             // Caught payments aren't in the total until you decide on them: say how much is waiting.
             let waiting = store.reviewSpend
@@ -225,8 +224,8 @@ struct LoggerHomeView: View {
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(Till.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(TillPress())
@@ -297,7 +296,7 @@ struct LoggerHomeView: View {
                             .font(.system(size: 13.5, weight: .semibold))
                             .tracking(-0.07)
                             .foregroundStyle(Till.ink)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(next.map { dueLabel($0.due) } ?? "Rest of \(store.monthName)")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Till.ink2)
@@ -566,8 +565,7 @@ struct TillInfoTile: View {
                 Text(detail)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(quiet)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
             .padding(14)
@@ -608,7 +606,7 @@ struct TillRow: View {
                     Text(detail)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Till.ink2)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")

@@ -131,8 +131,8 @@ private struct StatementRow: View {
             HStack(spacing: 12) {
                 TxnIcon(txn: line.txn, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(line.txn.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).lineLimit(1)
-                    Text(line.detail).font(.system(size: 12)).foregroundStyle(Till.ink2).lineLimit(1)
+                    Text(line.txn.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
+                    Text(line.detail).font(.system(size: 12)).foregroundStyle(Till.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 2) {
@@ -179,7 +179,7 @@ struct StatementLink: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Statement").font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink)
                     Text("Every entry for \(store.monthFullName(ago: monthsAgo)) · export as CSV")
-                        .font(.system(size: 12)).foregroundStyle(Till.ink2).lineLimit(1)
+                        .font(.system(size: 12)).foregroundStyle(Till.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Till.ink)

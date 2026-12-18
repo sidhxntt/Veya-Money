@@ -73,11 +73,11 @@ private struct RecurringItemRow: View {
                         Text(item.title)
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(item.done ? Till.ink2 : Till.ink)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("\(dayText) · \(item.detail)")
                             .font(.system(size: 12))
                             .foregroundStyle(!item.done && item.day <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 6)
                 }
@@ -165,7 +165,7 @@ private struct SuggestionRow: View {
             HStack(spacing: 12) {
                 CategoryIcon(category: suggestion.category, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(suggestion.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).lineLimit(1)
+                    Text(suggestion.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
                     Text("About \(store.inr(suggestion.amount)) around the \(suggestion.day) · seen in \(suggestion.months) months")
                         .font(.system(size: 12)).foregroundStyle(Till.ink2)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)

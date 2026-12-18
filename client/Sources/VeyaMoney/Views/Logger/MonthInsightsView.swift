@@ -250,14 +250,14 @@ struct MonthInsightsView: View {
     private func tile(_ label: String, _ value: String, detail: String, color: Color = Till.ink) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(Till.ink2).lineLimit(1)
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(Till.ink2).fixedSize(horizontal: false, vertical: true)
             Text(value)
                 .font(.system(size: 16, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            Text(detail).font(.system(size: 11)).foregroundStyle(Till.ink2).lineLimit(1).minimumScaleFactor(0.8)
+            Text(detail).font(.system(size: 11)).foregroundStyle(Till.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
@@ -516,8 +516,7 @@ struct MonthInsightsView: View {
             Text(detail)
                 .font(.system(size: 12))
                 .foregroundStyle(Till.ink2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -570,7 +569,7 @@ struct MonthInsightsView: View {
                     HStack(spacing: 10) {
                         CategoryIcon(category: item.category, size: 30)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Till.ink).lineLimit(1)
+                            Text(item.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
                             Text("\(item.kind) · \(item.day == store.today ? "today" : "\(item.day) \(store.monthShort)")")
                                 .font(.system(size: 12)).foregroundStyle(Till.ink2)
                         }
@@ -636,7 +635,7 @@ struct MonthInsightsView: View {
                     ForEach(Array(topFixed)) { t in
                         HStack(spacing: 10) {
                             TxnIcon(txn: t, size: 30)
-                            Text(t.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Till.ink).lineLimit(1)
+                            Text(t.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
                             Text(store.inr(t.share)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Till.ink)
                         }

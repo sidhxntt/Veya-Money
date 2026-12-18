@@ -613,7 +613,6 @@ private struct StatusChip: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(tint)
             Text(text).font(Knead.font(12, .semibold))
                 .foregroundStyle(Till.ink)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 10)
@@ -870,7 +869,7 @@ private struct GoalSheetCard: View {
             HStack(spacing: 12) {
                 PlanRing(progress: goal.progress)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(goal.name).font(Knead.font(16, .bold)).lineLimit(2)
+                    Text(goal.name).font(Knead.font(16, .bold)).fixedSize(horizontal: false, vertical: true)
                     if let group {
                         HStack(spacing: 6) {
                             HStack(spacing: -5) {
@@ -878,7 +877,7 @@ private struct GoalSheetCard: View {
                                     PersonAvatar(personID: member, size: 18)
                                 }
                             }
-                            Text(group.name).font(Knead.font(12)).foregroundStyle(Theme.subtle).lineLimit(1)
+                            Text(group.name).font(Knead.font(12)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
                         }
                     } else {
                         Text("Personal").font(Knead.font(12)).foregroundStyle(Theme.subtle)
@@ -948,12 +947,12 @@ private struct MonthReview: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Capsule().fill(store.color(of: bucket)).frame(width: 22, height: 6)
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                        Text(bucket.name).font(Knead.font(12, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(bucket.name).font(Knead.font(12, .semibold)).fixedSize(horizontal: false, vertical: true)
                         Text("\(used * 100 / income)%")
                             .font(Knead.font(20, .bold)).monospacedDigit()
                             .foregroundStyle(isOver ? Theme.red : Theme.ink)
                         Text("of \(bucket.percent)% planned").font(Knead.font(10, .medium)).foregroundStyle(Theme.subtle)
-                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1054,10 +1053,10 @@ struct PlanRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(till ? .system(size: 15, weight: .semibold) : Knead.font(15, .semibold))
                             .foregroundStyle(till ? Till.ink : Theme.ink)
-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(subtitle).font(till ? .system(size: 12.5, weight: .medium) : Knead.font(12))
                             .foregroundStyle(till ? tillSubtitle : subtitleColor)
-                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                            .fixedSize(horizontal: false, vertical: true)
                         if let progress {
                             ProgressBar(fraction: progress, color: barColor, height: 6, track: Theme.line).padding(.top, 3)
                         }

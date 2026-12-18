@@ -83,7 +83,7 @@ struct PeopleView: View {
                         Text(groups.isEmpty ? "No group together now" : groups.map(\.name).joined(separator: ", "))
                             .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
                     }
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if net != 0 {
                         VStack(alignment: .trailing, spacing: 1) {
@@ -121,12 +121,13 @@ struct PeopleView: View {
     private func chip(_ title: String, symbol: String, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(title).font(Almanac.font(13.5, .semibold)).lineLimit(1)
+                Text(title).font(Almanac.font(13.5, .semibold)).fixedSize(horizontal: false, vertical: true)
                 Image(systemName: symbol).font(.system(size: 10.5, weight: .bold))
             }
             .foregroundStyle(filled ? Theme.onHighlight : Theme.ink)
             .padding(.horizontal, 14)
-            .frame(height: 38)
+            .padding(.vertical, 6)
+            .frame(minHeight: 38)
             .background(Capsule().fill(filled ? Theme.highlight : Theme.chip))
         }
         .buttonStyle(.plain)

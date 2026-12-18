@@ -149,16 +149,15 @@ struct MyCodeScreen: View {
                 Avatar(text: store.settings.initials, swatch: store.swatch(person: "me"), size: 42,
                        gender: store.settings.gender)
                 VStack(alignment: .leading, spacing: 5) {
+                    // A long name or UPI ID wraps (IN4).
                     Text(name.lowercased())
                         .font(.system(size: 26, weight: .medium))
                         .tracking(-0.9)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(upi.isEmpty ? "no upi id yet" : "upi · \(upi)")
                         .font(.system(size: 13.5))
                         .foregroundStyle(dim)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .foregroundStyle(paper)

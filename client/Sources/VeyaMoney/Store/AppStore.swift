@@ -321,6 +321,7 @@ final class AppStore {
         AppLock.shared.follow(false)
         AlertPrints.clear()
         AppleCredential.userID = nil
+        GoogleCredential.refreshToken = nil
         // An invite opened but not answered was for whoever was signed in then.
         PendingInvite.code = nil
         UserDefaults.standard.set(false, forKey: onboardingDoneKey)

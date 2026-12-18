@@ -258,7 +258,7 @@ struct VeyaMoneyAIView: View {
         } label: {
             HStack(spacing: 7) {
                 Text("About \(topic.title)")
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Wren.ink3)
@@ -266,7 +266,8 @@ struct VeyaMoneyAIView: View {
             .font(Wren.font(13, .semibold))
             .foregroundStyle(Wren.ink2)
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .padding(.vertical, 6)
+            .frame(minHeight: 30)
             .background(Capsule().fill(Wren.tile))
             .overlay(Capsule().strokeBorder(Wren.line, lineWidth: 0.5))
             .contentShape(Capsule())
@@ -444,7 +445,7 @@ struct VeyaMoneyAIView: View {
                             .font(Wren.font(13))
                             .foregroundStyle(Wren.ink2)
                     }
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, 13)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -700,8 +701,7 @@ private struct WrenStepRow: View {
             WrenStepMark(done: done, paused: paused)
                 .frame(width: 18, height: 18)
             label
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Text(done ? String(format: "%.1f s", time) : "")
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
@@ -892,7 +892,7 @@ private struct WrenTray: View {
                         Text(question)
                             .font(Wren.font(15))
                             .foregroundStyle(Wren.ink)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         WrenGlyph.arrow
                             .stroke(Wren.ink3, style: .wren(1.5))
@@ -958,7 +958,7 @@ private struct WrenTray: View {
                             .font(Wren.font(13))
                             .foregroundStyle(Wren.ink2)
                     }
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Text(kept.text)

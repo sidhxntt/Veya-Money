@@ -144,12 +144,11 @@ struct GroupDetailView: View {
                             Text(group.name)
                                 .font(Almanac.font(26, .bold))
                                 .tracking(-0.57)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text("\(group.members.count) members · \(group.meta)")
                                 .font(Almanac.font(14, .medium))
                                 .foregroundStyle(.white.opacity(0.72))
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
                         HStack(spacing: 6) {
@@ -296,7 +295,7 @@ private struct ExpenseRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(expense.title).font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
                     Text("\(foreign)\(payerText) paid \(store.inr(expense.amount))")
-                        .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
+                        .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
@@ -637,7 +636,7 @@ private struct SettlementRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(text.title)
                         .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if settlement.bankConfirmed == true {
                         Label("\(text.kind) · confirmed by bank", systemImage: "checkmark.seal.fill")
                             .font(Almanac.font(12, .medium)).foregroundStyle(Theme.green)
@@ -899,7 +898,7 @@ private struct InsightsTab: View {
         let involvesMe = debt.from == "me" || debt.to == "me"
         return HStack(spacing: 8) {
             PersonAvatar(personID: debt.from, size: 32)
-            Text(store.name(debt.from)).font(Almanac.font(14, .semibold)).lineLimit(1)
+            Text(store.name(debt.from)).font(Almanac.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             HStack(spacing: 4) {
                 Text(store.inr(debt.amount)).font(Almanac.font(13, .bold)).monospacedDigit()
@@ -911,7 +910,7 @@ private struct InsightsTab: View {
             .background(Capsule().fill(involvesMe ? Theme.highlight : Theme.chip))
             .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
             Spacer(minLength: 4)
-            Text(store.name(debt.to)).font(Almanac.font(14, .semibold)).lineLimit(1)
+            Text(store.name(debt.to)).font(Almanac.font(14, .semibold)).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
             PersonAvatar(personID: debt.to, size: 32)
         }
         .accessibilityElement(children: .ignore)
@@ -1353,7 +1352,7 @@ private struct InsightsTab: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
             Text(value).font(Almanac.font(22, .semibold)).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.8)
-            Text(note).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
+            Text(note).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1431,8 +1430,7 @@ private struct TripWrapCard: View {
                 Text(wrap.name)
                     .font(Almanac.font(26, .bold))
                     .tracking(-0.57)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(wrap.dates)
                     .font(Almanac.font(14, .medium))
                     .foregroundStyle(.white.opacity(0.72))
@@ -1879,7 +1877,7 @@ private struct GroupSettingsTab: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.name).font(Almanac.font(18, .bold)).tracking(-0.3)
                     if !group.meta.isEmpty {
-                        Text(group.meta).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
+                        Text(group.meta).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer()
@@ -1927,7 +1925,7 @@ private struct GroupSettingsTab: View {
                 let range = group.presence[member]
                 HStack(spacing: 6) {
                     PersonAvatar(personID: member, size: 28)
-                    Text(store.name(member)).font(Almanac.font(14, .medium)).lineLimit(1)
+                    Text(store.name(member)).font(Almanac.font(14, .medium)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     presenceChip(range?.from.map { store.shortDate($0) } ?? "Start") {
                         presenceEdit = PresenceEdit(member: member, start: true)
@@ -2361,7 +2359,6 @@ struct InviteQRSheet: View {
                     Text(link.replacingOccurrences(of: "https://", with: ""))
                         .font(Almanac.font(12, .semibold))
                         .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)

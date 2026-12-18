@@ -163,6 +163,17 @@ struct DeepEdgeB_Tests {
         #expect(!AppleCredential.signsOut(.transferred))
     }
 
+    @Test func ac5_googleSignsOutOnlyOnADefiniteRevoke() {
+        let json = { (text: String) in Data(text.utf8) }
+        #expect(GoogleSignIn.grant(status: 200, body: json(#"{"access_token":"x"}"#)) == .granted)
+        #expect(GoogleSignIn.grant(status: 400, body: json(#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#)) == .revoked)
+        // Anything else is no answer: a bad request of another kind, Google down, a captive portal's page, no network.
+        #expect(GoogleSignIn.grant(status: 400, body: json(#"{"error":"invalid_request"}"#)) == .unknown)
+        #expect(GoogleSignIn.grant(status: 503, body: json(#"{"error":"invalid_grant"}"#)) == .unknown)
+        #expect(GoogleSignIn.grant(status: 200 - 200, body: Data()) == .unknown)
+        #expect(GoogleSignIn.grant(status: 400, body: json("<html>sign in to the Wi-Fi</html>")) == .unknown)
+    }
+
     // MARK: AC4, a name before groups
 
     @Test func ac4_anEmptyNameIsAskedFor() {

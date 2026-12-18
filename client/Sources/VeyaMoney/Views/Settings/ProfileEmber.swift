@@ -638,8 +638,7 @@ struct EmberProfileScreen: View {
                 // First name on one line, the rest under it, kept clear of the floating card.
                 Text(Self.twoLines(store.settings.name.isEmpty ? "Veya Money" : store.settings.name))
                     .font(.ember(23, .bold)).tracking(-0.28)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: max(0, glassLeft - 28 - 12), alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(store.age.map { age in "\(age) yrs · \(stage?.name ?? "")" } ?? "Add your age")

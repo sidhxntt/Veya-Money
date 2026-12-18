@@ -247,7 +247,6 @@ struct ToastHost: View {
                     .transition(.asymmetric(insertion: .offset(y: 16).combined(with: .opacity), removal: .offset(y: -16).combined(with: .opacity)))
             }
         }
-        .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()

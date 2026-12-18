@@ -1087,11 +1087,11 @@ struct ScanScreen: View {
                             .font(.system(size: 17, weight: .semibold))
                             .tracking(-0.17)
                             .foregroundStyle(.white)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(found.place ?? "Check the details before you save")
                             .font(.system(size: 12.5))
                             .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -1113,8 +1113,7 @@ struct ScanScreen: View {
                             Text(field.1)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(width: (width - 32) * (i == 0 ? 0.43 : 0.285), alignment: .leading)
                         // Types itself in, one field after another.

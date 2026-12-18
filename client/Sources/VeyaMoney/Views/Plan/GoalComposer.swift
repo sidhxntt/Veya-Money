@@ -164,14 +164,12 @@ struct GoalComposer: View {
                 .font(Knead.font(13, .semibold))
                 .foregroundStyle(Theme.ink)
                 .multilineTextAlignment(.leading)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Text(amount.map { store.inr($0) } ?? (unavailable ? "Not enough data yet" : item.worked != nil ? "Worked out" : "Your amount"))
                 .font(Knead.font(12, selected ? .bold : .semibold))
                 .foregroundStyle(selected ? Theme.ink : (amount == nil ? Theme.subtle : Theme.ink))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .frame(width: width, height: height, alignment: .topLeading)
@@ -791,7 +789,6 @@ struct GoalComposer: View {
                     Text(group.name)
                         .font(Knead.font(13, .bold))
                         .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: -6) {
@@ -918,7 +915,7 @@ struct GoalComposer: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.ink)
                 Text(title).font(Knead.font(14, .bold)).foregroundStyle(Theme.ink)
-                Text(detail).font(Knead.font(12)).foregroundStyle(Theme.body).lineLimit(2)
+                Text(detail).font(Knead.font(12)).foregroundStyle(Theme.body)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
