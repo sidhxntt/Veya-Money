@@ -259,6 +259,17 @@ final class SyncEngine {
         await start()
     }
 
+    /// The server's data was restored from a backup (`AppConfig.followEpoch`): forget the cursors and what was
+    /// pulled, and load everything again. Unsent changes are kept and sent first, as on any load.
+    func fetchEverything() async {
+        // Kept on this iPhone until a full pull is done, so quitting first doesn't skip it.
+        UserDefaults.standard.set(true, forKey: Self.pullEverythingKey)
+        guard loaded else { return }
+        await refresh()
+    }
+
+    static let pullEverythingKey = "sync.pullEverything"
+
     /// When the store was last filled from the server.
     @ObservationIgnored private var lastLoad: Date?
 
@@ -672,6 +683,8 @@ final class SyncEngine {
             let listed = Set(groupRows.compactMap { $0.summary["id"] as? String })
             groupCache = groupCache.filter { listed.contains($0.key) }
             meCache = meReply
+            // Everything was pulled again after a restore (`fetchEverything`): done.
+            UserDefaults.standard.removeObject(forKey: Self.pullEverythingKey)
             } catch {
                 recordCache = kept.records
                 recordCursor = kept.cursor
@@ -824,6 +837,7 @@ final class SyncEngine {
         var expenses: [GroupExpense] = []
         var settlements: [Settlement] = []
         var notJoinedIn: [String: Set<String>] = [:]
+        var upiSources: [String: [String: UPISource]] = [:]
         memberIDs = [:]
         // Who each account is here, so the same friend is one person in every group: whoever this iPhone already has
         // for them, else the contact they were added as (one of yours first), else the account itself.
@@ -876,6 +890,7 @@ final class SyncEngine {
                     if personID != "me", !(member["userId"] is String) { notJoinedIn[groupID, default: []].insert(personID) }
                 }
             }
+            upiSources[groupID] = Self.upiSources(shared.rows, personFor: shared.personFor, me: api.userID)
             let extra = shared.groupExtra(row)
             let ordered = extra.memberOrder.filter(current.contains) + current.filter { !extra.memberOrder.contains($0) }
             let members = ["me"] + ordered.filter { $0 != "me" }
@@ -911,6 +926,7 @@ final class SyncEngine {
         store.refill(\.groups, groups)
         store.refill(\.notJoinedIn, notJoinedIn)
         addedBy = Self.addedBy(in: groupSummaries)
+        store.refill(\.upiSources, upiSources)
         store.refill(\.groupOrder, extras.groupOrder.filter { groups[$0] != nil } + groups.keys.filter { !extras.groupOrder.contains($0) }.sorted())
         store.refill(\.groupExpenses, expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) })
         store.refill(\.settlements, settlements)
@@ -1137,7 +1153,7 @@ final class SyncEngine {
 
     /// Every personal record the server has, asking only for what changed since the last pull.
     private func pullRecords() async throws -> [JSON] {
-        if fullPullAt.map({ $0.timeIntervalSinceNow < -86_400 }) ?? true {
+        if UserDefaults.standard.bool(forKey: Self.pullEverythingKey) || fullPullAt.map({ $0.timeIntervalSinceNow < -86_400 }) ?? true {
             recordCache = [:]
             recordCursor = 0
             groupCache = [:]
@@ -2162,6 +2178,21 @@ final class SyncEngine {
     }
 
     /// "+919876543210" → "+91 98765 43210".
+    /// Where each member's UPI ID came from (UP5), by person: their own app, this phone, or someone else in the group
+    /// by name. Rows from a server without it, or with no UPI ID, say nothing.
+    static func upiSources(_ rows: [JSON], personFor: [String: String], me: String?) -> [String: UPISource] {
+        var names: [String: String] = [:]
+        for row in rows { if let user = row["userId"] as? String { names[user] = row["name"] as? String } }
+        var out: [String: UPISource] = [:]
+        for row in rows {
+            guard let id = row["id"] as? String, let person = personFor[id], let upi = row["upi"] as? String, !upi.isEmpty,
+                  let by = row["upiSetBy"] as? String else { continue }
+            let who: UPISource.Who = by == row["userId"] as? String ? .themselves : by == me ? .you : .someone(names[by] ?? "someone in the group")
+            out[person] = UPISource(upi: upi, who: who, at: (row["upiSetAt"] as? String).flatMap(serverDate))
+        }
+        return out
+    }
+
     /// A timestamp from the server, like "2026-11-15T09:30:12.345Z".
     static func serverDate(_ text: String) -> Date? {
         let withFraction = ISO8601DateFormatter()

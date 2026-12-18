@@ -29,6 +29,8 @@ final class AppConfig {
         guard let reply = try? await APIClient.shared.send("GET", "/v1/app/config") else { return false }
         let minimum = reply["minimumVersion"] as? String
         self.minimum = minimum
+        // Kept for the Shortcuts actions, which run without asking the server (OP3).
+        UserDefaults.standard.set(minimum, forKey: Self.minimumKey)
         let required = minimum.map { Self.isOlder(Self.version, than: $0) } ?? false
         // Fades between the update screen and the app when it changes.
         if required != updateRequired {
@@ -41,7 +43,31 @@ final class AppConfig {
         Self.keepGuides(reply["guides"] as? JSON ?? [:])
         // The SMS reader's word lists from the server (null: the app's own), kept for offline (P9).
         AlertWords.keep(reply["parserWords"])
+        await Self.followEpoch(reply["dataEpoch"] as? String)
         return true
+    }
+
+    static let minimumKey = "appConfig.minimumVersion"
+    static let epochKey = "appConfig.dataEpoch"
+
+    /// Below the oldest version the server allows, as it last said (kept on this iPhone): a bank SMS handed over in
+    /// the background then waits instead of being logged and sent (OP3).
+    static var tooOld: Bool {
+        guard let minimum = UserDefaults.standard.string(forKey: minimumKey) else { return false }
+        return isOlder(version, than: minimum)
+    }
+
+    /// The server's data epoch changes after its database is restored from a backup (OP6): what this iPhone pulled
+    /// may hold rows the restore took back, so it drops it and fetches everything again. The first one heard is only
+    /// noted.
+    static func followEpoch(_ epoch: String?, fetch: @MainActor () async -> Void = { await SyncEngine.shared.fetchEverything() }) async {
+        let defaults = UserDefaults.standard
+        let known = defaults.string(forKey: epochKey)
+        guard let epoch, epoch != known else { return }
+        defaults.set(epoch, forKey: epochKey)
+        guard known != nil else { return }
+        Log.sync.notice("The server's data was restored: fetching everything again")
+        await fetch()
     }
 
     /// "Check again" on the update screen: asks the server, for long enough that the light on the arrow

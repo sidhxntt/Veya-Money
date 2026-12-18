@@ -160,6 +160,9 @@ model GroupMember {
   name      String
   phone     String?
   upi       String?
+  /// The account whose phone set `upi` (their own, or whoever added or edited the place), and when.
+  upiSetBy  String?   @map("upi_set_by") @db.Uuid
+  upiSetAt  DateTime? @map("upi_set_at") @db.Timestamptz
   /// owner, member, guest, kitty, or deleted (their account is gone; the row stays for the balances).
   role      String    @default("member")
   /// App-owned details: the contact this member is, avatar, initials.

@@ -1,6 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { config } from '../config.js';
+import { logger } from '../lib/logger.js';
 import { appOpens, iosVersion } from '../lib/metrics.js';
+import { slowParserList } from '../lib/parserCheck.js';
 import { tokenUser } from '../lib/tokens.js';
 import { opensLimiter } from '../middleware/rateLimit.js';
 
@@ -19,6 +21,19 @@ async function opener(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+/** The word lists, if they pass the sample-SMS time check (checked once per value; start-up checks them too). */
+let checked: { words: unknown; safe: boolean } | null = null;
+function parserWordsToSend() {
+  const words = config.PARSER_WORDS ?? null;
+  if (!words) return null;
+  if (checked?.words !== words) {
+    const slow = slowParserList(words);
+    if (slow) logger.error({ list: slow }, 'PARSER_WORDS too slow on the sample SMS: sending none');
+    checked = { words, safe: !slow };
+  }
+  return checked.safe ? words : null;
+}
+
 appConfigRouter.get('/config', opener, opensLimiter, (req, res) => {
   // Asked at launch and on coming back to the app: the "opens" that captures are measured against. Only
   // signed-in apps count, a few an hour each at most, so nobody can fake opens for an iOS version and set off
@@ -30,6 +45,8 @@ appConfigRouter.get('/config', opener, opensLimiter, (req, res) => {
     features: { wren: config.FEATURE_WREN, invites: config.FEATURE_INVITES },
     guides: config.SHORTCUT_GUIDES ?? {},
     // Changes to how bank SMS are read (null: the app's own word lists).
-    parserWords: config.PARSER_WORDS ?? null,
+    parserWords: parserWordsToSend(),
+    // New after a database restore: phones drop what they pulled and fetch everything again (OP6).
+    dataEpoch: config.DATA_EPOCH ?? null,
   });
 });

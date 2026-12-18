@@ -98,10 +98,29 @@ struct SettleUpView: View {
             } else {
             Text("Pay in your UPI app. Money goes bank to bank, never through us.")
                 .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-            // Someone else changed this UPI ID lately: say who, before the money goes (GP6).
+                .fixedSize(horizontal: false, vertical: true)
+            // Someone else changed this UPI ID lately: say who, before the money goes (GP6). Otherwise, whose phone
+            // the ID came from and when, so an old or mistyped one is easier to spot (UP5).
             if let to, let change = SyncEngine.shared.contactChange(of: to, in: target.groupID) {
                 Text("\(payee) \u{00B7} UPI ID changed by \(change.by) on \(change.at.formatted(.dateTime.day().month(.abbreviated))). Check it with \(store.name(to)) if you\u{2019}re unsure.")
                     .font(Almanac.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let source = to.flatMap({ upiSource(for: $0, payee: payee) }) {
+                Text("\(payee) \u{00B7} \(source)")
+                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // More than one UPI payment can carry: pay it in parts under the limit (UP6).
+            let parts = UPIApp.parts(amount)
+            if parts.count > 1, let first = parts.first {
+                Text("UPI takes up to \(store.inr(UPIApp.paymentLimit)) in one payment. Pay this in \(parts.count) parts: record each one as it goes, and the rest stays owed.")
+                    .font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                secondaryButton("Pay \(store.inr(first)) now \u{00B7} 1 of \(parts.count)") { amountText = String(first) }
+            } else if amount > UPIApp.linkLimit {
+                // Some apps stop a link to a personal UPI ID above ₹2,000 (UP1).
+                Text("Above \(store.inr(UPIApp.linkLimit)), some UPI apps stop a payment link to a personal UPI ID. If yours does, pay by the UPI ID in the app.")
+                    .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -171,14 +190,27 @@ struct SettleUpView: View {
         store.showToast("UPI ID copied: \(text)")
     }
 
+    /// "From their own app · 3 Dec" for the ID being paid, when the server says where it came from.
+    private func upiSource(for person: String, payee: String) -> String? {
+        guard let source = store.upiSources[target.groupID]?[person], Ledger.mainUPI(source.upi) == payee else { return nil }
+        return source.line()
+    }
+
     private func pay(with app: UPIApp) {
         guard amount > 0, let from, let to else { store.showToast("Enter an amount first"); return }
         let handoff = UPIHandoff(app: app, groupID: target.groupID, from: from, to: to, amount: amount)
-        if let url = app.paymentURL(payee: store.upi(to), name: store.name(to), amount: amount, note: group?.name ?? "Settle up") {
-            Task {
-                let opened = await UIApplication.shared.open(url)
-                if !opened { store.showToast("\(app.rawValue) isn't installed. Try another app or copy the UPI ID.") }
+        let payee = store.upi(to), name = store.name(to), note = group?.name ?? "Settle up", sum = amount
+        Task {
+            // The app's own link; if it doesn't open (not installed, or its link changed), the plain UPI link any UPI
+            // app answers; if none does, the ID is copied to pay by hand (UP7).
+            if let url = app.paymentURL(payee: payee, name: name, amount: sum, note: note), await UIApplication.shared.open(url) { return }
+            if let plain = UPIApp.plainPaymentURL(payee: payee, name: name, amount: sum, note: note),
+               await UIApplication.shared.open(plain) {
+                store.showToast("\(app.rawValue) didn\u{2019}t open, so your other UPI app did.")
+                return
             }
+            UIPasteboard.general.string = payee
+            store.showToast("No UPI app opened. \(payee) is copied: pay \(store.inr(sum)) in your UPI app.")
         }
         store.sheet = .upiHandoff(handoff)
     }
@@ -210,6 +242,31 @@ struct UPIHandoffSheet: View {
                 .foregroundStyle(Theme.body)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
+            // The link didn't fill the payment in, or the app refused it (often above ₹2,000 to a personal UPI ID):
+            // pay by the ID in the app itself (UP1).
+            if handoff.amount > UPIApp.linkLimit {
+                Text("Didn\u{2019}t go through? Some apps stop a link above \(store.inr(UPIApp.linkLimit)) to a personal UPI ID.")
+                    .font(Almanac.font(13, .medium))
+                    .foregroundStyle(Theme.subtle)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+            }
+            Button {
+                let upi = store.upi(handoff.to)
+                UIPasteboard.general.string = upi
+                store.showToast("\(upi) copied. Pay \(store.inr(handoff.amount)) to \(store.name(handoff.to)).")
+                if let home = handoff.app.homeURL { Task { _ = await UIApplication.shared.open(home) } }
+            } label: {
+                Text("Copy the UPI ID and open \(handoff.app.rawValue)")
+                    .font(Almanac.font(15, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Capsule().fill(Theme.chip)).overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+            }
+            .buttonStyle(.plain)
             PrimaryButton(title: "Yes, I paid") {
                 store.recordSettlement(groupID: handoff.groupID, from: handoff.from, to: handoff.to, amount: handoff.amount,
                                        method: handoff.app.rawValue)

@@ -1007,7 +1007,7 @@ struct PayScreen: View {
         c.host = "pay"
         c.queryItems = [URLQueryItem(name: "pa", value: person.upi), URLQueryItem(name: "pn", value: store.name(person.id)),
                         URLQueryItem(name: "am", value: String(amount)), URLQueryItem(name: "cu", value: "INR"),
-                        URLQueryItem(name: "tn", value: groupName ?? "Veya Money")]
+                        URLQueryItem(name: "tn", value: UPIApp.note(groupName ?? "Veya Money"))]
         guard let url = c.url else { return }
         Task { @MainActor in
             let opened = await UIApplication.shared.open(url)

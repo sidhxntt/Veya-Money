@@ -88,12 +88,13 @@ final class APIClient {
     @discardableResult
     /// `renewing: false` gives up on a 401 instead of renewing the session: for calls from an automation running
     /// in the background, which iOS can suspend halfway through a renewal (see `CaptureLog.flush`).
+    /// `timeout`: how long a quiet connection is waited on (Wren's answers take longer than the rest).
     func send(_ method: String, _ path: String, _ body: Any? = nil, idempotencyKey: String? = nil,
-              renewing: Bool = true) async throws -> JSON {
+              renewing: Bool = true, timeout: TimeInterval = 20) async throws -> JSON {
         reloadIfLocked()
         let token = session?.accessToken
         do {
-            return try await perform(method, path, body, idempotencyKey: idempotencyKey)
+            return try await perform(method, path, body, idempotencyKey: idempotencyKey, timeout: timeout)
         } catch let error as APIError where error.isUnauthorized && session != nil && !path.hasPrefix("/v1/auth/") {
             guard Self.mayRenew(asked: renewing, inBackground: inBackground()) else {
                 // Not signed out: the session is only due for renewal, which waits for the app to open. Reads as
@@ -103,16 +104,17 @@ final class APIClient {
             }
             Log.auth.info("401 on \(Log.route(path), privacy: .public): refreshing the session")
             try await refresh(replacing: token)
-            return try await perform(method, path, body, idempotencyKey: idempotencyKey)
+            return try await perform(method, path, body, idempotencyKey: idempotencyKey, timeout: timeout)
         }
     }
 
-    private func perform(_ method: String, _ path: String, _ body: Any?, idempotencyKey: String? = nil) async throws -> JSON {
+    private func perform(_ method: String, _ path: String, _ body: Any?, idempotencyKey: String? = nil,
+                         timeout: TimeInterval = 20) async throws -> JSON {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw APIError(status: 0, code: "bad_url", message: "Couldn't reach the server")
         }
         // Never from or into URLCache: it's personal data, and a cached copy could be stale.
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {

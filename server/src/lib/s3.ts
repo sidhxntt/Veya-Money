@@ -76,3 +76,14 @@ export async function deletePrefix(prefix: string): Promise<number> {
   } while (token);
   return removed;
 }
+
+/** Every file under a folder with when it was written, a page at a time (the weekly sweep of unused photos). */
+export async function* listFiles(prefix: string): AsyncGenerator<{ key: string; modified: Date }> {
+  if (!serverClient) return;
+  let token: string | undefined;
+  do {
+    const page = await serverClient.send(new ListObjectsV2Command({ Bucket: config.S3_BUCKET, Prefix: prefix, ContinuationToken: token }));
+    for (const o of page.Contents ?? []) if (o.Key) yield { key: o.Key, modified: o.LastModified ?? new Date(0) };
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+}

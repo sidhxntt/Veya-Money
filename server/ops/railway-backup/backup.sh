@@ -4,8 +4,17 @@
 # KEEP_DAYS (default 30).
 #
 # Restore one (from a Mac with the AWS CLI and the bucket's keys):
-#   aws s3 cp s3://$BUCKET/postgres/<file>.dump . --endpoint-url $S3_ENDPOINT
-#   pg_restore --clean --if-exists --no-owner --no-privileges -d "$DATABASE_URL" <file>.dump
+#   1. Stop the API and the worker, so nothing writes while it restores.
+#   2. aws s3 cp s3://$BUCKET/postgres/<file>.dump . --endpoint-url $S3_ENDPOINT
+#      pg_restore --clean --if-exists --no-owner --no-privileges -d "$DATABASE_URL" <file>.dump
+#   3. psql "$DATABASE_URL" -f after-restore.sql
+#      Phones hold sync cursors from the sequences as they were before the restore, which are now further on than
+#      the restored ones: this moves both sequences well past any value they reached, so a new change is never
+#      hidden behind a phone's cursor.
+#   4. Set DATA_EPOCH on the API to a new value (the restore's date, e.g. 2026-12-19-restore) and start the API and
+#      the worker. Each phone sees the new value at its next open (GET /v1/app/config), drops what it pulled and
+#      fetches everything again, so rows the restore took back disappear from it too. Its unsaved changes are kept
+#      and sent.
 set -eu
 
 stamp=$(date -u +%Y-%m-%dT%H-%MZ)

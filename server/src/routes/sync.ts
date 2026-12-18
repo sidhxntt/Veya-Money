@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
+import { logger } from '../lib/logger.js';
+import { billsChanged } from '../lib/queue.js';
 import { body, MAX_PAISE, query } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
 import { ENTITIES, entityNames, type Entity } from '../services/records.js';
@@ -128,5 +130,10 @@ syncRouter.post('/push', async (req, res) => {
   });
 
   const applied = toApply.map((c) => ({ entity: c.entity, id: c.id, version: versions.get(key(c))! }));
+  // A bill or EMI changed (paid, ticked off by a bank SMS, edited): the account's other phones fetch it and move
+  // their own reminders, so none of them reminds about a bill that's paid (RP5). Never fails the save.
+  if (applied.some((c) => c.entity === 'bill' || c.entity === 'emi')) {
+    await billsChanged(userId).catch((err) => logger.warn({ err }, 'bills-changed push not queued'));
+  }
   res.json({ applied, conflicts, rejected });
 });

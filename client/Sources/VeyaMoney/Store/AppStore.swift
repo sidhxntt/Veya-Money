@@ -27,6 +27,8 @@ final class AppStore {
     /// Group → the people in it whose place nobody has joined as, though they have the app (they joined another
     /// group). Joining is per group: each place is joined from that group's own link. From the server, on load.
     var notJoinedIn: [String: Set<String>] = [:]
+    /// Group → person → where their UPI ID in that group came from (UP5). From the server, on load.
+    var upiSources: [String: [String: UPISource]] = [:]
     var groupOrder: [String] = []
     var groupExpenses: [GroupExpense] = []
     /// Group expenses the server has as deleted (from the last load). A repeating expense's copy among them was
@@ -107,6 +109,7 @@ final class AppStore {
         people = [:]
         groups = [:]
         notJoinedIn = [:]
+        upiSources = [:]
         groupOrder = []
         groupExpenses = []
         settlements = []

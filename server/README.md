@@ -223,6 +223,14 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
 - **App config** (`GET /v1/app/config`, no sign-in): `MIN_APP_VERSION` makes older apps show "Update Veya Money"
   (with `APP_STORE_URL` as the button); `FEATURE_WREN` and `FEATURE_INVITES` switch those off in the app and here.
   `PARSER_WORDS` changes the bank SMS reader's word lists without a release (see `.env.example`; raise its version each time).
+  A new list is run over a set of sample SMS with a time limit first (`src/lib/parserCheck.ts`): one that takes too
+  long stops the server starting, so it never reaches a phone, and each phone times the lists again and keeps its own
+  for any that are slow. `DATA_EPOCH` is changed after a database restore and makes every phone fetch everything again
+  (steps in `ops/railway-backup/backup.sh`).
+- **Releasing**: deploy the server first, always, then submit the app. A new app may rely on a new route or field,
+  and an old app must keep working with a new server. Raise `MIN_APP_VERSION` only once the server for it is live:
+  the app, its Shortcuts actions (logging a bank SMS in the background) and Siri all check it, and an app below it
+  keeps a bank SMS waiting on the phone rather than send it.
 - **Unread SMS** (`POST /v1/captures/unread`): the app counts bank SMS it couldn't read, by bank and reason, never the
   text, amounts or names (`veyamoney_sms_unread_total`, alert "Bank SMS going unread").
 - **No SMS is sent in.** `POST /v1/captures/report`, from app versions that offered it, answers 410 and reads nothing.

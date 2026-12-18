@@ -40,6 +40,12 @@ export function billDueIn(data: Record<string, unknown>, date: { y: number; m: n
   return (((month - start) % step) + step) % step === 0;
 }
 
+/**
+ * The reminder's line. A bank SMS may have ticked the bill off on the phone in the background a moment ago, before
+ * the server heard (RP11), so it never says the bill is unpaid: "if you haven't paid".
+ */
+export const reminderBody = (paise: number) => `${inr(paise)} · if you haven't paid yet, tap to mark it paid`;
+
 type Due = { userId: string; id: string; name: string; amount: number; when: 'today' | 'soon'; changedAt: number };
 
 /**
@@ -109,7 +115,7 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
   await enqueuePushes(due.map((d) => ({
     userIds: [d.userId],
     title: d.when === 'today' ? `${d.name} is due today` : `${d.name} is due in 3 days`,
-    body: `${inr(d.amount)} · tap to mark it paid`,
+    body: reminderBody(d.amount),
     link: 'veyamoney://bills',
     collapseId: `bill-${d.id}`,
     topic: 'Bills' as const,

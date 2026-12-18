@@ -35,6 +35,7 @@ enum Capture {
     enum Readiness { case ready, signedOut, unavailable }
 
     static let signInFirst = "Open Veya Money and sign in first."
+    static let updateLine = "Update Veya Money to log this payment. It\u{2019}s kept on this iPhone till then."
     static let lockedLine = "Your iPhone hasn\u{2019}t been unlocked since it restarted, so this payment couldn\u{2019}t be logged. Add it by hand."
 
     /// What logging needs from the rest of the app; tests swap in their own.
@@ -49,6 +50,10 @@ enum Capture {
         var result: @MainActor (UUID) -> String?
         var notify: @MainActor (_ title: String, _ body: String) -> Void
         var inBackground: @MainActor () -> Bool
+        /// This version is older than the server's minimum (OP3): nothing is sent; the payment waits on this iPhone.
+        var updateRequired: @MainActor () -> Bool = { false }
+        /// Once a payment is logged into the loaded account: a bill it ticked off stops reminding (RP5).
+        var afterLogging: @MainActor () async -> Void = {}
 
         @MainActor static var live: Host {
             Host(protectedDataAvailable: { UIApplication.shared.isProtectedDataAvailable },
@@ -57,7 +62,10 @@ enum Capture {
                  logWaiting: { await SyncEngine.shared.logQueued() },
                  result: { SyncEngine.shared.takeQueuedResult($0) },
                  notify: { Notifications.shared.post("capture-waiting", title: $0, body: $1, link: "veyamoney://review") },
-                 inBackground: { UIApplication.shared.applicationState == .background })
+                 inBackground: { UIApplication.shared.applicationState == .background },
+                 updateRequired: { AppConfig.tooOld },
+                 // In the background nothing on screen is watching the bills, so their reminders move here.
+                 afterLogging: { await Notifications.shared.scheduleBillReminders() })
         }
     }
 
@@ -97,12 +105,24 @@ enum Capture {
         // On disk first: if iOS stops the action while the account loads or saves, the next run logs it.
         host.queue.add(item)
         Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public), queued")
+        // Too old for the server (the app itself shows "Time to update"): keep it here, send nothing (OP3).
+        if host.updateRequired() {
+            Log.capture.notice("Item \(item.id, privacy: .public) waits: this version is below the server's minimum")
+            host.notify("A payment is waiting", updateLine)
+            return updateLine
+        }
         let readiness = await host.prepare()
         if readiness == .ready {
             // Usually logged already, by the load; if not (another run was logging), now.
-            if let result = host.result(item.id) { return result }
+            if let result = host.result(item.id) {
+                await host.afterLogging()
+                return result
+            }
             await host.logWaiting()
-            if let result = host.result(item.id) { return result }
+            if let result = host.result(item.id) {
+                await host.afterLogging()
+                return result
+            }
         }
         let waiting = host.queue.items
         guard waiting.contains(where: { $0.id == item.id }) else { return "Logged." }

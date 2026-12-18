@@ -91,6 +91,10 @@ targets:
           - phonepe
           - paytmmp
           - upi
+          - bhim
+        # Silent pushes: a bill paid or changed on another phone wakes the app to fetch it and move its reminders (RP5).
+        UIBackgroundModes:
+          - remote-notification
         # Red Hat Display, for money figures in the Logger (SIL OFL).
         UIAppFonts:
           - RedHatDisplay-ExtraBold.ttf
