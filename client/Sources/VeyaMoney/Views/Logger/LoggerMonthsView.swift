@@ -173,12 +173,12 @@ private struct PastMonthsOverview: View {
     var body: some View {
         let shown = recentMonths(months)
         let totals = shown.map { (ago: $0, spent: store.monthTotal(ago: $0)) }
-        let average = totals.isEmpty ? 0 : totals.reduce(0) { $0 + $1.spent } / totals.count
+        let average = totals.isEmpty ? 0 : roundedShare(totals.reduce(0) { $0 + $1.spent }, over: totals.count)
         let highest = totals.max { $0.spent < $1.spent }
         let lowest = totals.min { $0.spent < $1.spent }
         let moneyIn = shown.reduce(0) { $0 + store.moneyIn(monthsAgo: $1) }
         let spentAll = totals.reduce(0) { $0 + $1.spent }
-        let keptPercent = moneyIn > 0 ? max(0, (moneyIn - spentAll) * 100 / moneyIn) : 0
+        let keptPercent = moneyIn > 0 ? max(0, wholePercent(moneyIn - spentAll, of: moneyIn)) : 0
         VStack(spacing: 18) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 stat("Highest", highest.map { store.inr($0.spent) } ?? "—",
@@ -244,7 +244,7 @@ private struct PastMonthsOverview: View {
         // The month you kept the most of what came in.
         let kept = totals.compactMap { item -> (ago: Int, percent: Int)? in
             let moneyIn = store.moneyIn(monthsAgo: item.ago)
-            return moneyIn > 0 ? (item.ago, max(0, (moneyIn - item.spent) * 100 / moneyIn)) : nil
+            return moneyIn > 0 ? (item.ago, max(0, wholePercent(moneyIn - item.spent, of: moneyIn))) : nil
         }
         if let best = kept.max(by: { $0.percent < $1.percent }), kept.count > 1 {
             out.append(("leaf.fill", "You kept the most in \(store.monthFullName(ago: best.ago)): \(best.percent)% of what came in."))
@@ -463,7 +463,7 @@ private struct MonthsTrendCard: View {
         let shown = Array(months.prefix(6).reversed()) + [0]
         let totals = Dictionary(uniqueKeysWithValues: shown.map { ($0, store.monthTotal(ago: $0)) })
         let past = months.prefix(6).map { totals[$0] ?? store.monthTotal(ago: $0) }
-        let average = past.isEmpty ? 0 : past.reduce(0, +) / past.count
+        let average = past.isEmpty ? 0 : roundedShare(past.reduce(0, +), over: past.count)
 
         FormCard(title: "Month by month") {
             VStack(alignment: .leading, spacing: 12) {
@@ -601,7 +601,7 @@ struct WeekLink: View {
                     .background(Circle().fill(Color.white.opacity(0.08)))
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("This week").font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink)
+                    Text("Last 7 days").font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink)
                     Text("\(store.inr(week)) in the last 7 days").font(.system(size: 12)).foregroundStyle(Till.ink2)
                 }
                 Spacer(minLength: 8)

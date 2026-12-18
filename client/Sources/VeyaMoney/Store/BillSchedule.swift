@@ -122,9 +122,35 @@ extension AppStore {
         return "\(weekday(emi.day)), \(emi.day) \(monthShort) · \(emi.monthsLeft) left · about \(inr(emi.leftToPay)) to go"
     }
 
+    /// A loan's note, with "overdue" added when the note names a due date ("due 30 Nov") that has gone by. A loan
+    /// keeps no date of its own, so this reads the one written in its note; a note without one is shown as it is.
+    func lentLine(_ item: LentItem) -> (text: String, overdue: Bool) {
+        guard !item.done,
+              let found = item.note.range(of: #"due \d{1,2} [A-Za-z]{3}"#, options: [.regularExpression, .caseInsensitive]) else {
+            return (item.note, false)
+        }
+        let parts = item.note[found].split(separator: " ")
+        guard parts.count == 3, let day = Int(parts[1]),
+              let month = Planner.monthNames.firstIndex(where: { $0.lowercased() == parts[2].lowercased() }) else {
+            return (item.note, false)
+        }
+        // Months back from this one, 0 to 11. More than six back is read as a month still ahead (next year's).
+        let back: Int = (DayCalendar.anchor % 12 - month + 12) % 12
+        let passed: Bool = back == 0 ? day < today : back <= 6
+        return passed ? (item.note + " · overdue", true) : (item.note, false)
+    }
+
     /// "Monthly · renews 5 Dec", or "Yearly · renews 5 Mar · about ₹54 a month".
     func subscriptionLine(_ sub: Subscription) -> String {
-        guard sub.yearly == true else { return "Monthly · renews \(sub.renews)" }
+        guard sub.yearly == true else {
+            // Its day this month has gone by: say what happened and when it's next, not "renews" with a past date.
+            if let day = renewalDay(sub), day < today {
+                let next = "\(day) \(shortMonthName(ago: -1))"
+                return subscriptionPaidThisMonth(sub) ? "Monthly · renewed \(sub.renews) · next \(next)"
+                    : "Monthly · due \(sub.renews), not seen yet · next \(next)"
+            }
+            return "Monthly · renews \(sub.renews)"
+        }
         return "Yearly · renews \(sub.renews) · about \(inr(sub.amount / 12)) a month"
     }
 

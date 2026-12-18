@@ -339,7 +339,7 @@ struct VeyaMoneyAIView: View {
         }
     }
 
-    /// The steps as they tick in; once it speaks they fold into "4 steps · 3.9 s".
+    /// The steps as they tick in; once it speaks they fold into "4 steps".
     private var stepsList: some View {
         let steps = model.steps
         return VStack(alignment: .leading, spacing: 0) {
@@ -348,7 +348,9 @@ struct VeyaMoneyAIView: View {
                     WrenGlyph.tick
                         .stroke(Wren.ink2, style: .wren(1.9))
                         .frame(width: 16, height: 16)
-                    Text("\(steps.count) step\(steps.count == 1 ? "" : "s") · \(String(format: "%.1f", model.stepsTime)) s")
+                    // No time here: the pill at the top already says how long the whole answer took, and the steps'
+                    // own time beside it read as a second, different answer ("Done in 5.2 s" over "3 steps · 2.7 s").
+                    Text("\(steps.count) step\(steps.count == 1 ? "" : "s")")
                 }
                 .font(Wren.font(13, .semibold))
                 .monospacedDigit()

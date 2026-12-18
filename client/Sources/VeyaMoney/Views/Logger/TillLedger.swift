@@ -117,7 +117,21 @@ struct TillLedger: View {
         let hasPlan = !incoming && range == .month && planLimit > 0 && Double(planLimit) <= Double(max(line.total, 1)) * 1.6
         let span: String = range == .week ? "past week" : range == .month ? store.monthName : range == .quarter ? "past 3 months" : "past year"
         let stamp = stamper()
+        // What the line is, whenever it isn't the month's spending that the big figure above it names: on another
+        // range or lens the figure stayed "Spent in December" over a line that ended somewhere else.
+        let lineName: String = incoming ? "Money in" : lens == .repeats ? "Repeats" : lens == .shared ? "Shared" : "Spent"
+        let what: String? = range == .month && lens == .all ? nil : "\(lineName) · \(span) · \(store.inr(line.total))"
         VStack(spacing: 10) {
+            if let what {
+                Text(what)
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Till.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .transition(.opacity)
+            }
             LedgerChart(points: line.running.indices.map { k in
                             LedgerChart.Point(label: stamp.string(from: line.dates[max(0, min(line.dates.count - 1, k - 1))]), value: line.running[k])
                         },

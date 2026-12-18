@@ -879,7 +879,7 @@ extension AppStore {
         UserDefaults.standard.set(true, forKey: key)
         let message = level == "over"
             ? "\(category.label) is over its budget: \(inr(spent)) of \(inr(limit))"
-            : "\(category.label) is at \(spent * 100 / limit)% of its budget: \(inr(spent)) of \(inr(limit))"
+            : "\(category.label) is at \(wholePercent(spent, of: limit))% of its budget: \(inr(spent)) of \(inr(limit))"
         showToast(message)
         Notifications.shared.post(key, title: "Budget", body: message, link: "veyamoney://months")
     }
@@ -1840,9 +1840,18 @@ extension AppStore {
         return totals.values.sorted { $0.amount > $1.amount }.prefix(limit).map { $0 }
     }
 
-    /// Counted spending on a date given as an ordinal (days since 1 Jan).
+    /// Counted spending on a date given as an ordinal (days since 1 Jan). From the same entries as every other
+    /// spending total (`spendEntries`), so a refund comes off its day here as it does on Home's chart and in the
+    /// month: the week's tile used to say ₹499 more than the Week line beside it, the size of a refund.
     func spend(onOrdinal ordinalDay: Int) -> Int {
-        txns.filter { isCounted($0) && ordinal(day: $0.day, monthsAgo: $0.monthsAgo) == ordinalDay }.reduce(0) { $0 + $1.share }
+        // This month or one of the two before: a week, or the week before it, never reaches further back.
+        for ago in 0...2 {
+            let first: Int = ordinal(day: 1, monthsAgo: ago)
+            guard ordinalDay >= first else { continue }
+            let day: Int = ordinalDay - first + 1
+            return day <= daysInMonth(ago: ago) ? (spendByDay(monthsAgo: ago)[day] ?? 0) : 0
+        }
+        return 0
     }
 
     /// The last seven days, oldest first.

@@ -13,6 +13,12 @@ struct ReviewInboxView: View {
 
     var body: some View {
         let spending = store.reviewTxns.filter { $0.kind == .expense }
+        // The deck can also hold money in and other rows this button doesn't touch: then it says "payments", so
+        // "All 3 personal" under "4 to review" doesn't read as a miscount.
+        let everything: Int = store.reviewCount
+        let allLabel: String = spending.count == everything
+            ? (spending.count > 1 ? "All \(spending.count) personal" : "All personal")
+            : (spending.count == 1 ? "1 payment personal" : "All \(spending.count) payments personal")
         VStack(spacing: 0) {
             CaptureRow()
                 .padding(.horizontal, 16)
@@ -24,7 +30,7 @@ struct ReviewInboxView: View {
             Button {
                 withAnimation(.snappy) { store.keepAllPersonal() }
             } label: {
-                Text(spending.count > 1 ? "All \(spending.count) personal" : "All personal")
+                Text(allLabel)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Till.ground)
                     .contentTransition(.numericText())
@@ -244,6 +250,12 @@ private struct ReviewDeck: View {
         store.planner.pendingIncome.map(ReviewItem.credit) + store.reviewTxns.map(ReviewItem.payment)
     }
 
+    /// A choice's title inside a sentence: its first letter small, and a group's name (or "I") left as written.
+    /// Lower-casing all of it turned "Split with Goa Trip" into "split with goa trip".
+    private static func midSentence(_ title: String) -> String {
+        title.hasPrefix("I ") || title.hasPrefix("I\u{2019}") || title.hasPrefix("I'") ? title : title.prefix(1).lowercased() + title.dropFirst()
+    }
+
     var body: some View {
         let items = self.items
         GeometryReader { geo in
@@ -283,7 +295,7 @@ private struct ReviewDeck: View {
 
                 if let top = items.first {
                     let picks = choices(top)
-                    Text("Drag right for \(picks.right.title.lowercased()), left for \(picks.left.title.lowercased()), up to ignore")
+                    Text("Drag right for \(Self.midSentence(picks.right.title)), left for \(Self.midSentence(picks.left.title)), up to ignore")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Till.ink2)
                         .multilineTextAlignment(.center)

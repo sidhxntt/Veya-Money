@@ -180,8 +180,15 @@ struct FinancialPicture: Sendable {
     /// What's kept each month: income minus spending, never below what's seen invested.
     var saving: Figure?
     var savingRate: Int?
+    /// What was logged as spent a month, over `spendMonths`-style earlier months: the figure `saving` takes off
+    /// income. Shown beside it, so income, spent and kept add up on the screen. Nil when `saving` isn't worked out.
+    var spentLogged: Int?
+    /// How many earlier months `spentLogged` is averaged over.
+    var spentLoggedMonths = 0
     var cash: Figure?
     var cardDebt: Figure?
+    /// The card dues came from an unpaid card bill in Bills, not from a card's own SMS.
+    var cardDebtFromBills = false
     /// A card charged a fee or interest lately: its dues are carried, not cleared.
     var cardCarried = false
     var loans: [PictureLoan] = []
@@ -350,10 +357,14 @@ extension AppStore {
             } / spendMonths.count
             let kept = max(income.amount - spent, p.investing?.amount ?? Int.min)
             p.saving = Figure(amount: kept, basis: .estimated)
+            p.spentLogged = spent
+            p.spentLoggedMonths = spendMonths.count
         }
         p.saving = corrected(.saving, p.saving)
+        // A figure you gave yourself isn't income less what was logged, so that line doesn't go with it.
+        if p.saving?.corrected == true { p.spentLogged = nil }
         if let saving = p.saving, let income = p.income, income.amount > 0 {
-            p.savingRate = saving.amount * 100 / income.amount
+            p.savingRate = wholePercent(saving.amount, of: income.amount)
         }
 
         // Cash: bank balances rolled forward, and the wallet.
@@ -375,7 +386,20 @@ extension AppStore {
             let stale = date.map { now.timeIntervalSince($0) > 40 * 86_400 } ?? true
             p.cardDebt = Figure(amount: dues.reduce(0) { $0 + $1.0 }, basis: stale ? .estimated : .known, asOf: date)
         }
+        // No dues from a card's own SMS: an unpaid card bill in Bills is still money owed on a card. Without this the
+        // picture said "No card dues seen" while Bills listed the card's bill as overdue.
+        if p.cardDebt == nil {
+            let cardBills: Int = self.bills.filter { bill in
+                isOwed(bill) && bill.notSpending && !planner.investmentBills.contains(bill.id)
+                    && bill.name.range(of: #"\bcard\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            }.reduce(0) { $0 + $1.amount }
+            if cardBills > 0 {
+                p.cardDebt = Figure(amount: cardBills, basis: .estimated)
+                p.cardDebtFromBills = true
+            }
+        }
         p.cardDebt = corrected(.cardDebt, p.cardDebt)
+        if p.cardDebt?.corrected == true { p.cardDebtFromBills = false }
         let cardIDs = Set(cards.map(\.id))
         p.cardCarried = txns.contains { t in
             t.status == .logged && t.kind == .expense && t.monthsAgo <= 2 && t.title.hasSuffix("card fee")
@@ -404,8 +428,9 @@ extension AppStore {
         // Money owed, both ways: groups and the Lent list.
         let lentOut = lent.filter { !$0.done && $0.direction == .lent }.reduce(0) { $0 + $1.amount }
         let borrowed = lent.filter { !$0.done && $0.direction == .borrowed }.reduce(0) { $0 + $1.amount }
-        p.owedToYou = corrected(.owedToYou, Figure(amount: totalOwedToMe + lentOut, basis: .known)) ?? p.owedToYou
-        p.youOwe = corrected(.youOwe, Figure(amount: totalIOwe + borrowed, basis: .known)) ?? p.youOwe
+        // Groups as the Groups tab says them, one figure after netting; net worth comes out the same either way.
+        p.owedToYou = corrected(.owedToYou, Figure(amount: max(0, groupsNet) + lentOut, basis: .known)) ?? p.owedToYou
+        p.youOwe = corrected(.youOwe, Figure(amount: max(0, -groupsNet) + borrowed, basis: .known)) ?? p.youOwe
 
         let personal = goals.filter { $0.groupID == nil }
         p.goalsTarget = personal.reduce(0) { $0 + $1.target }
@@ -488,7 +513,7 @@ extension AppStore {
         let emiTotal = planner.emis.filter { $0.monthsLeft > 0 }.reduce(0) { $0 + $1.amount }
         if p.cardCarried { return (.debtPayoff, "Your card dues are being carried, and card interest costs more than anything else.") }
         if income > 0 && emiTotal * 100 / income >= 30 {
-            return (.debtPayoff, "Your EMIs take \(emiTotal * 100 / income)% of your income.")
+            return (.debtPayoff, "Your EMIs take \(wholePercent(emiTotal, of: income))% of your income.")
         }
         if p.steadiness == .irregular {
             return (.unevenIncome, "Your income varied a lot over the last \(p.incomeMonths) months.")

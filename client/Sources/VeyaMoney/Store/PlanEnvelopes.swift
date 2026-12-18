@@ -78,7 +78,7 @@ extension AppStore {
             UserDefaults.standard.set(true, forKey: key)
             let message = level == "empty"
                 ? "\(envelope.category.label) envelope is empty: \(inr(envelope.spent)) of \(inr(envelope.limit)). That's it for this month."
-                : "\(envelope.category.label) envelope is at \(envelope.spent * 100 / envelope.limit)%: \(inr(envelope.left)) left"
+                : "\(envelope.category.label) envelope is at \(wholePercent(envelope.spent, of: envelope.limit))%: \(inr(envelope.left)) left"
             showToast(message)
             Notifications.shared.post(key, title: "Envelopes", body: message, link: "veyamoney://plan")
         }

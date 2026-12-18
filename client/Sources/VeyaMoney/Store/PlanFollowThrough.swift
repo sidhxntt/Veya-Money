@@ -64,13 +64,13 @@ extension AppStore {
         }.reduce(0) { $0 + ($1.share > 0 ? $1.share : $1.total) }
     }
 
-    /// What friends owe you: what you're owed in groups (after what you owe in each), and money you lent outside
-    /// them. Shown beside safe to spend, never taken from it: it isn't yours until it comes back.
-    var owedToYou: Int {
-        let groups = self.groups.keys.reduce(0) { $0 + max(0, myNet($1)) }
-        let lentOut = lent.filter { $0.direction == .lent && !$0.done }.reduce(0) { $0 + $1.amount }
-        return groups + lentOut
-    }
+    /// What friends owe you: what you're owed across your groups after what you owe in them (`groupsNet`, the
+    /// Groups tab's figure), and money you lent outside them. Shown beside safe to spend, never taken from it:
+    /// it isn't yours until it comes back.
+    var owedToYou: Int { max(0, groupsNet) + lentOutside }
+
+    /// Money you lent outside any group that hasn't come back.
+    var lentOutside: Int { lent.filter { $0.direction == .lent && !$0.done }.reduce(0) { $0 + $1.amount } }
 
     /// An EMI you ticked as paid by hand this month, and now the bank's SMS for it, days later: the SMS joins the
     /// ticked row instead of logging the EMI twice (S13). The bank's word for it ("EMI") or the loan's name, and
@@ -166,8 +166,13 @@ extension AppStore {
     var safeToSpendNote: String? {
         var parts: [String] = []
         if overspent > 0 { parts.append("\(inr(overspent)) over the plan") }
-        if waitingSpend > 0 { parts.append("\(inr(waitingSpend)) waiting in review counted") }
-        if owedToYou > 0 { parts.append("you're owed \(inr(owedToYou))") }
+        // "Taken off", not "counted": the line above the chart says the same payments aren't in the month's total yet.
+        if waitingSpend > 0 { parts.append("\(inr(waitingSpend)) in To review already taken off") }
+        if owedToYou > 0 {
+            // Groups says the figure without loans; say how much of this one is a loan, so the two add up.
+            let loans: Int = lentOutside
+            parts.append(loans > 0 && loans < owedToYou ? "you're owed \(inr(owedToYou)), \(inr(loans)) of it lent" : "you're owed \(inr(owedToYou))")
+        }
         if let started = partialFirstMonth {
             parts.append("first month from \(Calendar.india.component(.day, from: started)) \(monthShort), targets scaled")
         }

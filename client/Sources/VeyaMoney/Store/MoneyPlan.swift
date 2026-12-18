@@ -338,11 +338,12 @@ extension AppStore {
     }
 
     /// Bills, EMIs and subscriptions still to come out this month, that count as spending. An overdue bill or EMI
-    /// still counts until it's paid or skipped (so safe to spend doesn't go up the day after you miss it).
+    /// still counts until it's paid or skipped (so safe to spend doesn't go up the day after you miss it); a
+    /// subscription whose day just passed counts for three more days unless its payment has come.
     var stillDue: Int {
         let bills = self.bills.filter { isOwed($0) && !$0.notSpending }.reduce(0) { $0 + $1.amount }
         let emis = planner.emis.filter(\.isOwed).reduce(0) { $0 + $1.amount }
-        let subs = subscriptions.filter { (renewalDay($0) ?? 0) >= today }.reduce(0) { $0 + subscriptionShare($1) }
+        let subs = subscriptions.filter { (renewalDay($0) ?? 0) >= today || subscriptionAwaited($0) }.reduce(0) { $0 + subscriptionShare($1) }
         return bills + emis + subs
     }
 
@@ -389,8 +390,8 @@ extension AppStore {
             needs /= past.count
             wants /= past.count
         }
-        let n = min(100, needs * 100 / income)
-        let w = min(100 - n, wants * 100 / income)
+        let n = min(100, wholePercent(needs, of: income))
+        let w = min(100 - n, wholePercent(wants, of: income))
         return (n, w, 100 - n - w, past.count)
     }
 

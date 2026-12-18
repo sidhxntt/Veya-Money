@@ -280,7 +280,7 @@ struct AutoLoggingSettingsView: View {
         let on = !live.isEmpty
         // "Working" only once something has come through on this iPhone.
         let state = AutoLogState(s, seen: CaptureLog.shared.seen)
-        let review = store.reviewTxns.count
+        let review = store.reviewCount
         SettingsScroll(title: "Auto-logging") {
             // The switch comes first and never moves. Everything else here depends on it, so it's all hidden while
             // bank SMS is off: the setup card, the flow, the Shortcuts automations and Try it.
@@ -563,7 +563,7 @@ struct AutoLoggingSettingsView: View {
             RowDivider()
             NoteRow(text: "Banks word amounts differently, so it takes four SMS automations: one each for \u{201C}Rs\u{201D}, \u{201C}INR\u{201D}, \u{201C}A/c\u{201D} and \u{201C}\u{20B9}\u{201D}. Between them they catch nearly every bank alert. Tap one to set it up, step by step.")
                 .padding(.top, 6)
-            NoteRow(text: "OTPs, offers and chats are ignored. If an alert still doesn\u{2019}t show up, add one more automation with a word from it, like \u{20B9}.")
+            NoteRow(text: "OTPs, offers and chats are ignored. If an alert still doesn\u{2019}t show up, add one more automation with a word from it, like \u{201C}debited\u{201D}.")
             NoteRow(text: "Bank only alerts in its app or on WhatsApp? Turn on SMS alerts with your bank: iOS doesn\u{2019}t let apps read other apps\u{2019} notifications.")
                 .padding(.bottom, 6)
         }
@@ -694,7 +694,12 @@ struct SourcesSettingsView: View {
                         if row.id != rows.last?.id { RowDivider() }
                     }
                 }
-                NoteRow(text: "Learnt from your own alerts. Balances and card limits are as the latest alert gave them. Turn one off to leave it out, like a spouse\u{2019}s add-on card. Got a new card? Press and hold the old one to merge it into the new one, or remove it.")
+                // Only a row whose digits are known has a switch (and can be merged or removed): the note doesn't
+                // tell you to turn one off when none of the rows can be.
+                let switches: Bool = rows.contains { $0.counted != nil }
+                NoteRow(text: "Learnt from your own alerts. Balances and card limits are as the latest alert gave them."
+                        + (switches ? " Turn one off to leave it out, like a spouse\u{2019}s add-on card. Got a new card? Press and hold the old one to merge it into the new one, or remove it."
+                           : " An account gets its own switch here once an alert names its last digits."))
                     .padding(.horizontal, 4)
                     .padding(.top, -22)
             }
@@ -748,6 +753,12 @@ struct RulesSettingsView: View {
                     if rule.enabled {
                         Toggle(isOn: $rule.autoConfirm) {
                             Text("Skip review").font(.ember(14)).foregroundStyle(Ember.dim)
+                        }
+                        // Switched on: what's already waiting for this rule is logged too.
+                        .onChange(of: rule.autoConfirm) { _, on in
+                            guard on, let now = store.rules.first(where: { $0.id == rule.id }) else { return }
+                            let kept: Int = store.applySkipReview(now)
+                            if kept > 0 { store.showToast("\(kept) payment\(kept == 1 ? "" : "s") in review logged as personal") }
                         }
                         .tint(Ember.toneColor)
                         .padding(.leading, 12)
@@ -1256,13 +1267,13 @@ struct ProfileStats {
         saved = store.savedThisMonth
         goals = store.goals.count
         let target = store.goals.reduce(0) { $0 + $1.target }
-        goalsPercent = target > 0 ? store.goals.reduce(0) { $0 + $1.saved } * 100 / target : 0
+        goalsPercent = target > 0 ? wholePercent(store.goals.reduce(0) { $0 + $1.saved }, of: target) : 0
         groups = store.groupOrder.count
         net = store.totalOwedToMe - store.totalIOwe
         let month = store.txns.filter { $0.monthsAgo == 0 && $0.status == .logged }
         logged = month.count
         let auto = month.filter { t in (["SMS", "Screenshot", "Email"] + AccountKey.legacySources).contains { t.source.contains($0) } }.count
-        autoPercent = month.isEmpty ? 0 : auto * 100 / month.count
+        autoPercent = month.isEmpty ? 0 : wholePercent(auto, of: month.count)
         // Days in a row, up to today, with something logged.
         let days = Set(month.map(\.day))
         var run = 0

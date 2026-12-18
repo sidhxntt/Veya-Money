@@ -22,6 +22,10 @@ struct GlyphSmoke<Content: View>: View {
     @State private var visible = true
     /// Bumped by a finger under Reduce Motion, when the timeline is still, so the type is re-set.
     @State private var pokes = 0
+    /// Seconds between frames: 1/15, or longer where setting the type that often can't be kept up (the Simulator, a
+    /// phone under load). The smoke is set on the main thread, so without this a slow frame held up every tap on the
+    /// content over it: To review and the setup guide answered seconds late. On a phone that keeps up it never moves.
+    @State private var interval = 1.0 / 15
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -49,11 +53,17 @@ struct GlyphSmoke<Content: View>: View {
             let origin = geo.frame(in: .global).origin
             ZStack {
                 ground
-                TimelineView(.animation(minimumInterval: 1 / 15, paused: !visible || reduced)) { timeline in
+                TimelineView(.animation(minimumInterval: interval, paused: !visible || reduced)) { timeline in
                     Canvas { g, canvasSize in
                         _ = tick
+                        let began: Double = ProcessInfo.processInfo.systemUptime
                         field.frame(to: timeline.date, size: canvasSize, origin: origin, type: cell, speed: speed, still: reduced)
                         field.draw(in: &g, tone: tone, ink: ink, type: cell, glyphs: set)
+                        field.took(ProcessInfo.processInfo.systemUptime - began, at: began)
+                    }
+                    .onChange(of: timeline.date) {
+                        let next: Double = field.pace(from: interval)
+                        if next != interval { interval = next }
                     }
                 }
                 Color.black.opacity(shade)
@@ -79,6 +89,43 @@ private final class SmokeField {
     // The finger, as a cell.
     private var pc = -1, pr = -1
     private var inside = false
+    // How long a frame takes to set, and how far apart frames really arrive (both smoothed), for `pace`.
+    private var cost = 0.0
+    private var gap = 0.0
+    private var drawn: Double?
+    private var easy = 0
+    private var late = 0
+
+    /// A frame was set: it took `seconds`, and began at `now` (system uptime).
+    func took(_ seconds: Double, at now: Double) {
+        cost = cost == 0 ? seconds : cost * 0.7 + seconds * 0.3
+        // A long gap is a pause (off screen, the app in the background), not a slow frame.
+        if let drawn, now - drawn < 1 { gap = gap == 0 ? now - drawn : gap * 0.7 + (now - drawn) * 0.3 }
+        drawn = now
+    }
+
+    /// The seconds between frames to run at next. Slower when setting a frame takes a third of the time between
+    /// them, or frames are arriving well late (the main thread is behind: then a frame is costing about that long
+    /// somewhere, so it gets twice that). Back towards 15 a second, a step at a time, only after a dozen easy frames
+    /// in a row, so it doesn't keep trying a rate it just failed at. Only the rate changes: the smoke is as it was.
+    func pace(from current: Double) -> Double {
+        let fastest: Double = 1.0 / 15, slowest: Double = 0.5
+        // Late for five frames running, not once: one hitch (the screen sliding in) isn't a slow machine.
+        late = gap > current * 1.6 ? late + 1 : 0
+        if cost * 3 > current || late >= 5 {
+            easy = 0
+            late = 0
+            return min(slowest, max(current * 1.5, cost * 3, gap * 2))
+        }
+        guard current > fastest, cost * 4 < current, gap < current * 1.25 else {
+            easy = 0
+            return current
+        }
+        easy += 1
+        guard easy >= 12 else { return current }
+        easy = 0
+        return max(fastest, current / 1.5)
+    }
 
     // Smooth noise, 0…1.
     private func hash(_ x: Double, _ y: Double) -> Double {

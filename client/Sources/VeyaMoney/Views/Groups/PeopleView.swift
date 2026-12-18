@@ -29,6 +29,20 @@ struct PeopleView: View {
                         }
                     }
                 }
+                // People in your groups by name only aren't in the list above (they haven't joined), though they
+                // show in balances: say so, or the list looks like it's missing them.
+                let named: [Person] = store.contacts.filter {
+                    $0.accountID == nil && !store.isKitty($0.id) && !store.sharedGroups(with: $0.id).isEmpty
+                }
+                if !named.isEmpty {
+                    let shown: [String] = named.prefix(3).map(\.name)
+                    let who: String = AppStore.list(named.count > 3 ? shown + ["\(named.count - 3) more"] : shown)
+                    Text("\(who) \(named.count == 1 ? "is" : "are") in your groups by name only, so \(named.count == 1 ? "isn\u{2019}t" : "aren\u{2019}t") listed here. They appear once they join from their group\u{2019}s invite.")
+                        .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                        .padding(.top, known.isEmpty ? 0 : -10)
+                }
                 // People you've blocked can't put you in a group (GP5). Unblock them here.
                 if !sync.blocked.isEmpty {
                     list("Blocked", count: sync.blocked.count) {

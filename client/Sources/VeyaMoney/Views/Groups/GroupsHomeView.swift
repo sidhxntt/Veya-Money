@@ -223,6 +223,14 @@ struct GroupsHomeView: View {
                     }
                 }
             }
+            // One figure per person, as People and Across groups show it: what they owe you in some groups less what
+            // you owe them in others. Adding up only the groups where they owe you said ₹2,350 for someone who,
+            // all told, owes ₹2,270. The groups listed stay the ones on the side that's left.
+            for id in Set(owed.keys).intersection(owe.keys) {
+                let theirs: Int = owed[id] ?? 0, mine: Int = owe[id] ?? 0
+                owed[id] = theirs > mine ? theirs - mine : nil
+                owe[id] = mine > theirs ? mine - theirs : nil
+            }
             let toMe = owed.values.reduce(0, +), fromMe = owe.values.reduce(0, +)
             net = toMe - fromMe
             // Whoever owes you most; if nobody does, whoever you owe most.

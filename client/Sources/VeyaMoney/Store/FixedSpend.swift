@@ -67,9 +67,12 @@ extension AppStore {
                                      overdue: emi.isOverdue(today: today)))
         }
         for sub in subscriptions {
-            guard let day = renewalDay(sub), day >= today else { continue }
+            guard let day = renewalDay(sub) else { continue }
+            // Renewed a day or two ago with no payment seen yet: still expected (`subscriptionAwaited`).
+            let awaited = subscriptionAwaited(sub)
+            guard day >= today || awaited else { continue }
             out.append(UpcomingFixed(id: "s\(sub.id)", title: sub.name, amount: subscriptionShare(sub), day: day,
-                                     category: Self.subscriptionCategory, kind: "Subscription"))
+                                     category: Self.subscriptionCategory, kind: "Subscription", overdue: awaited))
         }
         for entry in recurring where entry.enabled && !entry.skipped && entry.kind == .expense && entry.day >= today {
             guard !txns.contains(where: { $0.recurringID == entry.id && $0.monthsAgo == 0 }) else { continue }

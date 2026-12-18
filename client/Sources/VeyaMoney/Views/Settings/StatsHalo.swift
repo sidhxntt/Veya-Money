@@ -439,7 +439,7 @@ struct StatsHaloView: View {
         spent.kicker = "In \(store.monthName)"
         spent.big = figure(st.spent)
         spent.title = "\(store.inr(st.spent)) spent so far"
-        spent.meta = "Day \(today) of \(days) · about \(store.inr(st.spent / max(1, today))) a day"
+        spent.meta = "Day \(today) of \(days) · about \(store.inr(roundedShare(st.spent, over: max(1, today)))) a day"
         spent.p = Double(today) / Double(max(1, days))
         spent.route = .monthInsights
 
@@ -448,7 +448,7 @@ struct StatsHaloView: View {
         saved.kicker = "Put aside"
         saved.big = figure(st.saved)
         saved.title = st.saved > 0 ? "\(store.inr(st.saved)) saved this month" : "Nothing saved yet"
-        saved.meta = income > 0 ? "\(st.saved * 100 / income)% of what comes in" : "Add your income in Goals & plans"
+        saved.meta = income > 0 ? "\(wholePercent(st.saved, of: income))% of what comes in" : "Add your income in Goals & plans"
         saved.p = income > 0 ? Double(st.saved) / Double(income) : 0
         saved.route = .moneyPlan
 
@@ -489,7 +489,8 @@ struct StatsHaloView: View {
         streak.p = Double(st.streak) / Double(max(1, today))
         streak.route = .addExpense
 
-        var plan = HaloStat(id: "plan", name: "Plan", core: 0xFFFFFF, mid: 0x9AA0B4, edge: 0x101116, light: false,
+        // Silver, but not white at its core: the card's white type sat on a pure white glow and washed out.
+        var plan = HaloStat(id: "plan", name: "Plan", core: 0xC2C7D6, mid: 0x7E849A, edge: 0x101116, light: false,
                             icon: "chart.pie", act: "arrow.up.right", actLabel: "Open money plans")
         if let money = store.plan {
             plan.kicker = "Your plan"

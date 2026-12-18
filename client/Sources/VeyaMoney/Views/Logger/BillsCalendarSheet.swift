@@ -28,6 +28,9 @@ struct BillsCalendarSheet: View {
         let symbol: String
         let done: Bool
         let moneyIn: Bool
+        /// Counts as spending. A card bill or a saving goes out too, but isn't spending: Bills' own "still to come"
+        /// leaves those out, so the total here says how much of it they are.
+        var spending = true
     }
 
     private var isCurrent: Bool { monthsAgo == 0 }
@@ -40,7 +43,8 @@ struct BillsCalendarSheet: View {
         let purple = ChartTone.plum
         for bill in store.bills {
             add(bill.due, DayItem(id: "b\(bill.id)", title: bill.name, detail: "Bill · \(bill.repeats)", amount: bill.amount,
-                                  color: amber, symbol: bill.category.symbol, done: isCurrent && bill.paid, moneyIn: false))
+                                  color: amber, symbol: bill.category.symbol, done: isCurrent && bill.paid, moneyIn: false,
+                                  spending: !bill.notSpending))
         }
         for emi in store.planner.emis where isCurrent || emi.monthsLeft > (emi.paidThisMonth ? 0 : 1) {
             add(emi.day, DayItem(id: "e\(emi.id)", title: "\(emi.name) EMI", detail: "EMI · \(emi.monthsLeft) left", amount: emi.amount,
@@ -49,7 +53,8 @@ struct BillsCalendarSheet: View {
         for sub in store.subscriptions {
             guard let day = sub.renews.split(separator: " ").first.flatMap({ Int($0) }) else { continue }
             add(day, DayItem(id: "s\(sub.id)", title: sub.name, detail: "Subscription", amount: store.subscriptionShare(sub),
-                             color: purple, symbol: "repeat", done: isCurrent && day <= store.today, moneyIn: false))
+                             color: purple, symbol: "repeat",
+                             done: isCurrent && day < store.today && !store.subscriptionAwaited(sub), moneyIn: false))
         }
         for entry in store.recurring where entry.enabled {
             let logged = store.txns.contains { $0.recurringID == entry.id && $0.monthsAgo == 0 }
@@ -118,7 +123,8 @@ struct BillsCalendarSheet: View {
             .animation(.snappy, value: picked)
         }
         .drawerHeight(.large)
-        .drawerBackground(Till.tile)
+        // A solid ground: `Till.tile` is white at 5%, so as a sheet's background the Bills screen showed through it.
+        .drawerBackground(Till.ground)
         .onChange(of: monthsAgo) { _, _ in picked = nil }
     }
 
@@ -210,10 +216,16 @@ struct BillsCalendarSheet: View {
             let all = byDay.values.flatMap { $0 }
             let out = all.filter { !$0.moneyIn }
             let left = out.filter { !$0.done }.reduce(0) { $0 + $1.amount }
+            let notSpending: Int = out.filter { !$0.done && !$0.spending }.reduce(0) { $0 + $1.amount }
+            // This month, only what hasn't come yet: pay that already arrived isn't "coming in".
+            let coming: Int = all.filter { $0.moneyIn && !$0.done }.reduce(0) { $0 + $1.amount }
             FormCard {
                 InfoRow(label: isCurrent ? "Still to go out" : "Going out next month", value: store.inr(left))
+                if isCurrent && notSpending > 0 {
+                    NoteRow(text: "\(store.inr(notSpending)) of that is a card bill or saving, which isn't counted as spending.")
+                }
                 RowDivider()
-                InfoRow(label: "Coming in", value: "+" + store.inr(all.filter(\.moneyIn).reduce(0) { $0 + $1.amount }), valueColor: Till.good)
+                InfoRow(label: isCurrent ? "Still to come in" : "Coming in next month", value: "+" + store.inr(coming), valueColor: Till.good)
                 RowDivider()
                 NoteRow(text: "Tap a day to see what's on it.")
             }

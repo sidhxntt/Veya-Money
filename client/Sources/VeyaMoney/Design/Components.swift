@@ -130,11 +130,13 @@ struct PrimaryButton: View {
             Button(action: action) {
                 Text(title)
                     .font(.system(size: till ? 17 : 16, weight: .semibold))
-                    .foregroundStyle(till ? Till.ground : Theme.onInk)
+                    // Disabled on a dark screen: a faint pill with grey type you can still read. Fading the whole white
+                    // button to 35% left near-black type on dark grey ("Save changes" on Edit profile all but vanished).
+                    .foregroundStyle(till ? (enabled ? Till.ground : Till.ink2) : Theme.onInk)
                     .frame(maxWidth: .infinity, minHeight: till ? 56 : 54)
-                    .background(Capsule().fill(till ? Till.ink : enabled ? Theme.ink : Theme.tabIdle))
+                    .background(Capsule().fill(till ? (enabled ? Till.ink : Color.white.opacity(0.1)) : enabled ? Theme.ink : Theme.tabIdle))
                     .overlay { if !till { Capsule().strokeBorder(Theme.outlineColor, lineWidth: Theme.outline) } }
-                    .opacity(till && !enabled ? 0.35 : 1)
+                    .overlay { if till && !enabled { Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5) } }
             }
             .buttonStyle(.plain)
             .disabled(!enabled)

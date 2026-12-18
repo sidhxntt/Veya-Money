@@ -29,7 +29,9 @@ struct LoggerHomeView: View {
                             .padding(.top, 16)
                         // The month as a line, edge to edge, with its ranges under it.
                         TillLedger(lens: lens, planLimit: planLimit)
-                            .frame(minHeight: 216, maxHeight: 398)
+                            // The floor is low enough that with both extra lines showing (To review, and the
+                            // note under safe to spend) the slider still clears the tab bar on a 6.3-inch phone.
+                            .frame(minHeight: 150, maxHeight: 398)
                             .tabLanding(2)
                             .padding(.top, 18)
                         lenses(width: width)
@@ -56,7 +58,10 @@ struct LoggerHomeView: View {
             .scrollIndicators(.hidden)
             // Scrolled content fades out under the status bar instead of running into the clock.
             .overlay(alignment: .top) {
-                LinearGradient(stops: [.init(color: Till.ground, location: 0), .init(color: Till.ground.opacity(0.85), location: 0.6),
+                // Solid all the way down the status bar, then a short fade: at 85% the rows still showed through
+                // the clock.
+                let solid: Double = Double(geo.safeAreaInsets.top) / Double(geo.safeAreaInsets.top + 14)
+                LinearGradient(stops: [.init(color: Till.ground, location: 0), .init(color: Till.ground, location: solid),
                                        .init(color: Till.ground.opacity(0), location: 1)],
                                startPoint: .top, endPoint: .bottom)
                     .frame(height: geo.safeAreaInsets.top + 14)
@@ -220,7 +225,9 @@ struct LoggerHomeView: View {
                 Button {
                     store.push(.review)
                 } label: {
-                    Text("Not yet counted: \(store.inr(waiting.amount)) in To review (\(waiting.count))")
+                    // No count here: To review can also hold money in and other months' rows, which this amount
+                    // leaves out, so a count beside it never matched the "4 new" on the tile below.
+                    Text("Not in this total yet: \(store.inr(waiting.amount)) waiting in To review")
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(Till.ink2)
@@ -253,14 +260,15 @@ struct LoggerHomeView: View {
         let change: Int? = weekBefore > 0 ? Int((Double(week - weekBefore) / Double(weekBefore) * 100).rounded()) : nil
         let repeatTotal = repeats.reduce(0) { $0 + $1.share }
         return HStack(spacing: 8) {
-            TillLensTile(title: "This week", mark: .none, value: store.inr(week), amount: Double(week),
-                         detail: change.map { $0 == 0 ? "Same as last" : $0 < 0 ? "↓ \(-$0)% vs last" : "↑ \($0)% vs last" } ?? "Last 7 days",
+            // "Last 7 days", as the screen it opens is called: it's the seven days up to today, not the calendar week.
+            TillLensTile(title: "Last 7 days", mark: .none, value: store.inr(week), amount: Double(week),
+                         detail: change.map { $0 == 0 ? "Same as before" : $0 < 0 ? "↓ \(-$0)% vs before" : "↑ \($0)% vs before" } ?? "Your share",
                          detailColor: change.map { $0 <= 0 ? Till.good : Till.bad } ?? Till.ink2,
                          selected: lens == .all, outlined: true, width: unit * 1.14) {
                 // Already showing everything: open the week.
                 if lens == .all { store.push(.weeklySummary) } else { pick(.all) }
             }
-            .accessibilityHint(lens == .all ? "Opens this week" : "Shows every payment")
+            .accessibilityHint(lens == .all ? "Opens the last 7 days" : "Shows every payment")
             TillLensTile(title: "Money in", mark: .arrowIn, value: store.inr(cameIn), amount: Double(cameIn),
                          detail: incoming.isEmpty ? "None this week" : "Last 7 days",
                          selected: lens == .moneyIn, width: unit * 1.1) { pick(.moneyIn) }
@@ -278,7 +286,7 @@ struct LoggerHomeView: View {
         let hasPlan = planLimit > 0
         let today = store.spendByDay(monthsAgo: 0)[store.today] ?? 0
         let amount = hasPlan ? store.safePerDay : today
-        let next = store.billsOwed.filter { $0.due >= store.today }.min { $0.due < $1.due }
+        let next = dueCorner
         return VStack(spacing: 14) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -292,14 +300,17 @@ struct LoggerHomeView: View {
                     store.push(.bills)
                 } label: {
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text(next.map { "\($0.name) · \(store.inr($0.amount))" } ?? "No bills due")
+                        Text(next?.title ?? "No bills due")
                             .font(.system(size: 13.5, weight: .semibold))
                             .tracking(-0.07)
                             .foregroundStyle(Till.ink)
+                            .multilineTextAlignment(.trailing)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(next.map { dueLabel($0.due) } ?? "Rest of \(store.monthName)")
+                        Text(next?.detail ?? "Rest of \(store.monthName)")
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Till.ink2)
+                            .foregroundStyle(next?.overdue == true ? Till.bad : Till.ink2)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .contentShape(Rectangle())
                 }
@@ -329,14 +340,65 @@ struct LoggerHomeView: View {
         day == store.today ? "Due today" : day == store.today + 1 ? "Due tomorrow" : "Due \(day) \(store.monthShort)"
     }
 
+    /// The corner beside safe to spend: anything overdue comes first (a bill or an EMI, counted as spending or
+    /// not), then whichever bill or EMI is due soonest. It used to look at bills ahead only, so an EMI due sooner
+    /// and every overdue bill went unsaid on Home.
+    private var dueCorner: (title: String, detail: String, overdue: Bool)? {
+        struct Due {
+            let name: String
+            let amount: Int
+            let day: Int
+            /// "14 Dec", or the month it was first due for a one-off left over from an earlier month.
+            let when: String
+            let overdue: Bool
+        }
+        var items: [Due] = []
+        for bill in store.billsOwed {
+            let earlier: Int? = bill.every == .once ? bill.startMonth.flatMap { $0 < store.monthIndex ? $0 : nil } : nil
+            let when: String = earlier.map { "\(bill.due) \(store.monthLabel($0))" } ?? "\(bill.due) \(store.monthShort)"
+            items.append(Due(name: bill.name, amount: bill.amount, day: bill.due, when: when, overdue: store.isOverdue(bill)))
+        }
+        for emi in store.planner.emis where emi.isOwed {
+            items.append(Due(name: "\(emi.name) EMI", amount: emi.amount, day: emi.day, when: "\(emi.day) \(store.monthShort)",
+                             overdue: emi.isOverdue(today: store.today)))
+        }
+        let late: [Due] = items.filter { $0.overdue }
+        if late.count == 1, let one = late.first {
+            return ("\(one.name) · \(store.inr(one.amount))", "Overdue since \(one.when)", true)
+        }
+        if let oldest = late.min(by: { $0.day < $1.day }) {
+            let total: Int = late.reduce(0) { $0 + $1.amount }
+            return ("\(late.count) overdue · \(store.inr(total))", "Oldest was due \(oldest.when)", true)
+        }
+        guard let soonest = items.filter({ !$0.overdue && $0.day >= store.today }).min(by: { $0.day < $1.day }) else { return nil }
+        return ("\(soonest.name) · \(store.inr(soonest.amount))", dueLabel(soonest.day), false)
+    }
+
     // MARK: Below the chart
 
     private func below(filter: Binding<LoggerFilter>) -> some View {
-        let reviewCount = store.reviewTxns.count
+        let reviewCount = store.reviewCount
         let week = store.billsOwed.filter { $0.due >= store.today && $0.due <= store.today + 6 }
         let emis = store.planner.emis.filter { !$0.paidThisMonth && $0.day >= store.today && $0.day <= store.today + 6 }
         let billsDue = week.reduce(0) { $0 + $1.amount } + emis.reduce(0) { $0 + $1.amount }
         let nextDue = (week.map(\.due) + emis.map(\.day)).min()
+        // Anything whose day has gone by unpaid is said on the tile too: "this week" only looks ahead.
+        let overdue: Int = store.billsOwed.filter { store.isOverdue($0) }.count
+            + store.planner.emis.filter { $0.isOverdue(today: store.today) }.count
+        let nextDay: String? = nextDue.map { "\($0) \(store.monthShort)" }
+        let billsValue: String
+        let billsDetail: String
+        if billsDue > 0 {
+            billsValue = store.inr(billsDue)
+            if overdue > 0 {
+                billsDetail = "\(overdue) overdue · next \(nextDay ?? "this week")"
+            } else {
+                billsDetail = nextDay.map { "Next on \($0)" } ?? "Due this week"
+            }
+        } else {
+            billsValue = overdue > 0 ? "\(overdue) overdue" : "All paid"
+            billsDetail = overdue > 0 ? "Nothing else due this week" : "Nothing due this week"
+        }
         let past = store.pastLoggedMonths.count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -345,9 +407,8 @@ struct LoggerHomeView: View {
                              dot: reviewCount > 0, cover: 1) { // Ember
                     store.push(.review)
                 }
-                TillInfoTile(symbol: "doc.text.fill", title: "Bills this week", value: billsDue > 0 ? store.inr(billsDue) : "All paid",
-                             amount: Double(billsDue),
-                             detail: billsDue > 0 ? (nextDue.map { "Next on \($0) \(store.monthShort)" } ?? "Due this week") : "Nothing due this week",
+                TillInfoTile(symbol: "doc.text.fill", title: "Bills this week", value: billsValue,
+                             amount: Double(billsDue), detail: billsDetail,
                              cover: 3) { // Meadow
                     store.push(.bills)
                 }
@@ -442,10 +503,11 @@ struct LoggerHomeView: View {
     }
 
     private var groupsDetail: String {
-        let owed = store.totalOwedToMe, owe = store.totalIOwe
-        if owed > 0 { return "You're owed \(store.inr(owed))" }
-        if owe > 0 { return "You owe \(store.inr(owe))" }
-        return "All settled up"
+        // The same figure and words as the Groups tab opens on: what you're owed less what you owe.
+        let net = store.groupsNet
+        if net > 0 { return "You're owed \(store.inr(net)) overall" }
+        if net < 0 { return "You owe \(store.inr(-net)) overall" }
+        return store.totalOwedToMe > 0 ? "All square overall" : "All settled up"
     }
 
     @ViewBuilder

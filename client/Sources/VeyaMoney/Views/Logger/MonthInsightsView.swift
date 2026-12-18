@@ -275,8 +275,14 @@ struct MonthInsightsView: View {
             if usualByNow > 0 {
                 let change = Int((Double(spent - usualByNow) / Double(usualByNow) * 100).rounded())
                 if change >= 10 {
+                    // The estimate is the pace plus the bills still to come, so it says so: on its own "at this pace"
+                    // read as a straight line, which comes out lower.
+                    let stillDue: Int = isCurrent ? store.fixedStillDue : 0
+                    let ends: String = stillDue > 0
+                        ? "At this pace, with \(store.inr(stillDue)) of bills still to come, the month ends near \(store.inr(projected))."
+                        : "At this pace the month ends near \(store.inr(projected))."
                     out.append(("speedometer", isCurrent
-                        ? "You're spending \(change)% faster than usual. At this pace the month ends near \(store.inr(projected))."
+                        ? "You're spending \(change)% faster than usual. " + ends
                         : "You spent \(change)% more than a usual month."))
                 } else if change <= -10 {
                     out.append(("leaf.fill", isCurrent
@@ -314,12 +320,12 @@ struct MonthInsightsView: View {
         }
         let shared = rows.filter { $0.groupID != nil }.reduce(0) { $0 + $1.share }
         if spent > 0, shared * 100 / spent >= 30 {
-            out.append(("person.2.fill", "\(shared * 100 / spent)% of your spending is your share of group bills."))
+            out.append(("person.2.fill", "\(wholePercent(shared, of: spent))% of your spending is your share of group bills."))
         }
         // How much of the month is fixed.
         let fixed = store.fixedSpend(monthsAgo: monthsAgo)
         if spent > 0, fixed > 0 {
-            let share = fixed * 100 / spent
+            let share = wholePercent(fixed, of: spent)
             out.append(("lock.fill", "\(share)% of \(isCurrent ? "this month's" : "the month's") spending is fixed costs like rent, bills and EMIs (\(store.inr(fixed)))."))
         }
         return out.prefix(4).map { (symbol: $0.0, text: $0.1) }
@@ -449,10 +455,15 @@ struct MonthInsightsView: View {
                 ForEach(Array(budgets.enumerated()), id: \.offset) { index, item in
                     let spent = spend[item.key] ?? 0
                     let projected = isCurrent ? store.projectedSpend(item.key) : spent
+                    // What's still due in this category (a bill, an EMI) is in the estimate: say it, or "heading over"
+                    // on a budget that's half used looks wrong.
+                    let stillDue: Int = isCurrent ? store.upcomingFixed.filter { $0.category == item.key }.reduce(0) { $0 + $1.amount } : 0
+                    let heading: String = "Heading \(store.inr(projected - item.value)) over"
+                        + (stillDue > 0 ? " · \(store.inr(stillDue)) still due" : "")
                     let status: (String, Color) = spent > item.value
                         ? ("Over by \(store.inr(spent - item.value))", ChartTone.overText)
                         : projected > item.value
-                            ? ("Heading \(store.inr(projected - item.value)) over", Color(hex: 0xFFB547))
+                            ? (heading, Color(hex: 0xFFB547))
                             : ("On track · \(store.inr(item.value - spent)) left", Till.good)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -463,6 +474,7 @@ struct MonthInsightsView: View {
                         BudgetMeter(used: Double(spent) / Double(item.value), fairShare: fraction, color: ChartTone.of(item.key))
                             .frame(height: 14)
                         Text(status.0).font(.system(size: 12, weight: .bold)).foregroundStyle(status.1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 12)
                     .accessibilityElement(children: .combine)
@@ -552,7 +564,7 @@ struct MonthInsightsView: View {
                 if moneyIn > 0 {
                     RowDivider()
                     let kept = max(0, moneyIn - spent)
-                    NoteRow(text: "You've kept \(store.inr(kept)) of \(store.inr(moneyIn))\(isCurrent ? " so far" : "") — \(kept * 100 / moneyIn)% of what came in.")
+                    NoteRow(text: "You've kept \(store.inr(kept)) of \(store.inr(moneyIn))\(isCurrent ? " so far" : "") — \(wholePercent(kept, of: moneyIn))% of what came in.")
                 }
             }
         }
@@ -570,8 +582,14 @@ struct MonthInsightsView: View {
                         CategoryIcon(category: item.category, size: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
-                            Text("\(item.kind) · \(item.day == store.today ? "today" : "\(item.day) \(store.monthShort)")")
-                                .font(.system(size: 12)).foregroundStyle(Till.ink2)
+                            // Its day has gone by unpaid: said, not listed as if it were still ahead.
+                            let date: String = "\(item.day) \(store.monthShort)"
+                            let when: String = !item.overdue ? "\(item.kind) · " + (item.day == store.today ? "today" : date)
+                                : item.kind == "Subscription" ? "Subscription · due \(date), not seen yet"
+                                : "\(item.kind) · overdue, was due \(date)"
+                            Text(when)
+                                .font(.system(size: 12)).foregroundStyle(item.overdue ? Till.bad : Till.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
                         Text(store.inr(item.amount)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink)
@@ -624,6 +642,15 @@ struct MonthInsightsView: View {
                 DialDonut(title: "Fixed and day-to-day",
                           slices: slices.isEmpty ? [DialDonut.Slice(label: "Nothing yet", value: 1, color: ChartTone.blue)] : slices,
                           money: { store.inr($0) })
+                // The ring's total isn't the month's spending when something is still due: say what it adds up.
+                if due > 0 {
+                    Text("The ring is \(store.inr(fixed + flexible)) spent so far and \(store.inr(due)) still due: \(store.inr(fixed + flexible + due)) in all.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Till.ink2)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text("Day-to-day \(store.inr(perDay)) a day" + (usualPerDay.map { ", usually \(store.inr($0))" } ?? "")
                      + (usualFixed.map { " · fixed usually \(store.inr($0))" } ?? ""))
                     .font(.system(size: 12, weight: .medium))
@@ -798,7 +825,10 @@ struct MonthInsightsView: View {
         let due = isCurrent ? store.fixedStillDue : 0
         let take: String
         if kept - due >= fifth {
-            take = isCurrent ? "That leaves more than a fifth even after what\u{2019}s still due. Give it a job before it gets spent." : "That was more than a fifth kept."
+            // Say how much, not "more than a fifth": at 57% left that undersold it.
+            let left: Int = wholePercent(kept - due, of: moneyIn)
+            take = isCurrent ? "That leaves \(left)% of what came in, even after what\u{2019}s still due. Give it a job before it gets spent."
+                : "You kept \(left)% of what came in."
         } else {
             take = "Keeping a fifth would be \(store.inr(fifth)). You\(isCurrent ? "\u{2019}re" : " were") \(store.inr(fifth - (kept - due))) away from that\(due > 0 ? " after what\u{2019}s still due" : "")."
         }

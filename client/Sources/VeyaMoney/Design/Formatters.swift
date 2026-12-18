@@ -33,3 +33,18 @@ enum Formatters {
         return formatter
     }
 }
+
+// MARK: - Rounding
+
+/// A share as a whole percent, rounded to the nearest: 15.9% reads 16%, not 15%. Cutting it off instead made the
+/// same two amounts read 72% on one screen and 71% on the next.
+func wholePercent(_ part: Int, of whole: Int) -> Int {
+    guard whole != 0 else { return 0 }
+    return Int((Double(part) * 100 / Double(whole)).rounded())
+}
+
+/// A whole-rupee average or a-day figure, rounded to the nearest instead of cut off.
+func roundedShare(_ total: Int, over count: Int) -> Int {
+    guard count != 0 else { return 0 }
+    return Int((Double(total) / Double(count)).rounded())
+}

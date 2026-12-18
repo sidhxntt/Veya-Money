@@ -101,7 +101,7 @@ struct BillsView: View {
                         ForEach(store.subscriptions) { sub in
                             let group = sub.groupID.flatMap { store.groups[$0] }
                             let via = sub.billedVia.map { $0 == "apple" ? " · through Apple" : " · through Google" } ?? ""
-                            let subtitle = missed.contains(sub.id) ? "No payment since it was due on the \(sub.renews). Cancelled?"
+                            let subtitle = missed.contains(sub.id) ? "No payment since it was due on \(sub.renews). Cancelled?"
                                 : group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? store.subscriptionLine(sub) + via
                             PlanRow(initial: String(sub.name.prefix(1)), swatch: Theme.subSwatch, title: sub.name,
                                     subtitle: subtitle,
@@ -129,9 +129,12 @@ struct BillsView: View {
                             let isLent = item.direction == .lent
                             let button: (String, SmallButtonStyle) = item.done ? ("Settled", SmallButtonStyle.done)
                                 : isLent ? (item.reminded ? "Mark received" : "Remind", SmallButtonStyle.dark) : ("Mark paid", SmallButtonStyle.dark)
+                            // A due date in the note that has gone by is said, as it is for a bill.
+                            let line = store.lentLine(item)
                             PlanRow(initial: String(item.name.prefix(1)), swatch: isLent ? Theme.settledSwatch : Theme.owedSwatch,
                                     title: isLent ? "\(item.name) owes you" : "You owe \(item.name)",
-                                    subtitle: item.done ? "Settled" : item.note, subtitleColor: item.done ? Till.good : Till.ink2,
+                                    subtitle: item.done ? "Settled" : line.text,
+                                    subtitleColor: item.done ? Till.good : line.overdue ? Till.bad : Till.ink2,
                                     amount: store.inr(item.amount), button: button, open: nil, act: {
                                         if !item.done { store.lentAction(item.id) }
                                     })
@@ -174,7 +177,7 @@ struct BillsView: View {
         let total = bills + emis + subs
         guard total > 0 else { return nil }
         let income = store.monthlyIncome
-        let take = income > 0 ? "All of this takes \(total * 100 / income)% of what you earn in a month."
+        let take = income > 0 ? "All of this takes \(wholePercent(total, of: income))% of what you earn in a month."
             : "All of this comes to \(store.inr(total)) a month."
         var dues: [String] = []
         for bill in store.bills { dues.append("\(bill.name) \(store.inrShown(bill.amount)) due \(bill.due)\(bill.paid ? " (paid)" : "")") }
@@ -207,7 +210,7 @@ struct BillsView: View {
                     .foregroundStyle(Till.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                Text("\(week.count + emisThisWeek.count) payment\(week.count + emisThisWeek.count == 1 ? "" : "s") · \(store.inr(store.stillDue)) still to come this month")
+                Text("\(week.count + emisThisWeek.count) payment\(week.count + emisThisWeek.count == 1 ? "" : "s") · \(store.inr(store.stillDue)) of spending still to come this month")
                     .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Till.ink2)
                     .fixedSize(horizontal: false, vertical: true)

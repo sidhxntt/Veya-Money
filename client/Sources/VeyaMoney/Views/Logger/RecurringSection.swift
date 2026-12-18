@@ -166,7 +166,7 @@ private struct SuggestionRow: View {
                 CategoryIcon(category: suggestion.category, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(suggestion.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Till.ink).fixedSize(horizontal: false, vertical: true)
-                    Text("About \(store.inr(suggestion.amount)) around the \(suggestion.day) · seen in \(suggestion.months) months")
+                    Text("About \(store.inr(suggestion.amount)) around the \(Planner.ordinalDay(suggestion.day)) · seen in \(suggestion.months) months")
                         .font(.system(size: 12)).foregroundStyle(Till.ink2)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
