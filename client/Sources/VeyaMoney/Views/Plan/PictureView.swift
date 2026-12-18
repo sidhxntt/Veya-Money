@@ -1,39 +1,67 @@
 import SwiftUI
 
-/// Your financial picture on one screen (`docs/edge-cases.md`, section V): what comes in, goes out and is kept,
-/// what you have and what you owe, and net worth. Each figure says whether it's known, estimated or something you
+/// The four parts of the financial picture, picked from the bar under its title.
+private enum PictureTab: Hashable {
+    /// Net worth and what only you can say.
+    case overview
+    /// What comes in, goes out and is kept each month.
+    case monthly
+    case have
+    case owe
+}
+
+/// Your financial picture (`docs/edge-cases.md`, section V), in four parts under its own bar: an overview with net
+/// worth, what comes in, goes out and is kept each month, what you have, and what you owe. Each figure says whether it's known, estimated or something you
 /// said, and since when; tap one to put your own figure in its place. Both plans read from it.
 struct PictureView: View {
     @Environment(AppStore.self) private var store
     /// Shows the introduction again (what the picture is, how it's built and used, and what's an estimate).
     var onAbout: (() -> Void)? = nil
+    @State private var tab: PictureTab = .overview
 
     var body: some View {
         let p = store.picture
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                hero(p)
-                asks(p)
-                comingIn(p)
-                goingOut(p)
-                kept(p)
-                have(p)
-                owe(p)
-                if p.premiumsSeen || p.goalsTarget > 0 { more(p) }
-                Text("Worked out again each time from what Veya Money has logged, so it moves with you. SMS show only part of the picture: balances go stale and some payments send none, so estimates are marked. What you hold stays yours: it's kept with your account and never shared. A guide, not financial advice.")
-                    .font(Knead.font(11))
-                    .foregroundStyle(Theme.subtle)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                if let onAbout {
-                    SmallButton(title: "How this picture works", style: .outline, height: 36, action: onAbout)
+        VStack(spacing: 0) {
+            // The screen's own bar, pinned under the title: there's a lot here, so it's split four ways.
+            SegmentedPills(options: [(PictureTab.overview, "Overview"), (PictureTab.monthly, "Monthly"),
+                                     (PictureTab.have, "You have"), (PictureTab.owe, "You owe")],
+                           selection: $tab, height: 40, fontSize: 14)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    switch tab {
+                    case .overview:
+                        hero(p)
+                        asks(p)
+                        if p.premiumsSeen || p.goalsTarget > 0 { more(p) }
+                    case .monthly:
+                        comingIn(p)
+                        goingOut(p)
+                        kept(p)
+                    case .have:
+                        have(p)
+                    case .owe:
+                        owe(p)
+                    }
+                    Text("Worked out again each time from what Veya Money has logged, so it moves with you. SMS show only part of the picture: balances go stale and some payments send none, so estimates are marked. What you hold stays yours: it's kept with your account and never shared. A guide, not financial advice.")
+                        .font(Knead.font(11))
+                        .foregroundStyle(Theme.subtle)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
+                    if tab == .overview, let onAbout {
+                        SmallButton(title: "How this picture works", style: .outline, height: 36, action: onAbout)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 60)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 60)
+            // Each part starts at its top.
+            .id(tab)
         }
         .kneadScreen("Your money")
     }
