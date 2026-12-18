@@ -224,7 +224,6 @@ struct RouteView: View {
         case .stats: StatsHaloView()
         case .veyaMoneyAI: VeyaMoneyAIView()
         case .askWren(let topic): VeyaMoneyAIView(topic: topic)
-        case .magazine: MagazineView()
         case .moneyPlan: MoneyPlanSetupView()
         }
     }

@@ -105,10 +105,8 @@ enum Route: Hashable, Sendable {
     /// Your stats, from the Profile screen.
     case stats
     case veyaMoneyAI
-    /// Wren, already asking about one insight or a magazine story.
+    /// Wren, already asking about one insight.
     case askWren(WrenTopic)
-    /// The weekly money magazine.
-    case magazine
     case moneyPlan
 }
 

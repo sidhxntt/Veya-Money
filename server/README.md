@@ -67,7 +67,6 @@ Other commands are listed by `make help`: `make test`, `make migration name=…`
 - **worker** runs BullMQ jobs:
   - `push` sends through APNs. Without APNs keys it only logs the push.
   - `reminders` runs daily at 09:00 IST and pushes for unpaid bills and EMIs due today or in 3 days.
-  - `magazine` runs hourly and writes the week's issue of the money magazine once (`src/services/magazine.ts`): the first run of the week that gets through does, later ones find it there, and a week gets at most 4 attempts.
   - `cleanup` runs daily at 03:30 IST. It deletes `Idempotency-Key` replies after 24 hours, expired sessions, and invites a week after they expire.
 - **postgres**, **redis**, **storage** (RustFS, a local S3; plus **storage-init**, which makes the `veyamoney-receipts` bucket).
 
@@ -157,11 +156,8 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `POST /v1/uploads` `{contentType, size}` → `{key, size, uploadUrl, method, headers, expiresIn}`. PUT the file to `uploadUrl` and save `key` on the expense.
   - `size` is the file's exact size in bytes, 1 byte to 10 MB. It's signed into the URL, so storage refuses a file of any other size.
 - `GET /v1/uploads/url?key=`: a 1-hour link to view a receipt. Works for your own receipts or ones in your groups.
-- `GET /v1/magazine` → `{status: "ready"|"none"|"off", issue}`: the newest weekly issue, the same for everyone. Only reads; the worker writes.
-  - Written by `AI_MODEL` with Anthropic's web search tool, limited to the sites in `DOMAINS`. Web search must be allowed for the organisation in the Claude Console, and is billed per search on top of tokens.
-  - A story is kept only if it cites a page the searches returned, is about India, and doesn't tell people what to buy. Fewer than three left: no issue, last week's stays.
-- `POST /v1/ai/chat` `{messages, context?, about?, story?}` → `{reply, actions}`.
-  - `about` `{title, facts}`: the card in the app the question is about and its figures. `story` `"<week>:<position>"`: a magazine story, read from the server's own copy.
+- `POST /v1/ai/chat` `{messages, context?, about?}` → `{reply, actions}`.
+  - `about` `{title, facts}`: the card in the app the question is about and its figures.
   - Through Anthropic's SDK (two automatic retries): effort `low` (short chat answers), `max_tokens` 2,000, and Anthropic's default fallback model (`fallbacks: "default"`) when the model declines; a declined question gets a plain reply.
   - `actions` are screens Claude offers a button for (`openGoals`, `openInvest`, …).
   - `POST /v1/ai/chat/stream` is the same but streamed: `event: text` many times, then `event: done` with the actions.
@@ -201,7 +197,6 @@ Sync cursors use Postgres sequences. A write that commits slightly after a later
 - who can edit and remove members, receipts on expenses
 - settling up and leaving, account deletion
 - uploads, reminders and Wren's daily cap
-- the weekly magazine: what's kept, one issue a week, and Wren on a story
 - daily cleanup, receipts removed on account deletion, group ownership hand-over
 
 To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localhost:5432/veyamoney_test npm test`
@@ -216,13 +211,13 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
   `HEALTHCHECK` on it; run the worker from the same image with the health check off.
 - **Timeouts**: requests 90 s, headers 20 s, keep-alive 65 s (longer than a load balancer's usual 60 s).
 - **App config** (`GET /v1/app/config`, no sign-in): `MIN_APP_VERSION` makes older apps show "Update Veya Money"
-  (with `APP_STORE_URL` as the button); `FEATURE_WREN`, `FEATURE_INVITES` and `FEATURE_MAGAZINE` switch those off in the app and here.
+  (with `APP_STORE_URL` as the button); `FEATURE_WREN` and `FEATURE_INVITES` switch those off in the app and here.
   `PARSER_WORDS` changes the bank SMS reader's word lists without a release (see `.env.example`; raise its version each time).
 - **Unread SMS** (`POST /v1/captures/unread`): the app counts bank SMS it couldn't read, by bank and reason, never the
   text, amounts or names (`veyamoney_sms_unread_total`, alert "Bank SMS going unread").
 - **No SMS is sent in.** `POST /v1/captures/report`, from app versions that offered it, answers 410 and reads nothing.
 - **Admin** (needs `ADMIN_TOKEN`, as `Authorization: Bearer …`; every call is logged):
-  - `GET /admin/jobs?queue=push|reminders|cleanup|magazine&state=failed` lists background jobs, `POST /admin/jobs/:queue/:id/retry` runs one again.
+  - `GET /admin/jobs?queue=push|reminders|cleanup&state=failed` lists background jobs, `POST /admin/jobs/:queue/:id/retry` runs one again.
   - `GET /admin/users/:id`: one account at a glance (sign-ins, sessions, devices, synced records, groups and balances).
 - **CI**: `.github/workflows/ci.yml` runs the typecheck, the tests (as `make test` does) and `npm audit` on every push,
   and builds the website. Dependabot (`.github/dependabot.yml`) opens weekly update pull requests.

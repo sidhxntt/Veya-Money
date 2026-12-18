@@ -129,8 +129,6 @@ const schema = z.object({
   /** Switches to turn a feature off without an App Store release. */
   FEATURE_WREN: bool.default(true),
   FEATURE_INVITES: bool.default(true),
-  /** The weekly money magazine. On, the worker writes one issue a week with web search (it needs ANTHROPIC_API_KEY). */
-  FEATURE_MAGAZINE: bool.default(true),
   /**
    * Same-day fixes for the app's Shortcuts setup guides (Settings › Auto-logging) when an iOS update changes
    * Shortcuts. JSON keyed by guide (smsRs, smsINR, smsAccount, email, screenshot), each with any of: `link`, a

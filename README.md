@@ -36,7 +36,6 @@
 | **Group insights** | Who paid, who owes whom, where the money went, and a shareable trip wrap |
 | **Settle up** | Pay through your UPI app (GPay, PhonePe, Paytm, BHIM) or show your QR. The app never moves money itself |
 | **Wren** | Answers about your own spending, on the phone first, with harder questions sent to Claude through the backend. A line from Wren sits on every insight, and a tap asks about that card |
-| **The Money Edit** | A weekly magazine on how Indians spend, save and invest, written on the backend from trusted Indian sources, every story with its link |
 | **Shortcuts and widgets** | Siri and Shortcuts actions to log a bank alert or an expense, and home and lock screen widgets for a quick log |
 
 ## How it's built

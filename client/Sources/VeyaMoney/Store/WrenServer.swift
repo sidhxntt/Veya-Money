@@ -16,9 +16,7 @@ extension AppStore {
         while messages.first?["role"] == "assistant" { messages.removeFirst() }
         messages.append(["role": "user", "content": question])
         var body: [String: Any] = ["messages": messages, "context": wrenContext]
-        if let story = topic?.story {
-            body["story"] = story
-        } else if let topic {
+        if let topic {
             body["about"] = ["title": String(topic.title.prefix(200)), "facts": String(topic.facts.prefix(4000))]
         }
         // What's asked and answered is never logged: only that it went, how long it took, and how it ended.

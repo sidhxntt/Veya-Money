@@ -80,7 +80,7 @@ final class WrenModel {
     /// Goes up when a card lands in the tray, so the badge pops.
     private(set) var bump = 0
     var reduced = false
-    /// The insight or magazine story it's being asked about, pinned until you take it off or start a new chat.
+    /// The insight it's being asked about, pinned until you take it off or start a new chat.
     var topic: WrenTopic?
 
     @ObservationIgnored let drop = WrenDrop()

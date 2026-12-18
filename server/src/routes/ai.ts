@@ -9,7 +9,6 @@ import { body } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
 import { aiLimiter } from '../middleware/rateLimit.js';
 import { wrenRequests, wrenTokens } from '../lib/metrics.js';
-import { storyText } from '../services/magazine.js';
 
 export const aiRouter = Router();
 
@@ -57,8 +56,6 @@ const chatInput = z.object({
   context: z.record(z.string(), z.unknown()).optional(),
   /** The card in the app the question is about ("Pace in December") and the figures on it. */
   about: z.object({ title: z.string().min(1).max(200), facts: z.string().max(4000) }).optional(),
-  /** A magazine story it is about, "<week>:<position>": read from the server's own copy. */
-  story: z.string().max(20).optional(),
 });
 
 /** Today's date in India, YYYY-MM-DD: the day Wren's cap counts against. */
@@ -103,12 +100,10 @@ async function prepare(userId: string, input: z.infer<typeof chatInput>) {
   if (!config.FEATURE_WREN) throw unavailable('Wren is taking a short break');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
   if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
-  const article = input.story ? await storyText(input.story) : null;
   const system = [
     SYSTEM,
     input.context && `The user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}`,
     input.about && `They are asking from this card in the app, so answer about it first. ${input.about.title}:\n${input.about.facts}`,
-    article && `They are asking about this story from the app's weekly magazine. Answer from it, and say so when something isn't in it:\n${article}`,
   ].filter(Boolean).join('\n\n');
   const fallback = FALLBACK_MODELS.has(config.AI_MODEL);
   return {

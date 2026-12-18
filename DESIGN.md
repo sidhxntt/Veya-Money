@@ -338,10 +338,6 @@ Sounds through `Blip`: 520→880 when you hold and it starts listening, 300→22
 
 Every insight card ends with a row: `WrenMark` (the drop, 26pt and still), one line at 13.5 medium, "Ask Wren" at 12 semibold in `Till.ink2`, and the arrow. `FormCard(title:wren:)` puts it inside the card after a divider; `AskWrenCard` gives it a tile for a pair of cards or a whole section. The line says something the card doesn't (what to do, what a number means), never repeats it, and never names a product to buy. One per card, one per section in group insights.
 
-## The Money Edit (`Views/Magazine/MagazineView.swift`)
-
-The weekly magazine, in Ember: black, `Ember.tile` cards, the system face. Pages swipe: the cover, a page a story, the sources. `MagazineArt` is the only colour: the story's kind as Ember's glow from the top right under the grain (spending `Ember.toneColor`, saving and investing `#1FA971`, a fact `#D9822B`), darkened at the bottom where the headline sits. "For you" lines are `Ember.accent`.
-
 ## Shared components (`Design/Components.swift`)
 
 Each shared piece reads `\.till` and `\.ember` and draws in the world it's in. Without either flag it draws the light sticker look.

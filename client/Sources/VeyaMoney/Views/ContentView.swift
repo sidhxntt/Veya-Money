@@ -49,7 +49,9 @@ struct ContentView: View {
             // Captures an automation counted but couldn't send before it finished, and the "gone quiet" nudges.
             await CaptureLog.shared.flush()
             await CaptureLog.shared.reconcileNudges(AppStore.shared.settings)
-            await MoneyMagazine.shared.refresh()
+            // The weekly magazine is gone: forget the issue an earlier version kept on this iPhone.
+            UserDefaults.standard.removeObject(forKey: "magazine.issue")
+            UserDefaults.standard.removeObject(forKey: "magazine.readWeek")
         }
     }
 }

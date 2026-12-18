@@ -5,7 +5,7 @@ import SwiftUI
 /// out, and the answer settles into a card you can keep (the tray) or act on. On the app's black. See
 /// WrenKit.swift for the drop and the request's timing.
 struct VeyaMoneyAIView: View {
-    /// Opened from an insight or a magazine story: it asks about that straight away.
+    /// Opened from an insight: it asks about that straight away.
     var topic: WrenTopic? = nil
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduced
