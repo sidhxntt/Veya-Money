@@ -590,18 +590,22 @@ private struct AlmanacListRow<Leading: View, Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             leading()
+            // Nothing is cut short: a long name or line wraps, and the row grows to hold it.
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Almanac.font(17, .semibold))
                     .tracking(-0.17)
                     .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(detail)
                     .font(Almanac.font(13, .medium))
                     .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .lineLimit(1)
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The button keeps its size; the words take what's left.
             trailing()
+                .fixedSize()
         }
         .padding(.vertical, 12)
         .frame(minHeight: 62)
