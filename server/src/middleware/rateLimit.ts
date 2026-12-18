@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { rateLimit, type Store } from 'express-rate-limit';
+import type { Request } from 'express';
+import { ipKeyGenerator, rateLimit, type Store } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { isTest } from '../config.js';
 import { redis } from '../lib/queue.js';
@@ -8,6 +9,10 @@ import { redis } from '../lib/queue.js';
 const store = (name: string): Store | undefined => redis
   ? new RedisStore({ prefix: `rl:${name}:`, sendCommand: (command: string, ...args: string[]) => redis!.call(command, ...args) as Promise<RedisReply> })
   : undefined;
+
+/** The caller's address as a key; an IPv6 one by its /56 block, so a phone can't dodge a limit by changing its address
+ *  within its own block (as the default key does). */
+const byAddress = (req: Request) => (req.ip ? ipKeyGenerator(req.ip) : 'anon');
 
 const common = { standardHeaders: 'draft-7' as const, legacyHeaders: false, skip: () => isTest };
 
@@ -34,7 +39,7 @@ export const refreshLimiter = rateLimit({
     const token = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
     return typeof token === 'string' && token.length >= 20
       ? createHash('sha256').update(token).digest('hex').slice(0, 32)
-      : req.ip ?? 'anon';
+      : byAddress(req);
   },
   message: { error: { code: 'rate_limited', message: 'Too many tries, try again in a few minutes' } },
 });
@@ -54,7 +59,7 @@ export const aiLimiter = rateLimit({
   windowMs: 60 * 60_000,
   limit: 60,
   store: store('ai'),
-  keyGenerator: (req) => req.userId ?? req.ip ?? 'anon',
+  keyGenerator: (req) => req.userId ?? byAddress(req),
   message: { error: { code: 'rate_limited', message: 'Wren needs a break, try again in a bit' } },
 });
 
@@ -64,7 +69,7 @@ export const captureLimiter = rateLimit({
   windowMs: 60 * 60_000,
   limit: 60,
   store: store('captures'),
-  keyGenerator: (req) => req.userId ?? req.ip ?? 'anon',
+  keyGenerator: (req) => req.userId ?? byAddress(req),
   message: { error: { code: 'rate_limited', message: 'Too many, try again later' } },
 });
 
@@ -89,6 +94,6 @@ export const inviteLimiter = rateLimit({
   windowMs: 15 * 60_000,
   limit: 30,
   store: store('invite'),
-  keyGenerator: (req) => req.userId ?? req.ip ?? 'anon',
+  keyGenerator: (req) => req.userId ?? byAddress(req),
   message: { error: { code: 'rate_limited', message: 'Too many invite tries, try again in a few minutes' } },
 });
