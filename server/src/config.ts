@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { slowParserList } from './lib/parserCheck.js';
 
 const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
 
@@ -43,7 +44,13 @@ export const parserWords = z.string()
       add: z.array(wordPattern).max(40).optional(),
       pattern: wordPattern.optional(),
     })),
-  }));
+  }))
+  // Run over a set of sample SMS with a time limit before it's accepted (OP4): a list that backtracks for ages stops
+  // the server starting, rather than reaching every phone.
+  .superRefine((words, ctx) => {
+    const slow = slowParserList(words);
+    if (slow) ctx.addIssue({ code: 'custom', message: `PARSER_WORDS: the ${slow} list takes too long on the sample SMS` });
+  });
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -123,6 +130,12 @@ const schema = z.object({
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
   /** Wren tokens (in + out) one person can use per day, India time. */
   AI_DAILY_TOKENS: z.coerce.number().int().positive().default(200_000),
+
+  /**
+   * Changed after the database is restored from a backup (OP6; see ops/railway-backup/backup.sh): any value new to a
+   * phone makes it drop what it pulled and fetch everything again. Unset: phones carry on as they are.
+   */
+  DATA_EPOCH: z.string().trim().min(1).max(40).optional(),
 
   /** The oldest app version allowed (e.g. 1.2). Older apps show "Update Veya Money" (see /v1/app/config). */
   MIN_APP_VERSION: z.string().regex(/^\d+(\.\d+){0,2}$/).optional(),

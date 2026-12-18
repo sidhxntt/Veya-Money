@@ -18,6 +18,13 @@ export interface PushJob {
   /** A bill reminder: when the bill was last changed (ms). A phone that hasn't opened since then has its own
    *  reminders for the old bill, so it gets this one from the server. */
   changedAt?: number;
+  /** A silent push (no title, body or sound): it only wakes the app to fetch what changed. Title and body are
+   *  then empty. Settings that turn pushes off don't apply: nothing shows. */
+  silent?: boolean;
+  /** Only these device tokens (a retry of the ones Apple asked to try later). */
+  tokens?: string[];
+  /** How many times this push has been retried after "try later" (RP9). */
+  retry?: number;
 }
 
 /**
@@ -54,4 +61,27 @@ export async function enqueuePush(job: PushJob): Promise<void> {
     return;
   }
   await pushQueue.add('send', job, JOB_OPTIONS);
+}
+
+/**
+ * Queue a push to go after `delay` ms. With `jobId`, another one with the same id while this one waits is dropped,
+ * so a burst of changes sends one push.
+ */
+export async function enqueuePushLater(job: PushJob, delay: number, jobId?: string): Promise<void> {
+  if (job.userIds.length === 0) return;
+  if (!pushQueue) {
+    logger.debug(pushLog(job), 'push skipped (no Redis)');
+    return;
+  }
+  await pushQueue.add('send', job, { ...JOB_OPTIONS, delay, ...(jobId ? { jobId } : {}) });
+}
+
+/**
+ * Bills or EMIs changed on this account (paid on another phone, ticked off by a bank SMS, edited): a silent push
+ * wakes the account's phones to fetch them and schedule their reminders again (RP5). One per account per half
+ * minute, however many changed.
+ */
+export async function billsChanged(userId: string): Promise<void> {
+  const slot = Math.floor(Date.now() / 30_000);
+  await enqueuePushLater({ userIds: [userId], title: '', body: '', silent: true, collapseId: 'bills-changed' }, 5_000, `bills-changed-${userId}-${slot}`);
 }

@@ -45,6 +45,7 @@
 		<string>phonepe</string>
 		<string>paytmmp</string>
 		<string>upi</string>
+		<string>bhim</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
@@ -68,6 +69,10 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>RedHatDisplay-ExtraBold.ttf</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

@@ -49,7 +49,9 @@ meRouter.patch('/', async (req, res) => {
   }
   if (input.upi !== undefined) {
     await prisma.$executeRaw`
-      UPDATE group_members SET upi = ${input.upi}, seq = nextval('group_seq'), updated_at = now()
+      UPDATE group_members SET upi = ${input.upi}, seq = nextval('group_seq'), updated_at = now(),
+        upi_set_by = CASE WHEN ${input.upi}::text IS NULL THEN NULL ELSE ${user.id}::uuid END,
+        upi_set_at = CASE WHEN ${input.upi}::text IS NULL THEN NULL ELSE now() END
       WHERE user_id = ${user.id}::uuid AND left_at IS NULL`;
   }
   res.json({ user: publicUser(user) });
@@ -128,7 +130,7 @@ meRouter.delete('/', async (req, res) => {
     // A place with nothing owed is closed (it has left), so it can't be put in new expenses; one with a balance
     // stays open until someone settles it.
     await tx.$executeRaw`
-      UPDATE group_members SET user_id = NULL, name = 'Deleted user', phone = NULL, upi = NULL, role = 'deleted',
+      UPDATE group_members SET user_id = NULL, name = 'Deleted user', phone = NULL, upi = NULL, upi_set_by = NULL, upi_set_at = NULL, role = 'deleted',
         left_at = CASE WHEN net = 0 AND left_at IS NULL THEN now() ELSE left_at END,
         seq = nextval('group_seq'), updated_at = now()
       WHERE user_id = ${userId}::uuid`;

@@ -19,9 +19,14 @@ type Table = 'groups' | 'group_members' | 'expenses' | 'settlements';
 const bump = (db: Tx | typeof prisma, table: Table, id: string) =>
   db.$executeRawUnsafe(`UPDATE ${table} SET seq = nextval('group_seq'), updated_at = now() WHERE id = $1::uuid`, id);
 
-const memberShape = (m: { id: string; name: string; userId: string | null; phone: string | null; upi: string | null; role: string; extra: unknown; leftAt: Date | null }) => ({
+const memberShape = (m: { id: string; name: string; userId: string | null; phone: string | null; upi: string | null; role: string; extra: unknown; leftAt: Date | null; upiSetBy?: string | null; upiSetAt?: Date | null }) => ({
   id: m.id, name: m.name, userId: m.userId, phone: m.phone, upi: m.upi, role: m.role, extra: m.extra, leftAt: m.leftAt, hasApp: m.userId !== null,
+  // Whose phone the UPI ID came from, and when (UP5): settle up shows it beside the ID.
+  upiSetBy: m.upi ? m.upiSetBy ?? null : null, upiSetAt: m.upi ? m.upiSetAt ?? null : null,
 });
+
+/** Who set a UPI ID and when, for a row being written: nothing when there's no ID. */
+const upiSource = (upi: string | null | undefined, by: string) => (upi ? { upiSetBy: by, upiSetAt: new Date() } : { upiSetBy: null, upiSetAt: null });
 
 /** Details only the app reads. Kept small so nobody can park megabytes in a group. */
 const extra = z.record(z.string(), z.unknown()).refine((v) => JSON.stringify(v).length <= 20_000, 'Too much extra data');
@@ -65,10 +70,13 @@ async function memberRows(groupId: string, userId: string, members: MemberInput[
   return members.map((m) => {
     const user = m.userId ? people.get(m.userId) : undefined;
     if (m.userId && !user) throw forbidden(`Send ${m.name} the invite link: you haven't shared a group yet`);
+    const upi = user ? user.upi : m.upi ?? null;
     return {
       id: m.id, groupId, extra: m.extra as object,
-      userId: user?.id ?? null, name: user?.name || m.name, phone: user ? user.phone : m.phone ?? null, upi: user ? user.upi : m.upi ?? null,
+      userId: user?.id ?? null, name: user?.name || m.name, phone: user ? user.phone : m.phone ?? null, upi,
       role: user ? 'member' : m.role,
+      // Someone with the app brings their own; anyone else's was typed on the phone of the person adding them.
+      ...upiSource(upi, user?.id ?? userId),
     };
   });
 }
@@ -206,7 +214,7 @@ groupsRouter.post('/', async (req, res) => {
       },
     });
     await tx.groupMember.create({
-      data: { id: input.myMemberId, groupId: input.id, userId, name: user.name || 'Someone', phone: user.phone, upi: user.upi, role: 'owner', extra: input.myExtra as object },
+      data: { id: input.myMemberId, groupId: input.id, userId, name: user.name || 'Someone', phone: user.phone, upi: user.upi, role: 'owner', extra: input.myExtra as object, ...upiSource(user.upi, userId) },
     });
     for (const data of rows) await tx.groupMember.create({ data });
     // Anyone added straight away hears about it.
@@ -327,7 +335,10 @@ groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
     await lockGroup(tx, groupId);
     const row = await tx.groupMember.update({
       where: { id: memberId },
-      data: { ...details, extra: extraNow as object | undefined, ...(promote ? { role: 'member' } : {}) },
+      data: {
+        ...details, extra: extraNow as object | undefined, ...(promote ? { role: 'member' } : {}),
+        ...(changed(input.upi, target.upi) ? upiSource(input.upi, userId) : {}),
+      },
     });
     await bump(tx, 'group_members', memberId);
     // Settle-ups pay to these: everyone hears when they change on someone else's row, and it stays in the history.
@@ -359,12 +370,14 @@ groupsRouter.post('/:groupId/members/:memberId/unclaim', async (req, res) => {
     // Joining wrote the joiner's own name, phone number and UPI ID onto the row. They go back to what the row
     // held before, so a settle-up for this place never pays the person who joined by mistake.
     const { [BEFORE_JOIN]: before, ...rest } = (target.extra ?? {}) as Record<string, unknown>;
-    const was = before as { name?: string; phone?: string | null; upi?: string | null } | undefined;
+    const was = before as { name?: string; phone?: string | null; upi?: string | null; upiSetBy?: string | null; upiSetAt?: string | null } | undefined;
     const row = await tx.groupMember.update({
       where: { id: memberId },
       data: {
         userId: null, extra: rest as object,
         ...(was ? { name: was.name || target.name, phone: was.phone ?? null, upi: was.upi ?? null } : { phone: null, upi: null }),
+        upiSetBy: was?.upi ? was.upiSetBy ?? null : null,
+        upiSetAt: was?.upi && was.upiSetAt ? new Date(was.upiSetAt) : null,
       },
     });
     await bump(tx, 'group_members', memberId);
@@ -917,14 +930,20 @@ invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
       if (target.userId) throw conflict('Someone has already joined as that person');
       // Their own name takes over from the one they were added by ("Arnavv" becomes "Arnav"). What the row held
       // stays with it, so undoing the join can put it back.
-      const kept = { ...((target.extra ?? {}) as Record<string, unknown>), [BEFORE_JOIN]: { name: target.name, phone: target.phone, upi: target.upi } };
+      const kept = { ...((target.extra ?? {}) as Record<string, unknown>), [BEFORE_JOIN]: {
+        name: target.name, phone: target.phone, upi: target.upi, upiSetBy: target.upiSetBy, upiSetAt: target.upiSetAt?.toISOString() ?? null,
+      } };
       const role = owned === 0 ? 'owner' : target.role === 'guest' ? 'member' : target.role;
-      await tx.groupMember.update({ where: { id: memberId }, data: { userId, name: user.name || target.name, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role, extra: kept as object } });
+      await tx.groupMember.update({ where: { id: memberId }, data: {
+        userId, name: user.name || target.name, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role, extra: kept as object,
+        // Their own UPI ID replaces the one they were added with; without one, the old one stays as it was.
+        ...(user.upi ? upiSource(user.upi, userId) : {}),
+      } });
       await bump(tx, 'group_members', memberId);
       id = memberId;
     } else {
       id = randomUUID();
-      await tx.groupMember.create({ data: { id, groupId, userId, name: user.name || 'New member', phone: user.phone, upi: user.upi, ...(owned === 0 ? { role: 'owner' } : {}) } });
+      await tx.groupMember.create({ data: { id, groupId, userId, name: user.name || 'New member', phone: user.phone, upi: user.upi, ...upiSource(user.upi, userId), ...(owned === 0 ? { role: 'owner' } : {}) } });
     }
     const name = (await tx.groupMember.findUniqueOrThrow({ where: { id } })).name;
     // Joined as that person: their personal links are spent.

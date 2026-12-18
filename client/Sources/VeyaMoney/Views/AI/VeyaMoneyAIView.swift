@@ -466,13 +466,16 @@ struct VeyaMoneyAIView: View {
                     .background(Capsule().fill(Wren.ink))
                 }
                 Button {
-                    if let action = reply.action {
+                    // Cut off mid-answer: ask for the rest (WR4).
+                    if reply.cut {
+                        model.ask("Go on", replay: false)
+                    } else if let action = reply.action {
                         store.perform(action)
                     } else {
                         model.dismiss()
                     }
                 } label: {
-                    Text(reply.action?.label ?? "Dismiss")
+                    Text(reply.cut ? "Go on" : reply.action?.label ?? "Dismiss")
                         .foregroundStyle(Wren.ink)
                         .padding(.horizontal, 20)
                         .frame(height: 44)

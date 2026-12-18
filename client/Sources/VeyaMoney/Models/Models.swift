@@ -1020,6 +1020,8 @@ struct ChatMessage: Identifiable, Hashable, Sendable {
     var card: AICard? = nil
     /// The phone had no answer of its own (Wren then asks the server).
     var unknown = false
+    /// The server's answer ran out of room mid-way: it ends in "…" and the screen offers "Go on" (WR4).
+    var cut = false
 }
 
 // MARK: - UPI apps
@@ -1060,14 +1062,90 @@ enum UPIApp: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .bhim:
             components.scheme = "upi"; components.host = "pay"
         }
-        components.queryItems = [
-            URLQueryItem(name: "pa", value: payee),
-            URLQueryItem(name: "pn", value: name),
-            URLQueryItem(name: "am", value: String(amount)),
-            URLQueryItem(name: "cu", value: "INR"),
-            URLQueryItem(name: "tn", value: note),
-        ]
+        components.queryItems = Self.payItems(payee: payee, name: name, amount: amount, note: note)
         return components.url
+    }
+
+    /// The plain UPI link any UPI app answers (UP7): tried when the chosen app's own link doesn't open (it isn't
+    /// installed, or has changed its link), before falling back to copying the UPI ID.
+    static func plainPaymentURL(payee: String, name: String, amount: Int, note: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "upi"
+        components.host = "pay"
+        components.queryItems = payItems(payee: payee, name: name, amount: amount, note: note)
+        return components.url
+    }
+
+    private static func payItems(payee: String, name: String, amount: Int, note: String) -> [URLQueryItem] {
+        [URLQueryItem(name: "pa", value: payee), URLQueryItem(name: "pn", value: name), URLQueryItem(name: "am", value: String(amount)),
+         URLQueryItem(name: "cu", value: "INR"), URLQueryItem(name: "tn", value: Self.note(note))]
+    }
+
+    /// The app on its own, with nothing filled in (UP1): for paying by UPI ID when a link won't go through.
+    var homeURL: URL? {
+        switch self {
+        case .gpay: return URL(string: "gpay://")
+        case .phonepe: return URL(string: "phonepe://")
+        case .paytm: return URL(string: "paytmmp://")
+        case .bhim: return URL(string: "bhim://")
+        }
+    }
+
+    /// A payment's note as UPI apps take it (UP2): letters, digits and spaces only, at most 50 characters, ended at a
+    /// word. A group named "Goa 🏖️ & co." goes as "Goa co". Nothing left: "Settle up".
+    nonisolated static func note(_ text: String) -> String {
+        let kept = String(text.unicodeScalars.map { scalar -> Character in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == " ") ? Character(scalar) : " "
+        })
+        var out = ""
+        for word in kept.split(separator: " ") {
+            let next = out.isEmpty ? String(word) : out + " " + word
+            if next.count > 50 { break }
+            out = next
+        }
+        if out.isEmpty, let first = kept.split(separator: " ").first { out = String(first.prefix(50)) }
+        return out.isEmpty ? "Settle up" : out
+    }
+
+    /// Above this, some UPI apps refuse a link to a personal UPI ID (UP1): paying by the ID in the app works.
+    static let linkLimit = 2_000
+    /// The most one UPI payment to a person can be in most banks (UP6).
+    static let paymentLimit = 1_00_000
+
+    /// An amount above one payment's limit as payments under it: as many full ones as fit, then the rest (UP6).
+    nonisolated static func parts(_ amount: Int, limit: Int = paymentLimit) -> [Int] {
+        guard amount > limit, limit > 0 else { return amount > 0 ? [amount] : [] }
+        return Array(repeating: limit, count: amount / limit) + (amount % limit > 0 ? [amount % limit] : [])
+    }
+}
+
+/// Where a group member's UPI ID came from (UP5): whose phone set it, and when. From the server, on load.
+struct UPISource: Hashable, Sendable {
+    enum Who: Hashable, Sendable {
+        /// From their own Veya Money profile.
+        case themselves
+        /// Typed on this phone.
+        case you
+        /// Typed on someone else's phone (their name in the group).
+        case someone(String)
+    }
+    /// The ID it's about: one saved in your contacts instead says nothing of this.
+    var upi: String
+    var who: Who
+    var at: Date?
+
+    /// "From Ravi's own app · 3 Dec", "Added by Asha · 3 Dec", "Added on this iPhone · 3 Dec".
+    func line(calendar: Calendar = .current, now: Date = Date()) -> String {
+        let from: String
+        switch who {
+        case .themselves: from = "From their own app"
+        case .you: from = "Added by you"
+        case .someone(let name): from = "Added by \(name)"
+        }
+        guard let at else { return from }
+        let style = calendar.isDate(at, equalTo: now, toGranularity: .year)
+            ? Date.FormatStyle().day().month(.abbreviated) : Date.FormatStyle().day().month(.abbreviated).year()
+        return "\(from) \u{00B7} \(at.formatted(style))"
     }
 }
 

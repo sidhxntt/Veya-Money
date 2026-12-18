@@ -112,6 +112,20 @@ extension Notifications {
         }
     }
 
+    /// Bills or EMIs changed on another phone (a silent push): fetch them, then schedule this phone's reminders again,
+    /// so it never reminds about a bill paid elsewhere. Nothing is rescheduled when the account couldn't load: the
+    /// reminders already scheduled stay. Returns whether it fetched.
+    func billsChanged() async -> Bool {
+        let sync = SyncEngine.shared
+        guard UIApplication.shared.isProtectedDataAvailable, sync.isSignedIn,
+              UserDefaults.standard.bool(forKey: onboardingDoneKey) else { return false }
+        await sync.refresh()
+        guard sync.loaded else { return false }
+        await scheduleBillReminders()
+        Log.push.info("Bills changed elsewhere: fetched and reminders scheduled again")
+        return true
+    }
+
     struct BillReminder: Equatable {
         let id: String
         let title: String
@@ -201,6 +215,9 @@ extension Notifications: UNUserNotificationCenterDelegate {
     }
 }
 
+/// UIKit's handler for a silent push, carried to the main actor and called once.
+private struct FetchFinish: @unchecked Sendable { let call: (UIBackgroundFetchResult) -> Void }
+
 /// Hands the APNs token from UIKit to `Notifications`.
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
@@ -212,6 +229,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Notifications.shared.registered(deviceToken)
+    }
+
+    /// A silent push (RP5): bills or EMIs changed elsewhere (paid on another phone, ticked off by a bank SMS logged
+    /// there). The app fetches them and schedules its reminders again, even with the app closed. With the completion
+    /// handler, finished on the main thread, as for notifications above.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        let finish = FetchFinish(call: completionHandler)
+        Task { @MainActor in
+            let fetched = await Notifications.shared.billsChanged()
+            finish.call(fetched ? .newData : .failed)
+        }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
