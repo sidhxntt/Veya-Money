@@ -41,14 +41,6 @@ struct NewGroupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                // First, for someone who came here to join a group, not to make one.
-                if AppConfig.shared.invites {
-                    InviteCodeEntry()
-                        .padding(20)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(card.fill(Theme.card))
-                        .sticker(card)
-                }
                 preview
                 section("Name & look") { detailsCard }
                 section("People", trailing: count == 0 ? "" : "\(count) picked") { peopleCard }

@@ -28,13 +28,6 @@ struct PeopleView: View {
                         }
                     }
                 }
-                if AppConfig.shared.invites {
-                    InviteCodeEntry()
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(card.fill(Theme.card))
-                        .sticker(card)
-                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)

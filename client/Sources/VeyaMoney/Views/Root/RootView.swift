@@ -281,6 +281,7 @@ struct SheetHost: View {
         case .myQR(let groupID): MyQRSheet(groupID: groupID)
         case .inviteQR(let id): InviteQRSheet(groupID: id)
         case .joinGroup(let code): JoinGroupSheet(code: code)
+        case .startGroup: StartGroupSheet()
         case .balanceCard(let id): BalanceCardSheet(groupID: id)
         case .moneyMove(let move): MoneyMoveSheet(move: move)
         case .refund(let id): RefundSheet(expenseID: id)

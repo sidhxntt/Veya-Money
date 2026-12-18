@@ -149,8 +149,6 @@ struct GroupsHomeView: View {
             TabHeading(title: "Groups", font: Almanac.font(35, .bold))
             // Drawn like the back button: the same outlined circle.
             HStack(spacing: 8) {
-                // Joining someone else's group: the code from their invite, or the link pasted.
-                if AppConfig.shared.invites { InviteCodeEntry(compact: true) }
                 IconCircleButton(systemName: "person.2", label: "People") {
                     store.push(.people)
                 }
@@ -171,7 +169,8 @@ struct GroupsHomeView: View {
     /// starts a new group.
     private var bar: some View {
         AlmanacPill(label: "Create a group", paused: paused) {
-            store.push(.newGroup)
+            // A drawer: make a new group, or join someone's with their code. With invites paused, straight to New group.
+            if AppConfig.shared.invites { store.sheet = .startGroup } else { store.push(.newGroup) }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 56)

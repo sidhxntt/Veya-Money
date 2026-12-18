@@ -128,6 +128,8 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case inviteQR(String)
     /// An invite link opened: its code.
     case joinGroup(String)
+    /// Create a group: make a new one, or join one with a code.
+    case startGroup
     case balanceCard(String)
     case moneyMove(MoneyMove)
     case refund(String)
@@ -162,6 +164,7 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .myQR(let id): return "qr-\(id ?? "none")"
         case .inviteQR(let id): return "invite-qr-\(id)"
         case .joinGroup(let code): return "join-\(code)"
+        case .startGroup: return "start-group"
         case .balanceCard(let id): return "balance-card-\(id)"
         case .moneyMove(let move): return "move-\(move.groupID)-\(move.kind.rawValue)"
         case .refund(let id): return "refund-\(id)"

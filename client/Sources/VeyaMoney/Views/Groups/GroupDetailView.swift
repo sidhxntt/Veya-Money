@@ -2229,6 +2229,13 @@ private struct GroupSettingsTab: View {
                     shareRow("clock.arrow.circlepath", "History and recently deleted", "Who added, changed or deleted what. Bring back a deleted expense for 30 days")
                 }
                 .buttonStyle(.plain)
+                if AppConfig.shared.invites {
+                    RowDivider()
+                    // Someone else's group: the code from their invite, or their link pasted.
+                    InviteCodeEntry {
+                        shareRow("ticket", "Join with a code", "Got an invite to another group? Type its code, or paste the link")
+                    }
+                }
             }
         }
     }
