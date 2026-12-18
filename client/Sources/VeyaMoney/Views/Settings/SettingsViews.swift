@@ -244,9 +244,9 @@ struct SettingsView: View {
 
 // MARK: - Auto-logging
 
-/// How payments log themselves: a flow that runs a payment from alert to your log (Construct's
-/// flow-canvas), the three sources on stretch switches with what each caught this month, the
-/// Shortcuts automations to set up, and ways to try it.
+/// How payments log themselves: the bank SMS switch first, then, while it's on, a flow that runs a payment from
+/// alert to your log (Construct's flow-canvas), the Shortcuts automations to set up, and a way to try it. With the
+/// switch off only the switch shows.
 struct AutoLoggingSettingsView: View {
     @Environment(AppStore.self) private var store
     /// The step-by-step Shortcuts guide on screen, if any.
@@ -277,36 +277,13 @@ struct AutoLoggingSettingsView: View {
     var body: some View {
         let s = store.settings
         let live = sources.filter { s[keyPath: $0.on] }
+        let on = !live.isEmpty
         // "Working" only once something has come through on this iPhone.
         let state = AutoLogState(s, seen: CaptureLog.shared.seen)
         let review = store.reviewTxns.count
         SettingsScroll(title: "Auto-logging") {
-            quietCard(s)
-            setupCard(s)
-
-            VStack(spacing: 12) {
-                FlowCanvas(
-                    name: "From alert to your log",
-                    triggers: (live.isEmpty ? sources : live).map(\.trigger),
-                    check: .init(title: "Read it", sub: "Pull out the details", chips: ["amount", "shop", "day"], next: "Sure?"),
-                    branch: .init(title: "Sure?", sub: "Category match", next: "Logged"),
-                    actions: (.init(title: "Logged", sub: "Filed on its own", next: "Home"),
-                              .init(title: "To review", sub: "You pick one", next: "Logged")),
-                    branchLabels: ("sure", "not sure"),
-                    status: state == .paused ? "Off" : state == .setUp ? "Waiting for the first alert"
-                        : review > 0 ? "Working · \(review) to review" : "Working",
-                    busy: "Logging…",
-                    statusTone: state == .live ? Ember.good : Ember.note,
-                    accent: Ember.toneColor,
-                    running: !live.isEmpty)
-                HStack(spacing: 8) {
-                    statTile("\(sources.reduce(0) { $0 + caught($1) })", "caught")
-                    Button { store.push(.review) } label: { statTile("\(review)", "to review", lit: review > 0) }
-                        .buttonStyle(EmberPress(scale: 0.96))
-                    statTile(live.isEmpty ? "Off" : "On", "bank SMS")
-                }
-            }
-
+            // The switch comes first and never moves. Everything else here depends on it, so it's all hidden while
+            // bank SMS is off: the setup card, the flow, the Shortcuts automations and Try it.
             FormCard(title: "Source") {
                 ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
                     sourceRow(source)
@@ -314,13 +291,52 @@ struct AutoLoggingSettingsView: View {
                 }
             }
 
-            shortcutsCard(s)
+            if on {
+                Group {
+                    quietCard(s)
+                    setupCard(s)
 
-            VStack(alignment: .leading, spacing: 10) {
-                SectionLabel("Try it")
-                tryTile("doc.on.clipboard", "Paste an alert", "A bank SMS you copied") { store.logClipboardAlert() }
+                    VStack(spacing: 12) {
+                        FlowCanvas(
+                            name: "From alert to your log",
+                            triggers: (live.isEmpty ? sources : live).map(\.trigger),
+                            check: .init(title: "Read it", sub: "Pull out the details", chips: ["amount", "shop", "day"], next: "Sure?"),
+                            branch: .init(title: "Sure?", sub: "Category match", next: "Logged"),
+                            actions: (.init(title: "Logged", sub: "Filed on its own", next: "Home"),
+                                      .init(title: "To review", sub: "You pick one", next: "Logged")),
+                            branchLabels: ("sure", "not sure"),
+                            status: state == .paused ? "Off" : state == .setUp ? "Waiting for the first alert"
+                                : review > 0 ? "Working · \(review) to review" : "Working",
+                            busy: "Logging…",
+                            statusTone: state == .live ? Ember.good : Ember.note,
+                            accent: Ember.toneColor,
+                            running: !live.isEmpty)
+                        HStack(spacing: 8) {
+                            statTile("\(sources.reduce(0) { $0 + caught($1) })", "caught")
+                            Button { store.push(.review) } label: { statTile("\(review)", "to review", lit: review > 0) }
+                                .buttonStyle(EmberPress(scale: 0.96))
+                            statTile(live.isEmpty ? "Off" : "On", "bank SMS")
+                        }
+                    }
+
+                    shortcutsCard(s)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionLabel("Try it")
+                        tryTile("doc.on.clipboard", "Paste an alert", "A bank SMS you copied") { store.logClipboardAlert() }
+                    }
+                }
+                .transition(.opacity)
+            } else {
+                Text("Bank SMS is off, so payments don\u{2019}t log themselves. Turn it on to set up the Shortcuts automations. Payments you add by hand still count.")
+                    .font(.ember(14)).foregroundStyle(Ember.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.25), value: on)
         .fullScreenCover(item: $guide) { guide in
             SetupGuideView(guide, then: SetupGuide.allCases.filter { $0.isOn(store.settings) })
         }
