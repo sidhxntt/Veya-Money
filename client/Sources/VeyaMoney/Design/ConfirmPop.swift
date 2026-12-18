@@ -250,7 +250,7 @@ private struct PopGoo: View, Animatable {
     let stage: CGSize
     let liquid: Bool
 
-    var animatableData: AnimatablePair<AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>,
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>,
                                        AnimatablePair<AnimatablePair<Double, Double>, Double>> {
         get { .init(.init(.init(ax, aw), .init(bx, bw)), .init(.init(pa, pb), whole)) }
         set {
