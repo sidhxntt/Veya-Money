@@ -23,6 +23,12 @@ const memberShape = (m: { id: string; name: string; userId: string | null; phone
   id: m.id, name: m.name, userId: m.userId, phone: m.phone, upi: m.upi, role: m.role, extra: m.extra, leftAt: m.leftAt, hasApp: m.userId !== null,
 });
 
+/**
+ * Money in a group is whole rupees (GE11): the app works in rupees, so a paisa here could never be shown or settled,
+ * and an expense's parts would stop adding up on the phone. Every group amount is refused unless it is whole.
+ */
+const groupPaise = paise.refine((v) => v % 100 === 0, 'Amounts in a group are whole rupees');
+
 /** Details only the app reads. Kept small so nobody can park megabytes in a group. */
 const extra = z.record(z.string(), z.unknown()).refine((v) => JSON.stringify(v).length <= 20_000, 'Too much extra data');
 /** Payment method as the app shows it: UPI, Cash, Card, Bank, or an app name like GPay. */
@@ -77,7 +83,9 @@ const expenseInclude = { payers: true, splits: true } as const;
 type ExpenseRow = Awaited<ReturnType<typeof prisma.expense.findFirstOrThrow<{ where: { id: string }; include: typeof expenseInclude }>>>;
 const expenseShape = (e: ExpenseRow) => ({
   id: e.id, groupId: e.groupId, title: e.title, amount: Number(e.amount), category: e.category, spentOn: e.spentOn,
-  method: e.method, note: e.note, items: e.items, extra: e.extra, receiptKey: e.receiptKey, createdBy: e.createdBy, deleted: e.deleted,
+  method: e.method, note: e.note, items: e.items, extra: e.extra, receiptKey: e.receiptKey, createdBy: e.createdBy,
+  /** Who added it, by their name in the group then (GE15): still there after they leave or delete their account. */
+  createdByName: e.createdByName, deleted: e.deleted,
   version: e.version, createdAt: e.createdAt, updatedAt: e.updatedAt,
   payers: e.payers.map((p) => ({ memberId: p.memberId, amount: Number(p.amount) })),
   splits: e.splits.map((s) => ({ memberId: s.memberId, amount: Number(s.amount) })),
@@ -91,7 +99,7 @@ const settings = {
   defaultSplit: z.string().max(30),
   countInSpending: z.boolean(),
   hasKitty: z.boolean(),
-  budget: paise.nullable(),
+  budget: groupPaise.nullable(),
   extra,
 };
 
@@ -116,6 +124,8 @@ groupsRouter.get('/', async (req, res) => {
 /** How long a deleted group or expense can be brought back. */
 const RESTORE_DAYS = 30;
 const restoreSince = () => new Date(Date.now() - RESTORE_DAYS * 24 * 3600_000);
+/** How the app ties the second half of a "paid on behalf" to the first: its note is `pair:<first id>`. */
+const PAIR = 'pair:';
 
 /** Groups you made and deleted in the last 30 days, which you can restore (R5). */
 groupsRouter.get('/deleted', async (req, res) => {
@@ -434,10 +444,10 @@ groupsRouter.post('/:groupId/leave', async (req, res) => {
 
 // ---------------------------------------------------------------- expenses
 
-const flows = z.array(z.object({ memberId: uuid, amount: paise })).min(1).max(100);
+const flows = z.array(z.object({ memberId: uuid, amount: groupPaise })).min(1).max(100);
 const expenseInput = z.object({
   title: z.string().trim().min(1).max(120),
-  amount: paise.refine((v) => v > 0, 'Amount must be more than ₹0'),
+  amount: groupPaise.refine((v) => v > 0, 'Amount must be more than ₹0'),
   category: z.string().max(30).default('other'),
   spentOn: day,
   method,
@@ -512,6 +522,7 @@ groupsRouter.post('/:groupId/expenses', async (req, res) => {
       data: {
         id: input.id, groupId, title: input.title, amount: input.amount, category: input.category, spentOn: input.spentOn,
         method: input.method ?? null, note: input.note, items: input.items as object[], extra: input.extra as object, receiptKey: input.receiptKey ?? null, createdBy: userId,
+        createdByName: member.name,
         payers: { create: input.payers.map((p) => ({ memberId: p.memberId, amount: p.amount })) },
         splits: { create: input.splits.map((s) => ({ memberId: s.memberId, amount: s.amount })) },
       },
@@ -585,14 +596,27 @@ groupsRouter.delete('/:groupId/expenses/:expenseId', async (req, res) => {
   res.json({ deleted: true });
 });
 
-/** Expenses deleted from the group in the last 30 days, newest first, which anyone in it can restore (R5). */
+/**
+ * Expenses and settle-ups deleted from the group in the last 30 days, newest first, which anyone in it can restore
+ * (R5; settle-ups GE8). The half of a "paid on behalf" pair is left out: restoring the other brings both back.
+ */
 groupsRouter.get('/:groupId/deleted', async (req, res) => {
   const groupId = req.params.groupId!;
   await memberOf(groupId, me(req));
-  const rows = await prisma.expense.findMany({
-    where: { groupId, deleted: true, updatedAt: { gte: restoreSince() } }, orderBy: { updatedAt: 'desc' }, take: 100,
+  const [rows, settles] = await Promise.all([
+    prisma.expense.findMany({
+      where: { groupId, deleted: true, updatedAt: { gte: restoreSince() } }, orderBy: { updatedAt: 'desc' }, take: 100,
+    }),
+    prisma.settlement.findMany({
+      where: { groupId, deleted: true, updatedAt: { gte: restoreSince() }, NOT: { note: { startsWith: PAIR } } },
+      include: { from: { select: { name: true } }, to: { select: { name: true } } },
+      orderBy: { updatedAt: 'desc' }, take: 100,
+    }),
+  ]);
+  res.json({
+    expenses: rows.map((e) => ({ id: e.id, title: e.title, amount: Number(e.amount), spentOn: e.spentOn, deletedAt: e.updatedAt })),
+    settlements: settles.map((s) => ({ id: s.id, from: s.from.name, to: s.to.name, amount: Number(s.amount), deletedAt: s.updatedAt })),
   });
-  res.json({ expenses: rows.map((e) => ({ id: e.id, title: e.title, amount: Number(e.amount), spentOn: e.spentOn, deletedAt: e.updatedAt })) });
 });
 
 /** Brings a deleted expense back as it was, splits and all, and puts balances back. */
@@ -619,47 +643,69 @@ groupsRouter.post('/:groupId/expenses/:expenseId/restore', async (req, res) => {
 
 // ---------------------------------------------------------------- settlements
 
+const settlementInput = z.object({
+  id: uuid, fromMember: uuid, toMember: uuid,
+  amount: groupPaise.refine((v) => v > 0, 'Amount must be more than ₹0'),
+  method,
+  note: z.string().max(300).default(''),
+  extra: extra.default({}),
+});
+type SettlementInput = z.infer<typeof settlementInput>;
+const settlementShape = <T extends { amount: bigint }>(s: T) => ({ ...s, amount: Number(s.amount) });
+
 groupsRouter.post('/:groupId/settlements', async (req, res) => {
   const userId = me(req);
   const groupId = req.params.groupId!;
   const { group, member } = await memberOf(groupId, userId);
-  const input = body(req, z.object({
-    id: uuid, fromMember: uuid, toMember: uuid,
-    amount: paise.refine((v) => v > 0, 'Amount must be more than ₹0'),
-    method,
-    note: z.string().max(300).default(''),
-    extra: extra.default({}),
+  const input = body(req, settlementInput.extend({
+    /**
+     * "Paid on behalf" is two settle-ups that only mean something together (GE9): the debtor pays the creditor, and
+     * owes the person who really paid. The second comes in the same request, and both are saved or neither.
+     */
+    pair: settlementInput.optional(),
   }));
-  if (input.fromMember === input.toMember) throw badRequest("Can't settle with yourself");
-  const existing = await prisma.settlement.findUnique({ where: { id: input.id } });
+  const { pair, ...first } = input;
+  const all: SettlementInput[] = pair ? [first, pair] : [first];
+  if (all.some((x) => x.fromMember === x.toMember)) throw badRequest("Can't settle with yourself");
+  if (pair && pair.id === first.id) throw badRequest('The two halves of a payment need their own ids');
+  const existing = await prisma.settlement.findUnique({ where: { id: first.id } });
   if (existing) {
     if (existing.groupId !== groupId) throw conflict('That settlement id belongs to another group');
-    return res.status(200).json({ settlement: { ...existing, amount: Number(existing.amount) } });
+    const second = pair ? await prisma.settlement.findUnique({ where: { id: pair.id } }) : null;
+    return res.status(200).json({ settlement: settlementShape(existing), ...(second ? { pair: settlementShape(second) } : {}) });
   }
+  if (pair && await prisma.settlement.findUnique({ where: { id: pair.id } })) throw conflict('That settlement id is already used');
   // Someone who has left can still be settled with while the group shows a balance for them (an old expense was
   // edited, or a settle-up removed, after they left): otherwise that balance could never be cleared.
+  const ids = [...new Set(all.flatMap((x) => [x.fromMember, x.toMember]))];
   const people = await prisma.groupMember.findMany({
-    where: { groupId, id: { in: [input.fromMember, input.toMember] }, OR: [{ leftAt: null }, { net: { not: 0 } }] },
+    where: { groupId, id: { in: ids }, OR: [{ leftAt: null }, { net: { not: 0 } }] },
   });
-  if (people.length !== 2) throw badRequest('Both people must be in the group');
-  const from = people.find((p) => p.id === input.fromMember)!; const to = people.find((p) => p.id === input.toMember)!;
+  if (people.length !== ids.length) throw badRequest('Both people must be in the group');
+  const person = (id: string) => people.find((p) => p.id === id)!;
 
-  const settlement = await groupTransaction(async (tx) => {
+  const [settlement, second] = await groupTransaction(async (tx) => {
     await lockGroup(tx, groupId);
-    const s = await tx.settlement.create({
-      data: {
-        id: input.id, groupId, fromMember: input.fromMember, toMember: input.toMember, amount: input.amount,
-        method: input.method ?? null, note: input.note, extra: input.extra as object, createdBy: userId,
-      },
-    });
+    const made = [];
+    for (const [k, x] of all.entries()) {
+      const from = person(x.fromMember); const to = person(x.toMember);
+      const s = await tx.settlement.create({
+        data: {
+          id: x.id, groupId, fromMember: x.fromMember, toMember: x.toMember, amount: x.amount,
+          method: x.method ?? null, note: x.note, extra: x.extra as object, createdBy: userId, createdByName: member.name,
+        },
+      });
+      // The pair's second half is the same payment seen from the other side: one push says it.
+      await groupEvent(tx, groupId, userId, 'settlement.added', { settlementId: s.id, from: from.name, to: to.name, amount: x.amount },
+        // Its own slot on the lock screen: a later "edited Chai" in the same group doesn't replace it.
+        k > 0 ? undefined : { title: group.name, body: `${from.name} paid ${to.name} ${inr(x.amount)}${member.id === from.id || member.id === to.id ? '' : ` (added by ${member.name})`}`, collapse: `settle-${s.id}` });
+      made.push(s);
+    }
     await tx.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } });
     await recomputeBalances(tx, groupId);
-    await groupEvent(tx, groupId, userId, 'settlement.added', { settlementId: s.id, from: from.name, to: to.name, amount: input.amount },
-      // Its own slot on the lock screen: a later "edited Chai" in the same group doesn't replace it.
-      { title: group.name, body: `${from.name} paid ${to.name} ${inr(input.amount)}${member.id === from.id || member.id === to.id ? '' : ` (added by ${member.name})`}`, collapse: `settle-${s.id}` });
-    return s;
+    return made;
   });
-  res.status(201).json({ settlement: { ...settlement, amount: Number(settlement.amount) } });
+  res.status(201).json({ settlement: settlementShape(settlement!), ...(second ? { pair: settlementShape(second) } : {}) });
 });
 
 /**
@@ -715,6 +761,38 @@ groupsRouter.delete('/:groupId/settlements/:settlementId', async (req, res) => {
   res.json({ deleted: true });
 });
 
+/**
+ * Brings back a settle-up deleted in the last 30 days (GE8), with the other half of a "paid on behalf" pair, and puts
+ * balances back.
+ */
+groupsRouter.post('/:groupId/settlements/:settlementId/restore', async (req, res) => {
+  const userId = me(req);
+  const { groupId, settlementId } = req.params as { groupId: string; settlementId: string };
+  const { group, member } = await memberOf(groupId, userId);
+  const s = await prisma.settlement.findFirst({ where: { id: settlementId, groupId }, include: { from: true, to: true } });
+  if (!s) throw notFound('Settlement not found');
+  if (s.deleted) {
+    if (s.updatedAt < restoreSince()) throw notFound(`Deleted settle-ups can be brought back for ${RESTORE_DAYS} days`);
+    const partnerId = s.note.startsWith(PAIR) ? s.note.slice(PAIR.length) : null;
+    const halves = await prisma.settlement.findMany({
+      where: { groupId, deleted: true, id: { not: s.id }, OR: [{ note: `${PAIR}${s.id}` }, ...(partnerId ? [{ id: partnerId }] : [])] },
+      select: { id: true },
+    });
+    await groupTransaction(async (tx) => {
+      await lockGroup(tx, groupId);
+      for (const id of [s.id, ...halves.map((h) => h.id)]) {
+        await tx.settlement.update({ where: { id }, data: { deleted: false } });
+        await bump(tx, 'settlements', id);
+      }
+      await recomputeBalances(tx, groupId);
+      await groupEvent(tx, groupId, userId, 'settlement.restored',
+        { settlementId: s.id, from: s.from.name, to: s.to.name, amount: Number(s.amount) },
+        { title: group.name, body: `${member.name} brought back a settle-up: ${s.from.name} paid ${s.to.name} ${inr(Number(s.amount))}`, collapse: `settle-${s.id}` });
+    });
+  }
+  res.json({ settlement: settlementShape(await prisma.settlement.findUniqueOrThrow({ where: { id: settlementId } })) });
+});
+
 // ---------------------------------------------------------------- balances, changes, activity
 
 groupsRouter.get('/:groupId/balances', async (req, res) => {
@@ -761,7 +839,7 @@ async function groupChanges(group: Awaited<ReturnType<typeof memberOf>>['group']
     group: Number(group.seq) > since ? { id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts, defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty, budget: group.budget === null ? null : Number(group.budget), extra: group.extra, deleted: group.deleted } : null,
     members: members.map(memberShape),
     expenses: expenses.map(expenseShape),
-    settlements: settles.map((s) => ({ id: s.id, fromMember: s.fromMember, toMember: s.toMember, amount: Number(s.amount), method: s.method, note: s.note, extra: s.extra, deleted: s.deleted, createdAt: s.createdAt })),
+    settlements: settles.map((s) => ({ id: s.id, fromMember: s.fromMember, toMember: s.toMember, amount: Number(s.amount), method: s.method, note: s.note, extra: s.extra, deleted: s.deleted, createdAt: s.createdAt, createdByName: s.createdByName })),
     cursor: Math.max(since, ...seqs),
   };
 }
@@ -782,7 +860,8 @@ groupsRouter.get('/:groupId/activity', async (req, res) => {
   const actors = [...new Set(events.map((e) => e.actorId).filter((id): id is string => !!id))];
   const members = await prisma.groupMember.findMany({ where: { groupId, userId: { in: actors } }, select: { userId: true, id: true, name: true } });
   const byUser = new Map(members.map((m) => [m.userId, m]));
-  res.json({ events: events.map((e) => ({ ...e, actorMemberId: byUser.get(e.actorId ?? '')?.id ?? null, actorName: byUser.get(e.actorId ?? '')?.name ?? null })) });
+  // The name kept with the event (GE15) for someone who has since deleted their account.
+  res.json({ events: events.map((e) => ({ ...e, actorMemberId: byUser.get(e.actorId ?? '')?.id ?? null, actorName: byUser.get(e.actorId ?? '')?.name ?? e.actorName ?? null })) });
 });
 
 // ---------------------------------------------------------------- people

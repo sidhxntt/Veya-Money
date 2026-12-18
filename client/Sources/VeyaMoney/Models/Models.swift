@@ -474,6 +474,8 @@ struct FinGroup: Codable, Identifiable, Hashable, Sendable {
     /// The numbers of the default split when it's by percent or shares (a couple at 60/40), by person. Nil or empty:
     /// none remembered yet.
     var defaultValues: [String: Int]? = nil
+    /// True when someone else owns the group: you can leave it, but only its owner can delete it (GE14).
+    var leaveOnly: Bool? = nil
 }
 
 /// First and last day someone was around. Either end can be open.
@@ -548,9 +550,14 @@ struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
     var repeatMonthly: Bool? = nil
     /// For a month's copy: the expense it repeats.
     var repeatOf: String? = nil
+    /// On the template: the month ("2026-12") it didn't repeat because someone in its split has left the group. Set
+    /// once, by the first phone to find it, so the group is told once (RP3).
+    var repeatHeld: String? = nil
     /// Someone else in the group added it (from the server, on load). Deleting your own payment tied to it
     /// leaves the expense where it is.
     var addedByOther: Bool? = nil
+    /// The name its writer had in the group when they added it (GE15), kept by the server for when they've left.
+    var addedByName: String? = nil
 
     /// What each person paid towards this expense.
     var paidAmounts: [String: Int] {

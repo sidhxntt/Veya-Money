@@ -45,9 +45,12 @@ extension AppStore {
             // Someone deleted this month's copy (rent wasn't due): that's "not this month", for everyone.
             guard !deletedGroupExpenseIDs.contains(id) else { continue }
             guard !groupExpenses.contains(where: { $0.id == id || ($0.repeatOf == template.id && $0.monthsAgo == 0) }) else { continue }
-            // Everyone in the split still has to be in the group.
-            let people = Set(template.splits.filter { $0.value > 0 }.keys).union(template.paidAmounts.keys)
-            guard people.isSubset(of: Set(group.members)) else { continue }
+            // Everyone in the split still has to be in the group. Someone has left: the group is told once, and can
+            // carry on without them (RP3).
+            guard repeatLeavers(template).isEmpty else {
+                holdRepeat(template, month: month)
+                continue
+            }
             var copy = GroupExpense(id: id, groupID: template.groupID, title: template.title, amount: template.amount, paidBy: template.paidBy,
                                 splits: template.splits, day: min(template.day, days), category: template.category, monthsAgo: 0)
             copy.note = template.note
@@ -61,5 +64,68 @@ extension AppStore {
             groupExpenses.insert(copy, at: 0)
             syncTxn(for: copy, source: "Group")
         }
+    }
+
+    // MARK: Someone in the split has left (RP3)
+
+    /// People in a repeating expense's split, or who paid it, who are no longer in the group.
+    func repeatLeavers(_ template: GroupExpense) -> [String] {
+        guard let group = groups[template.groupID] else { return [] }
+        let people = Set(template.splits.filter { $0.value > 0 }.keys).union(template.paidAmounts.keys)
+        return people.subtracting(group.members).sorted()
+    }
+
+    /// The first phone to find it marks the template for the month (which reaches everyone in the group) and says so
+    /// here, offering to carry on without them. Every other phone sees the mark and stays quiet.
+    private func holdRepeat(_ template: GroupExpense, month: String) {
+        guard template.repeatHeld != month, let index = groupExpenses.firstIndex(where: { $0.id == template.id }) else { return }
+        let held: Bool = template.repeatHeld != nil
+        groupExpenses[index].repeatHeld = month
+        guard !held else { return }
+        let names = repeatLeavers(template).map { name($0) }.joined(separator: " and ")
+        let paidByLeaver = !Set(template.paidAmounts.keys).isSubset(of: Set(groups[template.groupID]?.members ?? []))
+        var toast = Toast(id: "repeat-\(template.id)", tone: .warning, title: "\(template.title) didn't repeat",
+                          body: "\(names) paid for it and has left the group. Edit it to say who pays now.")
+        if !paidByLeaver {
+            toast.body = "\(names) left the group. Carry on without them?"
+            toast.action = "Carry on"
+            toast.perform = { [weak self] in self?.repeatWithoutLeavers(template.id) }
+        }
+        Toasts.shared.show(toast)
+    }
+
+    /// Carries a repeating expense on without the people who left: this month's copy is split among the rest in the
+    /// same proportions, and repeats from now on in their place. The expense it repeated from keeps its split as it
+    /// was (it's history), and stops repeating.
+    func repeatWithoutLeavers(_ templateID: String) {
+        guard let template = groupExpenses.first(where: { $0.id == templateID }), let group = groups[template.groupID] else { return }
+        let gone = repeatLeavers(template)
+        guard !gone.isEmpty else { return }
+        let members = Set(group.members)
+        guard Set(template.paidAmounts.keys).isSubset(of: members) else {
+            showToast("\(template.title) was paid by someone who has left. Edit it to say who pays now.")
+            return
+        }
+        let kept = template.splits.filter { members.contains($0.key) && $0.value > 0 }
+        guard !kept.isEmpty else { return }
+        let month = DayCalendar.monthText(monthIndex)
+        let id = Self.repeatID(of: template.id, month: month)
+        guard !deletedGroupExpenseIDs.contains(id), !groupExpenses.contains(where: { $0.id == id }) else { return }
+        let splits = Self.wholeParts(kept.mapValues { Double($0) }, total: template.amount, order: group.members)
+        var copy = GroupExpense(id: id, groupID: template.groupID, title: template.title, amount: template.amount, paidBy: template.paidBy,
+                                splits: splits, day: min(template.day, daysInMonth(ago: 0), today), category: template.category, monthsAgo: 0)
+        copy.note = template.note
+        copy.method = template.method
+        copy.payments = template.payments.map { ExpensePayment(id: "\(id)-\($0.person)", person: $0.person, amount: $0.amount, method: $0.method) }
+        copy.reimbursed = template.reimbursed
+        // This one repeats from now on; the old one is history.
+        copy.repeatMonthly = true
+        if let index = groupExpenses.firstIndex(where: { $0.id == templateID }) {
+            groupExpenses[index].repeatMonthly = nil
+            groupExpenses[index].repeatHeld = nil
+        }
+        groupExpenses.insert(copy, at: 0)
+        syncTxn(for: copy, source: "Group")
+        showToast("\(template.title) carries on without \(gone.map { name($0) }.joined(separator: " and ")), split among the rest")
     }
 }
