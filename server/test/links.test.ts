@@ -26,6 +26,8 @@ describe('invite links', () => {
     expect(page.headers['content-type']).toContain('text/html');
     expect(page.text).toContain('Join Goa &lt;trip&gt; on Veya Money');
     expect(page.text).toContain(`veyamoney://invite/${inv.body.code}`);
+    // Who's in already, as a count and avatars: never a name.
+    expect(page.text).toContain('1 joined');
     const gone = await api().get('/invite/NOPE2345').expect(200);
     expect(gone.text).toContain('This invite has expired');
   });

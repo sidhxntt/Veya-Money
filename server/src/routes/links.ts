@@ -36,12 +36,22 @@ linksRouter.get('/invite/:code', async (req, res) => {
     ? (await prisma.groupMember.findFirst({ where: { id: invite.memberId, leftAt: null }, select: { userId: true } }))?.userId != null
     : false;
   const live = invite && !invite.group.deleted && invite.expiresAt > new Date() && !spent;
+  // Who's in already, for the cover: how many, and each one's avatar. No names leave here.
+  const members = live && invite ? await prisma.groupMember.findMany({
+    where: { groupId: invite.groupId, userId: { not: null }, leftAt: null, role: { notIn: ['guest', 'kitty', 'deleted'] } },
+    orderBy: { createdAt: 'asc' },
+    select: { extra: true, user: { select: { gender: true } } },
+  }) : [];
+  const joined = members.map((m) => {
+    const picked = (m.extra as { gender?: unknown } | null)?.gender;
+    return typeof picked === 'string' && picked !== 'unspecified' ? picked : m.user?.gender ?? 'unspecified';
+  });
   // The page carries its own styles and one script (its moving ground): allowed by nonce, and nothing else is.
   const nonce = randomBytes(16).toString('base64');
   res.set('Content-Security-Policy',
-    `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    `default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
   res.type('html').set('cache-control', 'no-store').send(invitePage({
-    live: Boolean(live), code, nonce, groupName: invite?.group.name, colorIndex: invite?.group.colorIndex,
+    live: Boolean(live), code, nonce, joined, groupName: invite?.group.name, colorIndex: invite?.group.colorIndex,
     // TODO(app-store): set APP_STORE_URL once the app is listed.
     storeUrl: config.APP_STORE_URL,
   }));

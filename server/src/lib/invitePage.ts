@@ -9,6 +9,8 @@
  * steps and the code down the right.
  */
 
+import { AVATARS } from './inviteAvatars.js';
+
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** A group's cover paints, as in the app (deep, main, light, bright): Lagoon, Ember, Sky, Meadow. */
@@ -35,6 +37,12 @@ const STYLE = `
   .vm-kicker{margin:0 0 6px;font-size:13px;color:rgba(255,255,255,.82)}
   .vm-name{margin:0;font-size:30px;line-height:1.12;font-weight:700;letter-spacing:-.01em;color:#fff;overflow-wrap:anywhere}
   .vm-line{margin:8px 0 0;font-size:14px;color:rgba(255,255,255,.82)}
+  .vm-who{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:16px}
+  .vm-faces{display:flex;align-items:center}
+  .vm-faces span,.vm-faces svg{flex:none;display:block;width:46px;height:46px;margin-right:-16px;background:center/cover no-repeat}
+  .vm-faces>:last-child{margin-right:0}
+  .vm-more{flex:none;margin-left:22px;font-size:13px;font-weight:600;color:rgba(255,255,255,.82)}
+  .vm-count{font-size:14px;font-weight:600;color:#fff}
   .vm-btn{display:flex;align-items:center;justify-content:center;min-height:54px;padding:10px 20px;border-radius:999px;font-size:16px;font-weight:600;text-align:center;text-decoration:none}
   .vm-pill{color:#0A0A0C;background:#F5F5F7}
   .vm-ghost{color:#F5F5F7;background:#141416;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
@@ -62,6 +70,10 @@ const STYLE = `
   .vm-grid .vm-kicker{margin-bottom:10px;font-size:17px}
   .vm-grid .vm-name{font-size:clamp(44px,5vw,76px)}
   .vm-grid .vm-line{margin-top:14px;font-size:19px}
+  .vm-grid .vm-who{gap:8px 16px;margin-top:26px}
+  .vm-grid .vm-faces span,.vm-grid .vm-faces svg{width:64px;height:64px;margin-right:-22px}
+  .vm-grid .vm-more{margin-left:30px;font-size:16px}
+  .vm-grid .vm-count{font-size:18px}
   .vm-grid .vm-side{display:flex;flex-direction:column;gap:16px;min-width:0}
   .vm-grid .vm-btn{min-height:66px;font-size:18px}
   .vm-grid .vm-desk{display:block;margin:0 6px;font-size:14px;color:#9A9AA2;text-align:center}
@@ -141,9 +153,29 @@ export interface InvitePage {
   colorIndex?: number;
   /** The App Store page, once the app is listed. Without it the page has no download button. */
   storeUrl?: string | null;
+  /** Who has joined, as avatars only: each one's avatar kind ("male", "female", anything else is the plain one).
+   * No names: anyone with the link can open this page. */
+  joined?: string[];
   /** The page's script runs under this nonce; the route sends the same one in its Content-Security-Policy. */
   nonce?: string;
 }
+
+/** The app's two avatars, as the ground of a class each. */
+const FACES = `.vm-m{background-image:url(${AVATARS.male})}.vm-f{background-image:url(${AVATARS.female})}`;
+
+/** The plain avatar, for someone with no picture of their own. */
+const PLAIN = '<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="14" fill="rgba(255,255,255,.22)"/><circle cx="22" cy="18.6" r="4.4" fill="#fff"/><path d="M13.8 30.2c1.3-3.9 4.4-5.8 8.2-5.8s6.9 1.9 8.2 5.8" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg>';
+
+/** Who's in already: up to six avatars and the count. Faces only, never a name. */
+const who = (joined: string[]) => {
+  if (joined.length === 0) return '';
+  // The two pictures are in the page once, as the ground of a class (see `faces` below), however many wear them.
+  const faces = joined.slice(0, 6).map((kind) => (kind === 'male' ? '<span class="vm-m"></span>'
+    : kind === 'female' ? '<span class="vm-f"></span>' : PLAIN)).join('');
+  const more = joined.length > 6 ? `<span class="vm-more">+${joined.length - 6}</span>` : '';
+  const label = `${joined.length} joined`;
+  return `\n<div class="vm-who" role="img" aria-label="${joined.length === 1 ? '1 person has joined' : `${joined.length} people have joined`}"><span class="vm-faces">${faces}</span>${more}<span class="vm-count">${label}</span></div>`;
+};
 
 /** The cover's paint: the group's four colours poured over each other. */
 const cover = (index: number) => {
@@ -151,13 +183,13 @@ const cover = (index: number) => {
   return `background:radial-gradient(70% 60% at 92% 4%,${bright} 0,transparent 62%),radial-gradient(75% 65% at 6% 12%,${light} 0,transparent 60%),radial-gradient(120% 95% at 50% 108%,${deep} 0,transparent 68%),${main}`;
 };
 
-export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl, nonce }: InvitePage): string {
+export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl, joined = [], nonce }: InvitePage): string {
   const title = live ? `Join ${groupName} on Veya Money` : 'This invite has expired';
   const body = live
     ? `<section class="vm-cover" style="${cover(colorIndex)}">
 <p class="vm-kicker">You&#39;re invited to join</p>
 <h1 class="vm-name">${escape(groupName)}</h1>
-<p class="vm-line">Split expenses together on Veya Money.</p>
+<p class="vm-line">Split expenses together on Veya Money.</p>${who(joined)}
 </section>
 <div class="vm-side">
 <a class="vm-btn vm-pill" href="veyamoney://invite/${code}">Open in Veya Money</a>
@@ -182,7 +214,7 @@ ${storeUrl ? `<a class="vm-btn vm-ghost" href="${escape(storeUrl)}">Get the app<
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#000000">
 <title>${escape(title)}</title>
-<style>${STYLE}</style></head>
+<style>${STYLE}${live && joined.length > 0 ? FACES : ''}</style></head>
 <body><canvas id="vm-bg" aria-hidden="true"></canvas><main class="vm"><div class="vm-in ${live ? 'vm-grid' : 'vm-lone'}">
 <p class="vm-brand">${MARK}<span>Veya Money</span></p>
 ${body}
