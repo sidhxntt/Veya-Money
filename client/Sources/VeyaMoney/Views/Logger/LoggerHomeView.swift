@@ -178,9 +178,29 @@ struct LoggerHomeView: View {
             Text("Spent in \(store.monthName)")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Till.ink2)
-            // the same weight as the Goals & plans total: not bold
-            TillMoney(text: store.inr(spend), size: 66, value: Double(spend), weight: .medium)
-                .padding(.top, 2)
+            HStack(alignment: .center, spacing: 3) {
+                // the same weight as the Goals & plans total: not bold
+                TillMoney(text: store.inr(spend), size: 66, value: Double(spend), weight: .medium)
+                    .layoutPriority(1)
+                // A small arrow beside the total: the month's insights. Drawn 30 pt wide, pressable over 44.
+                Button {
+                    store.push(.monthInsights)
+                } label: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Till.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Till.tile))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.07), lineWidth: 0.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TillPress(scale: 0.9))
+                .accessibilityLabel("\(store.monthName) insights")
+                .accessibilityHint("Opens this month's insights")
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
             Group {
                 if limit > 0 {
                     let pct = Int((Double(spend) / Double(limit) * 100).rounded())
@@ -222,27 +242,30 @@ struct LoggerHomeView: View {
     private func lenses(width: CGFloat) -> some View {
         let unit = max(0, (width - 16) / 3.24)
         let month = store.txns.filter { $0.monthsAgo == 0 && store.isCounted($0) }
-        let shared = month.filter { $0.groupID != nil }
+        // Repeats are counted over the month.
         let repeats = month.filter { $0.recurringID != nil || $0.billID != nil }
+        // Money in is counted over the last seven days, like This week.
+        let incoming = store.weekIncome
+        let cameIn = incoming.reduce(0) { $0 + $1.total }
         // The last seven days against the seven before, as This week counts them. (The month is the big figure above.)
         let days = store.weekOrdinals
         let week = store.spend(inOrdinals: days)
         let weekBefore = store.spend(inOrdinals: days.map { $0 - 7 })
         let change: Int? = weekBefore > 0 ? Int((Double(week - weekBefore) / Double(weekBefore) * 100).rounded()) : nil
-        let sharedTotal = shared.reduce(0) { $0 + $1.share }
         let repeatTotal = repeats.reduce(0) { $0 + $1.share }
         return HStack(spacing: 8) {
             TillLensTile(title: "This week", mark: .none, value: store.inr(week), amount: Double(week),
                          detail: change.map { $0 == 0 ? "Same as last" : $0 < 0 ? "↓ \(-$0)% vs last" : "↑ \($0)% vs last" } ?? "Last 7 days",
                          detailColor: change.map { $0 <= 0 ? Till.good : Till.bad } ?? Till.ink2,
-                         selected: lens == .all, outlined: true, width: unit * 1.24) {
+                         selected: lens == .all, outlined: true, width: unit * 1.14) {
                 // Already showing everything: open the week.
                 if lens == .all { store.push(.weeklySummary) } else { pick(.all) }
             }
             .accessibilityHint(lens == .all ? "Opens this week" : "Shows every payment")
-            TillLensTile(title: "Shared", mark: .ring, value: "\(shared.count)", amount: Double(shared.count),
-                         detail: shared.isEmpty ? "None this month" : "\(store.inr(sharedTotal)) yours",
-                         selected: lens == .shared, width: unit) { pick(.shared) }
+            TillLensTile(title: "Money in", mark: .arrowIn, value: store.inr(cameIn), amount: Double(cameIn),
+                         detail: incoming.isEmpty ? "None this week" : "Last 7 days",
+                         selected: lens == .moneyIn, width: unit * 1.1) { pick(.moneyIn) }
+            .accessibilityHint(lens == .moneyIn ? "Shows spending again" : "Draws the line from money in")
             TillLensTile(title: "Repeats", mark: .tone, value: "\(repeats.count)", amount: Double(repeats.count),
                          detail: repeats.isEmpty ? "None yet" : "\(store.inr(repeatTotal)) fixed",
                          selected: lens == .repeats, width: unit) { pick(.repeats) }

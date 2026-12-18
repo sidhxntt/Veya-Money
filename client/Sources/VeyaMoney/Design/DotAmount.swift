@@ -134,32 +134,19 @@ struct DotText: View {
     @State private var kick = Date.distantPast
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !moving)) { ctx in
-            Canvas { g, _ in
-                let p = Double(pitch)
-                if let board {
-                    for r in 0..<board.rows {
-                        for c in 0..<board.cols {
-                            let rect = CGRect(x: (Double(c) + 0.5) * p - p * 0.3, y: (Double(r) + 0.5) * p - p * 0.3, width: p * 0.6, height: p * 0.6)
-                            g.fill(Path(ellipseIn: rect), with: .color(tone.opacity(0.115)))
-                        }
-                    }
-                }
-                for dot in field.dots {
-                    let s = dot.state(at: ctx.date)
-                    guard s.opacity > 0.001 else { continue }
-                    let cx = (s.c + 0.5) * p, cy = (s.r + Double(litTop) + 0.5) * p
-                    let d = p * 0.74 * s.scale
-                    if glow {
-                        g.fill(Path(ellipseIn: CGRect(x: cx - d * 1.1, y: cy - d * 1.1, width: d * 2.2, height: d * 2.2)),
-                               with: .color(tone.opacity(0.14 * s.opacity)))
-                    }
-                    g.fill(Path(ellipseIn: CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)), with: .color(tone.opacity(s.opacity)))
-                }
+        let key = DotField.key(text, shift: shift)
+        Group {
+            if moving {
+                // Dots are travelling: draw every frame.
+                TimelineView(.animation) { ctx in drawing(at: ctx.date, key: key) }
+            } else {
+                // Still: one drawing with every dot where it ends up. There's no paused clock here, so a drawing can't
+                // be left holding a time from before the dots arrived (one way the board could come out empty).
+                drawing(at: nil, key: key)
             }
         }
-        .onAppear { if field.dots.isEmpty { field.reset(text, shift: shift) } }
-        .onChange(of: "\(text)|\(shift)") {
+        .onAppear { if field.key != key { field.reset(text, shift: shift) } }
+        .onChange(of: key) {
             field.settle(text, shift: shift, at: .now, still: reduce)
             kick = .now
             moving = !reduce
@@ -173,6 +160,46 @@ struct DotText: View {
             moving = false
         }
         .accessibilityHidden(true)
+    }
+
+    /// The board and its lit dots. `date` nil: the dots at rest.
+    private func drawing(at date: Date?, key: String) -> some View {
+        Canvas { g, _ in
+            let p = Double(pitch)
+            if let board {
+                for r in 0..<board.rows {
+                    for c in 0..<board.cols {
+                        let rect = CGRect(x: (Double(c) + 0.5) * p - p * 0.3, y: (Double(r) + 0.5) * p - p * 0.3, width: p * 0.6, height: p * 0.6)
+                        g.fill(Path(ellipseIn: rect), with: .color(tone.opacity(0.115)))
+                    }
+                }
+            }
+            if field.key == key {
+                let at = date ?? .distantFuture
+                for dot in field.dots {
+                    let s = dot.state(at: at)
+                    lit(&g, c: s.c, r: s.r, opacity: s.opacity, scale: s.scale)
+                }
+            } else {
+                // The field hasn't caught up with the text: this was drawn before the field was filled, or the text
+                // changed while it was off screen. Draw the text as it stands, so the amount is never blank or old.
+                for pt in DotField.layout(text) {
+                    lit(&g, c: Double(pt.c + shift), r: Double(pt.r), opacity: 1, scale: 1)
+                }
+            }
+        }
+    }
+
+    private func lit(_ g: inout GraphicsContext, c: Double, r: Double, opacity: Double, scale: Double) {
+        guard opacity > 0.001 else { return }
+        let p = Double(pitch)
+        let cx = (c + 0.5) * p, cy = (r + Double(litTop) + 0.5) * p
+        let d = p * 0.74 * scale
+        if glow {
+            g.fill(Path(ellipseIn: CGRect(x: cx - d * 1.1, y: cy - d * 1.1, width: d * 2.2, height: d * 2.2)),
+                   with: .color(tone.opacity(0.14 * opacity)))
+        }
+        g.fill(Path(ellipseIn: CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)), with: .color(tone.opacity(opacity)))
     }
 }
 
@@ -195,7 +222,11 @@ final class DotField {
     }
 
     private(set) var dots: [Dot] = []
+    /// The text (and shift) the dots are laid out for: `key(_:shift:)`. Empty until the first text is set.
+    private(set) var key = ""
     private var seq = 0
+
+    static func key(_ text: String, shift: Int) -> String { "\(text)|\(shift)" }
 
     /// Seven rows per glyph, "1" is a lit dot. Figures are five dots wide, the comma two, the point one.
     private static let font: [Character: [[Bool]]] = {
@@ -250,6 +281,7 @@ final class DotField {
     }
 
     func reset(_ text: String, shift: Int = 0) {
+        key = Self.key(text, shift: shift)
         dots = Self.layout(text).map {
             Dot(id: newID(), c: Tween(Double($0.c + shift)), r: Tween(Double($0.r)), fade: Tween(1), scale: Tween(1), home: ($0.c + shift, $0.r))
         }
@@ -322,6 +354,7 @@ final class DotField {
         }
         next += dots.filter(\.out)
         dots = next
+        key = Self.key(text, shift: shift)
     }
 
     func sweep() { dots.removeAll(where: \.out) }

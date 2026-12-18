@@ -98,7 +98,9 @@ private struct TillBackdrop: ViewModifier {
 }
 
 /// What the tank lights up.
-enum TillLens: Equatable { case all, shared, repeats }
+/// What the line under the total is drawn from. `shared` has no tile on the Logger home any more (Money in took its
+/// place); the goal screen and the marble pile still use it.
+enum TillLens: Equatable { case all, shared, repeats, moneyIn }
 
 /// One marble: one payment this month (your share).
 struct TillMarble: Equatable {
@@ -183,6 +185,8 @@ final class TillSim {
         case .all: return 1
         case .shared: return flag[i] & 1 != 0 ? 1 : 0.14
         case .repeats: return flag[i] & 2 != 0 ? 1 : 0.14
+        // Marbles are payments: none of them is money in.
+        case .moneyIn: return 0.14
         }
     }
 
@@ -1072,7 +1076,7 @@ struct TillPulseDot: View {
 
 /// A number under the tank that also works as a lens on the pile.
 struct TillLensTile: View {
-    enum Mark { case none, ring, tone }
+    enum Mark { case none, ring, tone, arrowIn }
 
     let title: String
     let mark: Mark
@@ -1096,6 +1100,12 @@ struct TillLensTile: View {
                     case .none: EmptyView()
                     case .ring: Circle().strokeBorder(white ? Till.ground : Till.ink2, lineWidth: 1.5).frame(width: 9, height: 9)
                     case .tone: Circle().strokeBorder(Till.toneColor, lineWidth: 1.5).frame(width: 9, height: 9)
+                    // Money coming in, as on the Pocket's cards.
+                    case .arrowIn:
+                        Image(systemName: "arrow.down.left")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(white ? Color(hex: 0x14753F) : Till.good)
+                            .accessibilityHidden(true)
                     }
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))

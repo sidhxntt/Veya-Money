@@ -37,6 +37,8 @@ struct PlanHomeView: View {
                                            selection: $store.planMain, height: 42, fontSize: 15)
                             addButton
                         }
+                        // The financial picture sits just under Plan | Goals, on both.
+                        PictureEntry()
                         summaryLine
                     }
                     .padding(.horizontal, 20)
@@ -197,7 +199,6 @@ struct PlanHomeView: View {
                 if store.planner.style == .envelopes { envelopesCard }
                 if store.planner.style == .sinkingFunds { fundsCard }
                 MonthReview(plan: plan)
-                PictureEntry()
                 Button {
                     store.push(.planStyle(store.planner.style))
                 } label: {
@@ -215,7 +216,6 @@ struct PlanHomeView: View {
                     .frame(maxWidth: .infinity, minHeight: 40)
             } else {
                 MoneyPlansEntry()
-                PictureEntry()
                 if store.planner.incomes.isEmpty {
                     // A plan splits your income, so it helps to have that first.
                     Button { store.sheet = .income(nil) } label: {

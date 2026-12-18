@@ -1798,6 +1798,15 @@ extension AppStore {
 
     func spend(inOrdinals days: [Int]) -> Int { days.reduce(0) { $0 + spend(onOrdinal: $1) } }
 
+    /// A row that is money in, by the same rule as `moneyIn(monthsAgo:)`: income, not a settle-up or a refund.
+    func isIncome(_ t: Txn) -> Bool { t.status == .logged && t.kind == .income && accountCounts(t) }
+
+    /// Money that came in over the last seven days.
+    var weekIncome: [Txn] {
+        let range = (todayOrdinal - 6)...todayOrdinal
+        return txns.filter { isIncome($0) && range.contains(ordinal(day: $0.day, monthsAgo: $0.monthsAgo)) }
+    }
+
     /// Counted rows in the last seven days.
     var weekTxns: [Txn] {
         let range = (todayOrdinal - 6)...todayOrdinal
