@@ -30,7 +30,11 @@ const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<':
 linksRouter.get('/invite/:code', async (req, res) => {
   const code = String(req.params.code).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const invite = await prisma.invite.findUnique({ where: { code }, include: { group: { select: { name: true, deleted: true } } } });
-  const live = invite && !invite.group.deleted && invite.expiresAt > new Date();
+  // A personal invite is spent once the person it was for has joined.
+  const spent = invite?.memberId
+    ? (await prisma.groupMember.findFirst({ where: { id: invite.memberId, leftAt: null }, select: { userId: true } }))?.userId != null
+    : false;
+  const live = invite && !invite.group.deleted && invite.expiresAt > new Date() && !spent;
   const title = live ? `Join ${invite.group.name} on Veya Money` : 'This invite has expired';
   const body = live
     ? `You've been invited to split expenses in <b>${escape(invite.group.name)}</b>.`

@@ -437,3 +437,115 @@ describe('settle-ups confirmed by the bank (edge case R19)', () => {
     await api().patch(`/v1/groups/${g}/settlements/${uuid()}`).set(asha.auth).send({ extra: {} }).expect(404);
   });
 });
+
+describe('people who are not on the app yet', () => {
+  const setUp = async () => {
+    const owner = await signIn(undefined, 'Bhavna');
+    const g = uuid();
+    const m = { owner: uuid(), arnav: uuid(), rahul: uuid() };
+    await api().post('/v1/groups').set(owner.auth).send({
+      id: g, myMemberId: m.owner, name: 'Goa trip', members: [{ id: m.arnav, name: 'Arnavv' }, { id: m.rahul, name: 'Rahul' }],
+    }).expect(201);
+    return { owner, g, m };
+  };
+
+  it('a personal invite is for one person, works once, and takes their own name', async () => {
+    const { owner, g, m } = await setUp();
+    const first = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(201);
+    expect(first.body.memberId).toBe(m.arnav);
+    // Asking again ends the link before.
+    const inv = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(201);
+    const arnav = await signIn(undefined, 'Arnav');
+    await api().get(`/v1/invites/${first.body.code}`).set(arnav.auth).expect(404);
+
+    const preview = await api().get(`/v1/invites/${inv.body.code}`).set(arnav.auth).expect(200);
+    expect(preview.body.for).toEqual({ id: m.arnav, name: 'Arnavv' });
+    expect(preview.body.invitedBy).toBe('Bhavna');
+
+    // Whatever is asked for, a personal invite joins as the person it was made for.
+    const join = await api().post(`/v1/invites/${inv.body.code}/accept`).set(arnav.auth).send({ memberId: m.rahul }).expect(201);
+    expect(join.body).toMatchObject({ groupId: g, memberId: m.arnav, joined: true });
+    const detail = await api().get(`/v1/groups/${g}`).set(owner.auth).expect(200);
+    expect(detail.body.members.find((x: { id: string }) => x.id === m.arnav)).toMatchObject({ name: 'Arnav', hasApp: true });
+    expect(detail.body.members.find((x: { id: string }) => x.id === m.rahul)).toMatchObject({ name: 'Rahul', hasApp: false });
+
+    // Spent: nobody else can use it, and no new one can be made for someone who has joined.
+    const stranger = await signIn(undefined, 'Stranger');
+    await api().get(`/v1/invites/${inv.body.code}`).set(stranger.auth).expect(404);
+    await api().post(`/v1/invites/${inv.body.code}/accept`).set(stranger.auth).expect(404);
+    await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(409);
+    await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: uuid() }).expect(404);
+  });
+
+  it('resetting the group link ends the old one and leaves personal links alone', async () => {
+    const { owner, g, m } = await setUp();
+    const old = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).expect(201);
+    expect(old.body.memberId).toBeNull();
+    const personal = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.rahul }).expect(201);
+    const fresh = await api().post(`/v1/groups/${g}/invites/reset`).set(owner.auth).expect(201);
+    expect(fresh.body.code).not.toBe(old.body.code);
+
+    const joiner = await signIn(undefined, 'Joiner');
+    await api().get(`/v1/invites/${old.body.code}`).set(joiner.auth).expect(404);
+    const open = await api().get(`/v1/invites/${fresh.body.code}`).set(joiner.auth).expect(200);
+    expect(open.body.for).toBeNull();
+    await api().get(`/v1/invites/${personal.body.code}`).set(joiner.auth).expect(200);
+    const outsider = await signIn();
+    await api().post(`/v1/groups/${g}/invites/reset`).set(outsider.auth).expect(403);
+  });
+
+  it('the owner can undo a join that went to the wrong person', async () => {
+    const { owner, g, m } = await setUp();
+    const inv = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).expect(201);
+    const wrong = await signIn(undefined, 'Wrong person');
+    await api().post(`/v1/invites/${inv.body.code}/accept`).set(wrong.auth).send({ memberId: m.rahul }).expect(201);
+    await api().get(`/v1/groups/${g}`).set(wrong.auth).expect(200);
+
+    // Not for anyone but the owner, and not on the owner.
+    await api().post(`/v1/groups/${g}/members/${m.arnav}/unclaim`).set(wrong.auth).expect(403);
+    await api().post(`/v1/groups/${g}/members/${m.owner}/unclaim`).set(owner.auth).expect(400);
+
+    const undone = await api().post(`/v1/groups/${g}/members/${m.rahul}/unclaim`).set(owner.auth).expect(200);
+    expect(undone.body).toMatchObject({ changed: true, member: { id: m.rahul, hasApp: false } });
+    await api().get(`/v1/groups/${g}`).set(wrong.auth).expect(403);
+    // The place is free again, for the right person.
+    const right = await signIn(undefined, 'Rahul M');
+    const again = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.rahul }).expect(201);
+    await api().post(`/v1/invites/${again.body.code}/accept`).set(right.auth).expect(201);
+  });
+
+  it('someone who joined one of your groups is put on their name in another, and a guest can become a member', async () => {
+    const { owner, g, m } = await setUp();
+    const arnav = await signIn(undefined, 'Arnav');
+    const inv = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(201);
+    await api().post(`/v1/invites/${inv.body.code}/accept`).set(arnav.auth).expect(201);
+
+    // A second group where the same person was added by name, with a one-off guest.
+    const flat = uuid();
+    const f = { owner: uuid(), arnav: uuid(), guest: uuid() };
+    await api().post('/v1/groups').set(owner.auth).send({
+      id: flat, myMemberId: f.owner, name: 'Flat', members: [{ id: f.arnav, name: 'Arnavv' }, { id: f.guest, name: 'Dad', role: 'guest' }],
+    }).expect(201);
+    await api().get(`/v1/groups/${flat}`).set(arnav.auth).expect(403);
+    const me = await api().get('/v1/me').set(arnav.auth).expect(200);
+    const account = me.body.user?.id ?? me.body.id;
+    const put = await api().patch(`/v1/groups/${flat}/members/${f.arnav}`).set(owner.auth).send({ name: 'Arnavv', userId: account }).expect(200);
+    expect(put.body.member).toMatchObject({ name: 'Arnav', hasApp: true });
+    await api().get(`/v1/groups/${flat}`).set(arnav.auth).expect(200);
+
+    // An account you have never shared a group with can't be put on a row this way.
+    const stranger = await signIn(undefined, 'Stranger');
+    const strangerMe = await api().get('/v1/me').set(stranger.auth).expect(200);
+    const third = uuid();
+    await api().post(`/v1/groups/${flat}/members`).set(owner.auth).send({ id: third, name: 'Third' }).expect(201);
+    const no = await api().patch(`/v1/groups/${flat}/members/${third}`).set(owner.auth)
+      .send({ name: 'Third', userId: strangerMe.body.user?.id ?? strangerMe.body.id }).expect(200);
+    expect(no.body.member).toMatchObject({ name: 'Third', hasApp: false });
+
+    const promoted = await api().patch(`/v1/groups/${flat}/members/${f.guest}`).set(owner.auth).send({ role: 'member' }).expect(200);
+    expect(promoted.body.member.role).toBe('member');
+    // A role is only ever raised from guest: the owner stays the owner.
+    const still = await api().patch(`/v1/groups/${flat}/members/${f.owner}`).set(owner.auth).send({ role: 'member' }).expect(200);
+    expect(still.body.member.role).toBe('owner');
+  });
+});

@@ -286,12 +286,16 @@ model GroupEvent {
 model Invite {
   code      String   @id
   groupId   String   @map("group_id") @db.Uuid
+  /// A personal invite: the one member (someone added by name who hasn't joined) this link is for. It works once,
+  /// for that person. Null: the group's own link, which anyone holding it can join with.
+  memberId  String?  @map("member_id") @db.Uuid
   createdBy String?  @map("created_by") @db.Uuid
   expiresAt DateTime @map("expires_at") @db.Timestamptz
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
+  @@index([memberId])
   @@map("invites")
 }
 

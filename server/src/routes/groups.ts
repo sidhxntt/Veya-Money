@@ -264,10 +264,37 @@ groupsRouter.post('/:groupId/members', async (req, res) => {
 groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
   const userId = me(req);
   const { groupId, memberId } = req.params as { groupId: string; memberId: string };
-  const { member: actor } = await memberOf(groupId, userId);
-  const input = body(req, z.object({ name: z.string().trim().min(1).max(60), phone: z.string().nullable(), upi: z.string().nullable(), extra }).partial());
+  const { group, member: actor } = await memberOf(groupId, userId);
+  const input = body(req, z.object({
+    name: z.string().trim().min(1).max(60), phone: z.string().nullable(), upi: z.string().nullable(), extra,
+    /** Someone with the app you've shared a group with, for a row nobody has joined as: they're in straight away. */
+    userId: uuid,
+    /** `member` makes a one-off guest a full member of the group. Nothing else changes a role here. */
+    role: z.enum(['member', 'guest', 'kitty']),
+  }).partial());
   const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId } });
   if (!target) throw notFound('Member not found');
+  // The same person joined another group of yours from their link: this row becomes theirs too.
+  if (input.userId && !target.userId && target.leftAt === null && !UNCLAIMABLE.includes(target.role) && input.userId !== userId) {
+    const account = (await known(userId, [input.userId])).get(input.userId);
+    const inAlready = account ? await prisma.groupMember.findFirst({ where: { groupId, userId: account.id, leftAt: null } }) : null;
+    if (account && !inAlready) {
+      const joined = await groupTransaction(async (tx) => {
+        const row = await tx.groupMember.update({
+          where: { id: memberId },
+          data: { userId: account.id, name: account.name || target.name, phone: account.phone ?? target.phone, upi: account.upi ?? target.upi, role: 'member' },
+        });
+        await bump(tx, 'group_members', memberId);
+        await tx.invite.deleteMany({ where: { memberId } });
+        await groupEvent(tx, groupId, userId, 'member.joined', { memberId, name: row.name }, { title: group.name, body: `${row.name} was added` });
+        return row;
+      });
+      return res.json({ member: memberShape(joined) });
+    }
+  }
+  // An account or a role never rides along with ordinary details.
+  const role = input.role;
+  const details = { name: input.name, phone: input.phone, upi: input.upi, extra: input.extra };
   if (target.userId && target.userId !== userId) throw forbidden('People with the app edit their own details');
   // Settle-ups pay to these, so on someone else's row only the owner can change them. Sending the same value is fine.
   if (target.userId !== userId && actor.role !== 'owner') {
@@ -276,9 +303,35 @@ groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
       throw forbidden("Only the group's owner can change someone's UPI ID or phone number");
     }
   }
-  const member = await prisma.groupMember.update({ where: { id: memberId }, data: { ...input, extra: input.extra as object | undefined } });
+  const promote = role === 'member' && target.role === 'guest';
+  const member = await prisma.groupMember.update({
+    where: { id: memberId },
+    data: { ...details, extra: details.extra as object | undefined, ...(promote ? { role: 'member' } : {}) },
+  });
   await bump(prisma, 'group_members', memberId);
   res.json({ member: memberShape(member) });
+});
+
+/**
+ * Undoes a join: the account comes off the row, which goes back to "not joined yet" with its name, expenses and
+ * balance as they were. For when an invite reached the wrong person. Only the group's owner can, and not to themselves.
+ */
+groupsRouter.post('/:groupId/members/:memberId/unclaim', async (req, res) => {
+  const userId = me(req);
+  const { groupId, memberId } = req.params as { groupId: string; memberId: string };
+  const { member: actor } = await memberOf(groupId, userId);
+  if (actor.role !== 'owner') throw forbidden("Only the group's owner can undo a join");
+  const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
+  if (!target) throw notFound('Member not found');
+  if (target.id === actor.id || target.role === 'owner') throw badRequest("You can't undo your own place in the group");
+  if (!target.userId) return res.json({ member: memberShape(target), changed: false });
+  const member = await groupTransaction(async (tx) => {
+    const row = await tx.groupMember.update({ where: { id: memberId }, data: { userId: null } });
+    await bump(tx, 'group_members', memberId);
+    await groupEvent(tx, groupId, userId, 'member.unclaimed', { memberId, name: row.name });
+    return row;
+  });
+  res.json({ member: memberShape(member), changed: true });
 });
 
 /**
@@ -669,16 +722,47 @@ const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 /** 8 characters from a crypto-strong source, so codes can't be guessed from earlier ones. */
 export const inviteCode = () => Array.from({ length: 8 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join('');
 
+const INVITE_DAYS = 14;
+const inviteExpiry = () => new Date(Date.now() + INVITE_DAYS * 24 * 3600_000);
+// `url` is the one to share (opens the app, or a web page without it); null until APP_LINK_DOMAIN is set.
+const inviteShape = (invite: { code: string; expiresAt: Date; memberId: string | null }) => ({
+  code: invite.code, link: `veyamoney://invite/${invite.code}`, url: inviteUrl(invite.code), expiresAt: invite.expiresAt, memberId: invite.memberId,
+});
+
+/**
+ * An invite link. With no body it is the group's own: anyone holding it can join, until it expires. With `memberId`
+ * it is personal, for one person added by name who hasn't joined: it works once, for them, and making a new one
+ * for the same person ends the one before.
+ */
 groupsRouter.post('/:groupId/invites', async (req, res) => {
   if (!config.FEATURE_INVITES) throw unavailable('Invites are paused for a moment. Try again later.');
   const userId = me(req);
   const groupId = req.params.groupId!;
   await memberOf(groupId, userId);
+  const { memberId } = body(req, z.object({ memberId: uuid.optional() }).default({}));
+  if (memberId) {
+    const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
+    if (!target || UNCLAIMABLE.includes(target.role)) throw notFound('That person is not in this group');
+    if (target.userId) throw conflict(`${target.name} has already joined`);
+    await prisma.invite.deleteMany({ where: { memberId } });
+  }
   const invite = await prisma.invite.create({
-    data: { code: inviteCode(), groupId, createdBy: userId, expiresAt: new Date(Date.now() + 14 * 24 * 3600_000) },
+    data: { code: inviteCode(), groupId, memberId: memberId ?? null, createdBy: userId, expiresAt: inviteExpiry() },
   });
-  // `url` is the one to share (opens the app, or a web page without it); null until APP_LINK_DOMAIN is set.
-  res.status(201).json({ code: invite.code, link: `veyamoney://invite/${invite.code}`, url: inviteUrl(invite.code), expiresAt: invite.expiresAt });
+  res.status(201).json(inviteShape(invite));
+});
+
+/** Ends every link to the group that anyone could join with, at once, and makes a new one. Personal links stay. */
+groupsRouter.post('/:groupId/invites/reset', async (req, res) => {
+  if (!config.FEATURE_INVITES) throw unavailable('Invites are paused for a moment. Try again later.');
+  const userId = me(req);
+  const groupId = req.params.groupId!;
+  await memberOf(groupId, userId);
+  const invite = await prisma.$transaction(async (tx) => {
+    await tx.invite.deleteMany({ where: { groupId, memberId: null } });
+    return tx.invite.create({ data: { code: inviteCode(), groupId, memberId: null, createdBy: userId, expiresAt: inviteExpiry() } });
+  });
+  res.status(201).json(inviteShape(invite));
 });
 
 export const invitesRouter = Router();
@@ -697,10 +781,22 @@ async function liveInvite(code: string) {
 invitesRouter.get('/:code', inviteLimiter, async (req, res) => {
   const invite = await liveInvite((req.params as { code: string }).code);
   const members = await prisma.groupMember.findMany({ where: { groupId: invite.groupId, leftAt: null, role: { notIn: UNCLAIMABLE } } });
+  const alreadyMember = members.some((m) => m.userId === me(req));
+  // A personal invite names the one person it is for. Once they've joined it is spent.
+  const meant = invite.memberId ? members.find((m) => m.id === invite.memberId) : undefined;
+  if (invite.memberId && !alreadyMember) {
+    if (!meant) throw notFound('This invite is no longer valid. Ask for a new one.');
+    if (meant.userId) throw notFound('This invite has already been used. Ask for a new one.');
+  }
+  const inviter = invite.createdBy ? members.find((m) => m.userId === invite.createdBy) : undefined;
   res.json({
     group: { id: invite.group.id, name: invite.group.name, colorIndex: invite.group.colorIndex },
     members: members.map((m) => ({ id: m.id, name: m.name, claimed: m.userId !== null })),
-    alreadyMember: members.some((m) => m.userId === me(req)),
+    alreadyMember,
+    /** The person this link is for, when it is a personal one: "Is this you?" */
+    for: meant && !meant.userId ? { id: meant.id, name: meant.name } : null,
+    invitedBy: inviter?.name ?? null,
+    expiresAt: invite.expiresAt,
   });
 });
 
@@ -709,7 +805,9 @@ invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
   if (!config.FEATURE_INVITES) throw unavailable('Invites are paused for a moment. Try again later.');
   const userId = me(req);
   const invite = await liveInvite((req.params as { code: string }).code);
-  const { memberId } = body(req, z.object({ memberId: uuid.optional() }).default({}));
+  const picked = body(req, z.object({ memberId: uuid.optional() }).default({}));
+  // A personal invite joins as the person it was made for, whatever is asked.
+  const memberId = invite.memberId ?? picked.memberId;
   const groupId = invite.groupId;
   const already = await prisma.groupMember.findFirst({ where: { groupId, userId, leftAt: null } });
   if (already) return res.json({ groupId, memberId: already.id, joined: false });
@@ -721,7 +819,8 @@ invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
       const target = await tx.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
       if (!target || UNCLAIMABLE.includes(target.role)) throw notFound('That person is not in this group');
       if (target.userId) throw conflict('Someone has already joined as that person');
-      await tx.groupMember.update({ where: { id: memberId }, data: { userId, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role: target.role === 'guest' ? 'member' : target.role } });
+      // Their own name takes over from the one they were added by ("Arnavv" becomes "Arnav").
+      await tx.groupMember.update({ where: { id: memberId }, data: { userId, name: user.name || target.name, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role: target.role === 'guest' ? 'member' : target.role } });
       await bump(tx, 'group_members', memberId);
       id = memberId;
     } else {
@@ -729,6 +828,8 @@ invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
       await tx.groupMember.create({ data: { id, groupId, userId, name: user.name || 'New member', phone: user.phone, upi: user.upi } });
     }
     const name = (await tx.groupMember.findUniqueOrThrow({ where: { id } })).name;
+    // Joined as that person: their personal links are spent.
+    if (memberId) await tx.invite.deleteMany({ where: { memberId } });
     await groupEvent(tx, groupId, userId, 'member.joined', { memberId: id, name },
       { title: invite.group.name, body: `${name} joined the group` });
     return id;
