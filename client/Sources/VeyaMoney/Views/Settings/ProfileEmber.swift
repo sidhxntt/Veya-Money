@@ -441,6 +441,9 @@ struct EmberProfileScreen: View {
                     }
                 }
                 .padding(.top, 10)
+                // The financial picture, under Wren and Your stats.
+                ProfilePictureTile()
+                    .padding(.top, 9)
                 rows.padding(.top, 22)
                 Text("Veya Money \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                     .font(.ember(12.5))
@@ -749,6 +752,56 @@ struct EmberProfileScreen: View {
         }
     }
 
+}
+
+/// The way in to the financial picture, on Profile: one wide tile in the two tiles' style, with net worth or what
+/// it still needs. Its own view, so the picture is worked out when the money changes and not each time Profile
+/// redraws (the wallet above it moves with a finger).
+struct ProfilePictureTile: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let p = store.picture
+        let worth: String = (p.netWorth.amount < 0 ? "−" : "") + store.inr(p.netWorth.amount)
+        let note: String = p.missing.isEmpty ? "Net worth \(worth)"
+            : "Add \(ListFormatter.localizedString(byJoining: p.missing)) for your net worth"
+        Button {
+            Ember.Sound.row()
+            store.push(.picture)
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 19, weight: .light))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 48, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Ember.well))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Your financial picture")
+                        .font(.ember(18, .semibold))
+                        .tracking(-0.05)
+                        .foregroundStyle(Color.white)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(note)
+                        .font(.ember(14))
+                        .foregroundStyle(Ember.dim)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.white)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(EmberTileStyle())
+        .accessibilityHint("Opens your financial picture")
+    }
 }
 
 /// The Wren tile: the AI screen's black-glass drop, live and floating, over the word.

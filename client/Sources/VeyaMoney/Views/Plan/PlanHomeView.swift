@@ -37,8 +37,6 @@ struct PlanHomeView: View {
                                            selection: $store.planMain, height: 42, fontSize: 15)
                             addButton
                         }
-                        // The financial picture sits just under Plan | Goals, on both.
-                        PictureEntry()
                         summaryLine
                     }
                     .padding(.horizontal, 20)
