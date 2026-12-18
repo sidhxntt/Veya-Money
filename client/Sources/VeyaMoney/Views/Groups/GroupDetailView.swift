@@ -852,7 +852,7 @@ private struct InsightsTab: View {
             // it is. Who owes whom is the Balances tab; fewer payments is the Simplify page; the trip's own is Trip.
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 statTile("Group spend", store.inr(total), "\(expenses.count) expense\(expenses.count == 1 ? "" : "s")")
-                statTile("Your share", store.inr(myShare), total > 0 ? "\(myShare * 100 / total)% of total" : "—")
+                statTile("Your share", store.inr(myShare), total > 0 ? "\(wholePercent(myShare, of: total))% of total" : "—")
             }
             if !group.tripMode { monthCompareCard(expenses) }
             spendByDayCard(expenses)
@@ -879,7 +879,7 @@ private struct InsightsTab: View {
         let three = big.prefix(3).reduce(0) { $0 + $1.amount }
         let take: String
         if expenses.count > 3, total > 0 {
-            take = "The three biggest expenses are \(three * 100 / total)% of everything spent here."
+            take = "The three biggest expenses are \(wholePercent(three, of: total))% of everything spent here."
         } else {
             take = "\(parts.first?.label ?? "Other") is where most of it went."
         }
@@ -2860,13 +2860,15 @@ struct AcrossGroupsView: View {
     @ViewBuilder
     private func groupChart(_ rows: [GroupNet]) -> some View {
         if !rows.isEmpty {
-            balanceSection("Group by group", "Each group in its own colour. Up, the group owes you.") {
+            // "Its cover's colour": two groups can share a cover, so "its own colour" wasn't always true.
+            balanceSection("Group by group", "Each group in its cover\u{2019}s colour. Up, the group owes you.") {
                 ValueBars(items: rows.sorted { $0.net > $1.net }.map { row in
                               ValueBars.Item(id: row.groupID, label: row.name, value: row.net,
                                              color: Color(hex: Almanac.tint(group: store.groups[row.groupID]?.colorIndex ?? 0).color),
                                              detail: row.net >= 0 ? "owes you \(store.inr(row.net))" : "you owe \(store.inr(-row.net))")
                           },
                           height: 170,
+                          labelLines: rows.count > 5 ? 2 : 1,
                           short: { $0 == 0 ? "0" : ($0 > 0 ? "+" : "−") + shortINR(abs($0)) })
                     .accessibilityLabel("Group by group")
             }

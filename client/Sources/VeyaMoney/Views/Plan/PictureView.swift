@@ -197,6 +197,17 @@ struct PictureView: View {
             FigureRow(title: "Kept each month", figure: p.saving,
                       note: p.savingRate.map { "\($0)% of income" + ($0 < 0 ? ": spending more than comes in" : "") },
                       empty: "Needs income and a month logged") { store.sheet = .correctFigure(.saving) }
+            // What "kept" took off income: shown, so the three figures add up. It's what was logged, which can be
+            // less than the costs above when a bill or an EMI isn't being logged.
+            if let spent = p.spentLogged, let income = p.income, p.saving?.amount == income.amount - spent {
+                let listed: Int = p.fixedCosts.amount + (p.everydayTotal?.amount ?? 0)
+                let months: String = "Last \(p.spentLoggedMonths) month\(p.spentLoggedMonths == 1 ? "" : "s"): income less this is what's kept"
+                InvestDividerLine()
+                PlainLine(title: "Spent a month, as logged", value: store.inr(spent),
+                          note: listed > spent + max(500, spent / 10)
+                              ? months + ". It's less than the costs above, so some bills or EMIs may not be getting logged."
+                              : months + ".")
+            }
             InvestDividerLine()
             FigureRow(title: "Invested each month", figure: p.investing, note: "SIPs and investment payments",
                       empty: "None seen") { store.sheet = .correctFigure(.investing) }
@@ -224,7 +235,8 @@ struct PictureView: View {
     private func owe(_ p: FinancialPicture) -> some View {
         PictureSection(title: "What you owe") {
             FigureRow(title: "Credit card dues", figure: p.cardDebt,
-                      note: p.cardCarried ? "Carried: a card charged a fee or interest lately" : "From your card SMS",
+                      note: p.cardCarried ? "Carried: a card charged a fee or interest lately"
+                          : p.cardDebtFromBills ? "From the unpaid card bill in Bills" : "From your card SMS",
                       empty: "No card dues seen") { store.sheet = .correctFigure(.cardDebt) }
             ForEach(p.loans) { loan in
                 InvestDividerLine()
@@ -242,7 +254,13 @@ struct PictureView: View {
     private func more(_ p: FinancialPicture) -> some View {
         PictureSection(title: "Also") {
             if p.goalsTarget > 0 {
-                PlainLine(title: "Goals", value: "\(store.inr(p.goalsSaved)) of \(store.inr(p.goalsTarget))", note: "What you've put in, as you added it")
+                // Your own goals only: a group's goal is shared money, so it isn't in your picture. Said, because
+                // Goals shows the two together.
+                let shared: Bool = store.goals.contains(where: { $0.groupID != nil })
+                PlainLine(title: shared ? "Your own goals" : "Goals",
+                          value: "\(store.inr(p.goalsSaved)) of \(store.inr(p.goalsTarget))",
+                          note: shared ? "What you've put in, as you added it. Group goals aren't counted here."
+                              : "What you've put in, as you added it")
             }
             if p.premiumsSeen {
                 if p.goalsTarget > 0 { InvestDividerLine() }

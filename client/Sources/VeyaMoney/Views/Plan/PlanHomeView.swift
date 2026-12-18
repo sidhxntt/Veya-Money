@@ -59,6 +59,17 @@ struct PlanHomeView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDisabled(holding)
+            // Scrolled content stops under the status bar instead of running into the clock, as on Home: solid down
+            // the status bar, then a short fade. Without it the board's pots drew over the time.
+            .overlay(alignment: .top) {
+                let solid: Double = Double(geo.safeAreaInsets.top) / Double(geo.safeAreaInsets.top + 14)
+                LinearGradient(stops: [.init(color: Knead.ground, location: 0), .init(color: Knead.ground, location: solid),
+                                       .init(color: Knead.ground.opacity(0), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: geo.safeAreaInsets.top + 14)
+                    .offset(y: -geo.safeAreaInsets.top)
+                    .allowsHitTesting(false)
+            }
             // Nothing shows behind the tab bar: the ground runs from just above the bar to the bottom
             // edge, with a short fade, so the rows below the board stay out of sight until scrolled to.
             .overlay(alignment: .bottom) {
@@ -948,7 +959,7 @@ private struct MonthReview: View {
                         Capsule().fill(store.color(of: bucket)).frame(width: 22, height: 6)
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
                         Text(bucket.name).font(Knead.font(12, .semibold)).fixedSize(horizontal: false, vertical: true)
-                        Text("\(used * 100 / income)%")
+                        Text("\(wholePercent(used, of: income))%")
                             .font(Knead.font(20, .bold)).monospacedDigit()
                             .foregroundStyle(isOver ? Theme.red : Theme.ink)
                         Text("of \(bucket.percent)% planned").font(Knead.font(10, .medium)).foregroundStyle(Theme.subtle)
@@ -972,7 +983,7 @@ private struct MonthReview: View {
                 if store.pastLoggedMonths.contains(1) {
                     let last = store.monthTotal(ago: 1)
                     callout("calendar", tint: Till.ink2,
-                            "In \(store.monthFullName(ago: 1)) you spent \(store.inr(last)), \(last * 100 / income)% of your income")
+                            "In \(store.monthFullName(ago: 1)) you spent \(store.inr(last)), \(wholePercent(last, of: income))% of your income")
                 }
             }
         }

@@ -60,12 +60,17 @@ struct VeyaMoneyApp: App {
                         let next = Calendar.india.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 1),
                                                            matchingPolicy: .nextTime) ?? now.addingTimeInterval(3_600)
                         try? await Task.sleep(for: .seconds(max(60, next.timeIntervalSince(now))))
+                        // Every midnight, not only a month's last: "today" moved, so what's drawn from it moves too.
+                        await MainActor.run { AppStore.shared.dayTurned() }
                         await SyncEngine.shared.dateChanged()
                     }
                 }
                 // Midnight, or the clock was changed: a new month has every "months ago" counted again.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-                    Task { await SyncEngine.shared.dateChanged() }
+                    Task { @MainActor in
+                        AppStore.shared.dayTurned()
+                        await SyncEngine.shared.dateChanged()
+                    }
                 }
                 // Face ID (Settings › Privacy): locked on open, and covered whenever the app isn't in front.
                 // Bill and EMI reminders follow the bills, the EMIs and their switch (here or from another iPhone).

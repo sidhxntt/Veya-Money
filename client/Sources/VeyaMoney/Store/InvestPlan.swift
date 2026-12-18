@@ -309,13 +309,15 @@ extension AppStore {
                              inPlace: nil, action: .answer)
         }
         let saidText = ["less than a month", "one to three months", "three to six months", "more than six months"][min(3, max(0, said ?? 0))]
-        let covers: String = have.map { "\(inr($0)) set aside covers \(GrowMath.monthsText(covered)) of your costs." }
+        let covers: String = have.map { "\(inr($0)) set aside covers \(GrowMath.monthsText(covered)) of your essential costs." }
             ?? "You said your savings cover \(saidText) of your costs."
         if covered >= Double(GrowMath.cushionMonths) {
             return GrowBasic(kind: .cushion, title: "About six months of costs set aside", detail: covers, inPlace: true, action: .none,
                              said: have == nil)
         }
-        let goal: String = cushionTarget > 0 ? " Six months is \(inr(cushionTarget))." : ""
+        // "Essential": fixed costs and everyday needs, not everything you spend, so it's less than the two costs in
+        // your financial picture added up.
+        let goal: String = cushionTarget > 0 ? " Six months of essentials is \(inr(cushionTarget))." : ""
         return GrowBasic(kind: .cushion, title: "Set aside six months of costs first", detail: covers + goal, inPlace: false,
                          action: emergencyFund == nil && cushionTarget > 0 ? .startEmergencyFund : .openGoals, said: have == nil)
     }

@@ -1306,16 +1306,29 @@ struct KneadBoard: View {
         return s
     }
 
-    /// Three pills in a row, gap 4, each as wide as its kind's share (at least 48): "75% needs", "8%", "17%".
+    /// Three pills in a row, gap 4, each as wide as its kind's share: "53% needs", "20% wants", "27% later". A kind
+    /// with money in it is never narrower than its name needs: a bare "20%" between two named pills read as a
+    /// label gone missing. An empty kind stays a small faded "0%".
     private func split(_ tally: KneadTally, width: CGFloat) -> some View {
         let by = tally.shares
         let sum = by.reduce(0, +)
         let pct = by.map { sum > 0 ? Int((Double($0) / Double(sum) * 100).rounded()) : 0 }
-        let widths = Self.flex(by.map { Double(max($0, 1)) }, space: Double(max(0, width - 8)), least: 48)
+        let room: Double = Double(max(0, width - 8))
+        let named: [Double] = by.indices.map { k in
+            guard by[k] > 0, k < Knead.kindNames.count else { return 48 }
+            let figure: String = String(pct[k]) + "%"
+            let number: CGFloat = (figure as NSString).size(withAttributes: [.font: Knead.uiFont(13.5, .bold)]).width
+            let word: CGFloat = (Knead.kindNames[k] as NSString).size(withAttributes: [.font: Knead.uiFont(12.5, .medium)]).width
+            // the number, a 6 pt gap, the word, 11 pt each side, and a little slack
+            return Double(number + word) + 6 + 22 + 4
+        }
+        // On a row too narrow for all three names (a very small phone), back to numbers only for the small ones.
+        let allFit: Bool = named.reduce(0, +) <= room
+        let widths = Self.flex(by.map { Double(max($0, 1)) }, space: room, leasts: allFit ? named : [Double](repeating: 48, count: by.count))
         return HStack(spacing: 4) {
             if !tally.kinds.isEmpty {
             ForEach(0..<3, id: \.self) { k in
-                let small = pct[k] < 27
+                let small = allFit ? by[k] == 0 : pct[k] < 27
                 HStack(spacing: 6) {
                     HStack(spacing: 0) {
                         KneadRoll(value: String(pct[k]), size: 13.5, weight: .bold, tracking: -0.4, lineHeight: 1.2)
@@ -1347,7 +1360,7 @@ struct KneadBoard: View {
     }
 
     /// CSS flex with `flex: 1 1 0; min-width`: space shared by `grow`, none narrower than `least`.
-    private static func flex(_ grow: [Double], space: Double, least: Double) -> [CGFloat] {
+    private static func flex(_ grow: [Double], space: Double, leasts: [Double]) -> [CGFloat] {
         var w = [Double](repeating: 0, count: grow.count)
         var frozen = [Bool](repeating: false, count: grow.count)
         for _ in 0..<grow.count {
@@ -1358,6 +1371,7 @@ struct KneadBoard: View {
             var again = false
             for k in grow.indices where !frozen[k] {
                 w[k] = g > 0 ? free * grow[k] / g : 0
+                let least: Double = k < leasts.count ? leasts[k] : 48
                 if w[k] < least {
                     w[k] = least
                     frozen[k] = true

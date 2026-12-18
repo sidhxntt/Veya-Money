@@ -700,7 +700,7 @@ struct GoalComposer: View {
                 }
             }
             if months > 0, perMonth > 0, savingsTarget > 0 {
-                let share = perMonth * 100 / savingsTarget
+                let share = wholePercent(perMonth, of: savingsTarget)
                 Text(share <= 100
                      ? "That's \(share)% of the \(store.inr(savingsTarget)) your money plan sets aside each month."
                      : "That's more than the \(store.inr(savingsTarget)) your plan saves each month. Try a later date.")

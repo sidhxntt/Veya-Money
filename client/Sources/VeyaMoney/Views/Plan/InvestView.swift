@@ -209,9 +209,12 @@ struct InvestView: View {
     }
 
     private func keptLine(_ kept: Int, months: Int) -> String {
-        let span: String = months <= 1 ? "last month" : "a month, on average over the last \(months) months"
-        if kept <= 0 { return "Kept \(span). Spending has used everything that came in." }
-        return "Kept \(span): money in minus spending."
+        // Your usual income (averaged over up to six months) less what you spent a month over these months: the same
+        // figure as "Kept each month" in your financial picture. It isn't the average of the months listed below,
+        // so it doesn't say it is.
+        let span: String = months <= 1 ? "last month" : "a month over the last \(months) months"
+        if kept <= 0 { return "Your usual income less what you spent \(span). Spending has used everything that came in." }
+        return "Your usual income less what you spent \(span)."
     }
 
     private func steadyLine(_ steadiness: GrowSteadiness) -> String {

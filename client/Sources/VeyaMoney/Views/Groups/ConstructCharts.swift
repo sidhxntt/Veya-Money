@@ -806,6 +806,9 @@ struct ValueBars: View {
     var height: CGFloat = 160
     /// A level to measure against (an average), dashed and labelled.
     var reference: (value: Int, label: String)? = nil
+    /// Lines a name under a bar may take. Two where there are many bars with long names (ten groups), so
+    /// "Gift for Neha" isn't cut to "Gift f…".
+    var labelLines = 1
     let short: (Int) -> String
 
     @State private var hover: Int?
@@ -946,12 +949,13 @@ struct ValueBars: View {
                             Text(item.label)
                                 .font(Almanac.font(10.5, .medium))
                                 .foregroundStyle(Theme.subtle)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .frame(width: slot)
+                                .lineLimit(labelLines)
+                                .multilineTextAlignment(.center)
+                                .minimumScaleFactor(labelLines > 1 ? 0.6 : 0.7)
+                                .frame(width: slot, alignment: .top)
                         }
                     }
-                    .frame(width: pw, height: 20, alignment: .leading)
+                    .frame(width: pw, height: labelLines > 1 ? 30 : 20, alignment: .topLeading)
                     .animation(.easeOut(duration: 0.15)) { $0.opacity(hv == nil ? 1 : 0) }
                     Text(hv?.label ?? "")
                         .font(Almanac.font(11, .medium))
@@ -966,7 +970,7 @@ struct ValueBars: View {
                         .animation(reduced ? nil : Self.glide) { $0.position(x: x, y: 10) }
                 }
             }
-            .frame(height: 20)
+            .frame(height: labelLines > 1 ? 30 : 20)
             .allowsHitTesting(false)
         }
         .onAppear {

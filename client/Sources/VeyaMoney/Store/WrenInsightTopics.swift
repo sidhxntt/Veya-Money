@@ -12,8 +12,8 @@ extension AppStore {
         let shown = pastShown(months)
         let totals = shown.map { (ago: $0, spent: monthTotal(ago: $0)) }
         guard totals.count >= 2, let high = totals.max(by: { $0.spent < $1.spent }) else { return nil }
-        let average = totals.reduce(0) { $0 + $1.spent } / totals.count
-        let above = average > 0 ? (high.spent - average) * 100 / average : 0
+        let average = roundedShare(totals.reduce(0) { $0 + $1.spent }, over: totals.count)
+        let above = average > 0 ? wholePercent(high.spent - average, of: average) : 0
         let take = above >= 20
             ? "\(monthFullName(ago: high.ago)) ran \(above)% above your usual month."
             : "Your months have stayed close to \(inr(average)) each."
@@ -83,7 +83,7 @@ extension AppStore {
         case "have":
             let cash = p.cash?.amount ?? 0
             let months = p.monthlyNeeds > 0 ? cash / p.monthlyNeeds : 0
-            let take = p.monthlyNeeds > 0 ? "Your cash covers about \(months) month\(months == 1 ? "" : "s") of costs."
+            let take = p.monthlyNeeds > 0 ? "Your cash covers about \(months) month\(months == 1 ? "" : "s") of essential costs."
                 : "Your cash is about \(inr(cash))."
             return WrenTopic(title: "what you have", take: take,
                              question: "Is my cash cushion enough, and what's it for?",

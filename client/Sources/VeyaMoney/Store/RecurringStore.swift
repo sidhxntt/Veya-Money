@@ -338,7 +338,7 @@ extension AppStore {
                                    amount: t.total, kind: t.kind == .income ? .income : .expense, category: t.category,
                                    incomeType: t.kind == .income ? (t.incomeType ?? .other) : nil, source: t.source, day: t.day))
         updateTxn(id) { $0.recurringID = recurringID }
-        showToast("\(t.title) will be logged on the \(t.day) of every month")
+        showToast("\(t.title) will be logged on the \(Planner.ordinalDay(t.day)) of every month")
     }
 
     // MARK: - Spotting what repeats
@@ -386,7 +386,7 @@ extension AppStore {
         } else {
             runRecurring(quiet: true)
         }
-        showToast("\(suggestion.title) now repeats on the \(suggestion.day) of every month")
+        showToast("\(suggestion.title) now repeats on the \(Planner.ordinalDay(suggestion.day)) of every month")
     }
 
     /// L12: subscriptions whose renewal day passed more than three days ago with no payment this month, though one
@@ -399,6 +399,19 @@ extension AppStore {
             }
             return !paid(0) && (paid(1) || paid(2))
         }
+    }
+
+    /// A payment for this subscription has been logged or caught this month.
+    func subscriptionPaidThisMonth(_ sub: Subscription) -> Bool {
+        txns.contains { $0.monthsAgo == 0 && $0.kind == .expense && !$0.inDoubt && self.sameThing(sub.name, $0.title) }
+    }
+
+    /// Its renewal day went by in the last three days and no payment for it has shown up yet: still expected, so it
+    /// stays in what's still to come and safe to spend doesn't go up at midnight. After three days it's asked about
+    /// as maybe cancelled instead (`missedRenewals`).
+    func subscriptionAwaited(_ sub: Subscription) -> Bool {
+        guard let day = renewalDay(sub), day < today, day + 3 >= today else { return false }
+        return !subscriptionPaidThisMonth(sub)
     }
 
     func dismissRecurring(_ suggestion: RecurringSuggestion) {

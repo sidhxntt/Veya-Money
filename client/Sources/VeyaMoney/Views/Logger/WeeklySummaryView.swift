@@ -10,13 +10,22 @@ struct WeeklySummaryView: View {
         let days = store.weekOrdinals
         let week = store.spend(inOrdinals: days)
         let before = store.spend(inOrdinals: days.map { $0 - 7 })
-        let rows = store.weekTxns.sorted { store.ordinal(day: $0.day, monthsAgo: $0.monthsAgo) * 10_000 + $0.minute
+        let spent = store.weekTxns
+        // A refund in these days is listed too: it comes off the total above, so without its row the list added up
+        // to more than the figure.
+        let range = (store.todayOrdinal - 6)...store.todayOrdinal
+        let refunds = store.txns.filter {
+            $0.kind == .refund && $0.status == .logged && store.accountCounts($0)
+                && range.contains(store.ordinal(day: $0.day, monthsAgo: $0.monthsAgo))
+        }
+        let rows = (spent + refunds).sorted { store.ordinal(day: $0.day, monthsAgo: $0.monthsAgo) * 10_000 + $0.minute
             > store.ordinal(day: $1.day, monthsAgo: $1.monthsAgo) * 10_000 + $1.minute }
-        let byDay = days.map { store.spend(onOrdinal: $0) }
+        // A day with only a refund draws as an empty bar, not a negative one.
+        let byDay = days.map { max(0, store.spend(onOrdinal: $0)) }
         let noSpend = byDay.filter { $0 == 0 }.count
-        let biggest = rows.max { $0.share < $1.share }
+        let biggest = spent.max { $0.share < $1.share }
         var byCategory: [Category: Int] = [:]
-        for t in rows { byCategory[t.category, default: 0] += t.share }
+        for t in spent { byCategory[t.category, default: 0] += t.share }
         let topCategory = byCategory.max { $0.value < $1.value }
 
         return ScrollView {
@@ -31,13 +40,13 @@ struct WeeklySummaryView: View {
                               height: 150,
                               reference: (value: week / 7, label: "avg \(shortAmount(week / 7))"),
                               short: shortAmount)
-                    .accessibilityLabel("Each day this week")
+                    .accessibilityLabel("Each of the last 7 days")
                     .padding(.vertical, 12)
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     stat("Per day", store.inr(week / 7), detail: "on average")
-                    stat("No-spend days", "\(noSpend)", detail: noSpend == 1 ? "day this week" : "days this week")
+                    stat("No-spend days", "\(noSpend)", detail: noSpend == 1 ? "day of the 7" : "days of the 7")
                     stat("Biggest", biggest.map { store.inr($0.share) } ?? "—", detail: biggest?.title ?? "Nothing yet")
                     stat("Most on", topCategory?.key.label ?? "—", detail: topCategory.map { store.inr($0.value) } ?? "Nothing yet")
                 }
@@ -48,7 +57,19 @@ struct WeeklySummaryView: View {
 
                 if !rows.isEmpty {
                     FormCard(title: "Payments") {
-                        ForEach(rows) { txn in
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, txn in
+                            let label: String = store.dayLabel(txn.day, monthsAgo: txn.monthsAgo)
+                            // A heading where the day changes: a row only says its time, and seven days of rows
+                            // looked like one.
+                            if index == 0 || store.dayLabel(rows[index - 1].day, monthsAgo: rows[index - 1].monthsAgo) != label {
+                                Text(label.uppercased())
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .tracking(0.5)
+                                    .foregroundStyle(Till.ink3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, index == 0 ? 6 : 14)
+                                    .padding(.bottom, 2)
+                            }
                             TxnRow(txn: txn)
                         }
                     }
@@ -58,7 +79,8 @@ struct WeeklySummaryView: View {
             .padding(.top, 6)
             .padding(.bottom, 40)
         }
-        .tillScreen("This week")
+        // Its own name: the seven days up to today, not the calendar week.
+        .tillScreen("Last 7 days")
     }
 
     /// Wren's line about the week: which category moved it most against the week before.
@@ -79,7 +101,7 @@ struct WeeklySummaryView: View {
             let by = change(moved)
             take = "\(moved.label) changed the most: \(store.inr(abs(by))) \(by > 0 ? "more" : "less") than the week before."
         } else {
-            take = "\(top.key.label) took \(min(100, top.value * 100 / week))% of the week."
+            take = "\(top.key.label) took \(min(100, wholePercent(top.value, of: week)))% of the week."
         }
         var facts = "Last 7 days: \(store.inrShown(week)); the 7 days before: \(store.inrShown(before))."
         facts += "\nThis week by category: \(line(byCategory))\nThe week before: \(line(earlier))"

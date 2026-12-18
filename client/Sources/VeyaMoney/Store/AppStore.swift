@@ -15,8 +15,17 @@ final class AppStore {
     var monthName: String { monthFullName(ago: 0) }
     /// This month, "Nov".
     var monthShort: String { shortMonthName(ago: 0) }
-    /// Today's day of the month.
-    var today: Int { Calendar.india.component(.day, from: Date()) }
+    /// Today's day of the month. Reading it also watches `dayTick`, so a screen that shows "Due today", the days
+    /// left or a "Today" heading draws again when the day turns.
+    var today: Int {
+        _ = dayTick
+        return Calendar.india.component(.day, from: Date())
+    }
+    /// Counts the days that have turned while the app was open. Nothing else changes at an ordinary midnight, so
+    /// without it Home kept yesterday's "Due today" and "14 days left" until something else redrew it.
+    private(set) var dayTick = 0
+    /// The day turned (India's midnight), or the clock was changed.
+    func dayTurned() { dayTick &+= 1 }
     /// When your account was made, from the server.
     var memberSince: Date?
 
@@ -567,6 +576,11 @@ final class AppStore {
         groupOrder.reduce(0) { sum, id in sum + debts(id).filter { $0.from == "me" }.reduce(0) { $0 + $1.amount } }
     }
 
+    /// What you're owed across every group once what you owe is taken off (below zero: you owe). The figure the
+    /// Groups tab opens on. Home, safe to spend and your financial picture say this one too, so "you're owed"
+    /// is the same amount on every screen.
+    var groupsNet: Int { totalOwedToMe - totalIOwe }
+
     /// Equal parts; leftover paise go to `favoring` first (the payer), then down the list.
     func splitEqually(_ amount: Int, among members: [String], favoring first: String? = nil) -> [String: Int] {
         guard !members.isEmpty else { return [:] }
@@ -662,6 +676,10 @@ final class AppStore {
     var reviewTxns: [Txn] {
         txns.filter { $0.waitingForReview && !$0.heldQuietly() }.sorted { $0.sortKey > $1.sortKey }
     }
+
+    /// Everything the To review deck holds: payments and rows waiting, and money in waiting to be confirmed. Home's
+    /// tile, Auto-logging and the deck's own heading all show this count.
+    var reviewCount: Int { reviewTxns.count + planner.pendingIncome.count }
 
     /// This month's payments still waiting in To review: not in the month's total until you decide.
     var reviewSpend: (count: Int, amount: Int) {
@@ -1595,7 +1613,24 @@ final class AppStore {
             if let groupID { txns[i].suggestedGroupID = groupID }
             applied += 1
         }
-        showToast("Rule saved" + (applied > 0 ? " · applied to \(applied) payment\(applied == 1 ? "" : "s") in review" : ""))
+        // Skip review also clears what was already waiting for it.
+        let kept: Int = applySkipReview(rule)
+        showToast("Rule saved" + (kept > 0 ? " · \(kept) payment\(kept == 1 ? "" : "s") in review logged"
+                                  : applied > 0 ? " · applied to \(applied) payment\(applied == 1 ? "" : "s") in review" : ""))
+    }
+
+    /// A rule set to skip review also clears what's already waiting: its matching payments in To review are logged
+    /// as personal, as they would have been had the rule been there when they came. Without this the rule read
+    /// "no review" while a payment it names sat in To review. Personal rules only: a split still asks, since who
+    /// was there can differ; and never a row that's in doubt or has a question of its own. Returns how many it logged.
+    @discardableResult
+    func applySkipReview(_ rule: Rule) -> Int {
+        guard rule.enabled, rule.autoConfirm, rule.groupID == nil, rule.gateway == nil, rule.digits == nil else { return 0 }
+        let ids: [String] = txns.filter {
+            $0.waitingForReview && $0.kind == .expense && !$0.inDoubt && $0.ask == nil && MerchantNames.ruleMatches(rule.match, $0.title)
+        }.map(\.id)
+        for id in ids { keepPersonal(id, quiet: true) }
+        return ids.count
     }
 
     var includedAccountCount: Int {
