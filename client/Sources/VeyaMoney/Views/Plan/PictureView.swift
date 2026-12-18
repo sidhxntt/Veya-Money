@@ -5,6 +5,8 @@ import SwiftUI
 /// said, and since when; tap one to put your own figure in its place. Both plans read from it.
 struct PictureView: View {
     @Environment(AppStore.self) private var store
+    /// Shows the introduction again (what the picture is, how it's built and used, and what's an estimate).
+    var onAbout: (() -> Void)? = nil
 
     var body: some View {
         let p = store.picture
@@ -24,6 +26,10 @@ struct PictureView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
+                if let onAbout {
+                    SmallButton(title: "How this picture works", style: .outline, height: 36, action: onAbout)
+                        .frame(maxWidth: .infinity)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)

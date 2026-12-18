@@ -201,7 +201,7 @@ struct RouteView: View {
         case .bill(let id): BillDetailView(billID: id)
         case .goals: GoalsView()
         case .goal(let id): GoalTillView(goalID: id)
-        case .picture: PictureView()
+        case .picture: PictureGateView()
         case .editGoal(let id):
             ScrollView {
                 GoalComposer(editing: store.goals.first { $0.id == id })
