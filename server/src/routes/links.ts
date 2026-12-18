@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { config } from '../config.js';
 import { prisma } from '../lib/db.js';
 import { invitePage } from '../lib/invitePage.js';
+import { invitePageLimiter } from '../middleware/rateLimit.js';
 
 /**
  * Public pages for https invite links. Served from APP_LINK_DOMAIN, so iOS opens the app straight to
@@ -28,7 +29,7 @@ linksRouter.get('/.well-known/apple-app-site-association', (_req, res) => {
 });
 
 /** What someone without the app sees when they open an invite link. */
-linksRouter.get('/invite/:code', async (req, res) => {
+linksRouter.get('/invite/:code', invitePageLimiter, async (req, res) => {
   const code = String(req.params.code).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const invite = await prisma.invite.findUnique({ where: { code }, include: { group: { select: { name: true, deleted: true, colorIndex: true } } } });
   // A personal invite is spent once the person it was for has joined.

@@ -1,5 +1,6 @@
 import { prisma, type Tx } from '../lib/db.js';
 import { forbidden, notFound } from '../lib/errors.js';
+import { logger } from '../lib/logger.js';
 import { enqueuePush, enqueuePushes, type PushJob } from '../lib/queue.js';
 import { pairwise, simplify, type Transfer } from './balances.js';
 
@@ -10,6 +11,15 @@ export async function memberOf(groupId: string, userId: string, db: Tx | typeof 
   const member = await db.groupMember.findFirst({ where: { groupId, userId, leftAt: null } });
   if (!member) throw forbidden("You're not in this group");
   return { group, member };
+}
+
+/**
+ * Takes the group's row lock for the rest of the transaction. Every change to a group starts with it, so two
+ * changes to one group run one after the other: balances are never added up from half the picture, a check made
+ * before a write still holds when the write lands, and changes reach the feed in the order they were committed.
+ */
+export async function lockGroup(db: Tx, groupId: string) {
+  await db.$queryRaw`SELECT 1 FROM groups WHERE id = ${groupId}::uuid FOR UPDATE`;
 }
 
 /** When the owner leaves or deletes their account, the longest-standing member with the app takes over. */
@@ -94,7 +104,12 @@ export async function groupTransaction<T>(run: (tx: Tx) => Promise<T>): Promise<
     outbox.set(tx, jobs);
     return run(tx);
   });
-  await enqueuePushes(jobs);
+  // The change is saved. A push that can't be queued (Redis down) must not turn it into an error the app retries.
+  try {
+    await enqueuePushes(jobs);
+  } catch (err) {
+    logger.warn({ err, count: jobs.length }, 'pushes not queued');
+  }
   return result;
 }
 
@@ -105,7 +120,7 @@ export async function groupEvent(
   actorId: string,
   kind: string,
   payload: Record<string, unknown>,
-  push?: { title: string; body: string },
+  push?: { title: string; body: string; collapse?: string },
 ) {
   await db.groupEvent.create({ data: { groupId, actorId, kind, payload: payload as object } });
   if (!push) return;
@@ -118,13 +133,19 @@ export async function groupEvent(
     title: push.title,
     body: push.body,
     link: `veyamoney://group/${groupId}`,
-    collapseId: `group-${groupId}`,
+    collapseId: push.collapse ?? `group-${groupId}`,
     topic: 'Groups',
     groupId,
   };
   const waiting = outbox.get(db);
   if (waiting) waiting.push(job);
   else await enqueuePush(job);
+}
+
+/** A push to particular people (someone removed from a group), sent once the transaction commits. */
+export function notify(db: Tx, job: PushJob) {
+  const waiting = outbox.get(db);
+  if (waiting) waiting.push(job);
 }
 
 /** "₹1,234.50" from paise, Indian grouping. */

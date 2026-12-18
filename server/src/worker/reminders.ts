@@ -40,7 +40,7 @@ export function billDueIn(data: Record<string, unknown>, date: { y: number; m: n
   return (((month - start) % step) + step) % step === 0;
 }
 
-type Due = { userId: string; id: string; name: string; amount: number; when: 'today' | 'soon' };
+type Due = { userId: string; id: string; name: string; amount: number; when: 'today' | 'soon'; changedAt: number };
 
 /**
  * Finds unpaid bills and EMIs that fall due today or in 3 days, and queues one push per item.
@@ -97,7 +97,7 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
         && (r.entity !== 'bill' || billDueIn(data, date));
       const when = owed(today) ? 'today' : owed(soon) ? 'soon' : null;
       if (!when) continue;
-      due.push({ userId: r.userId, id: r.id, name: String(data.name ?? 'A bill'), amount: Number(data.amount ?? 0), when });
+      due.push({ userId: r.userId, id: r.id, name: String(data.name ?? 'A bill'), amount: Number(data.amount ?? 0), when, changedAt: r.updatedAt.getTime() });
     }
 
     if (rows.length < pageSize) break;
@@ -113,6 +113,7 @@ export async function runDailyReminders(now = new Date(), pageSize = 1000): Prom
     link: 'veyamoney://bills',
     collapseId: `bill-${d.id}`,
     topic: 'Bills' as const,
+    changedAt: d.changedAt,
   })));
   return due;
 }

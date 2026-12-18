@@ -169,8 +169,11 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   const userId = me(req);
   const params = await prepare(userId, body(req, chatInput));
   let stream: AsyncIterable<Anthropic.Beta.Messages.BetaRawMessageStreamEvent>;
+  // The person left the chat (or lost signal) mid-answer: stop asking for the rest, it's paid for by the word.
+  const gone = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) gone.abort(); });
   try {
-    stream = await anthropic().beta.messages.create({ ...params, stream: true });
+    stream = await anthropic().beta.messages.create({ ...params, stream: true }, { signal: gone.signal });
   } catch (err) {
     wrenRequests.inc({ result: 'error' });
     logger.warn({ err: err instanceof Anthropic.APIError ? { status: err.status, message: err.message } : err }, 'anthropic error');
@@ -178,7 +181,7 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
   }
   res.status(200).set({ 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.flushHeaders();
-  const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const send = (event: string, data: unknown) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
 
   // Tool calls arrive as JSON in pieces, per content block.
   const toolJson = new Map<number, string>();
@@ -216,7 +219,8 @@ aiRouter.post('/chat/stream', aiLimiter, async (req, res) => {
     if (!wroteText && actions.length) send('text', { text: FALLBACK });
     send('done', { actions });
   } catch (err) {
-    logger.warn({ err }, 'anthropic stream failed');
+    if (gone.signal.aborted) logger.info({ userId }, 'wren stream stopped: the app went away');
+    else logger.warn({ err }, 'anthropic stream failed');
     send('error', { message: 'Wren stopped mid-answer. Try again.' });
   } finally {
     await addUsage(userId, used, true);

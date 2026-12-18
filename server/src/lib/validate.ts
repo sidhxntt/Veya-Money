@@ -18,4 +18,12 @@ export const MAX_PAISE = 10_000_000_000;
 /** Whole paise, never floats. Up to ₹10 crore per amount (`MAX_PAISE`). */
 export const paise = z.number().int().nonnegative().max(MAX_PAISE);
 export const uuid = z.string().uuid();
-export const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+/**
+ * A calendar day. A day past the month's end (31 November, 30 February) moves to the month's last day, as bill
+ * reminders already do, so a row saved for "the 31st" is never an impossible date. A month outside 01-12 is refused.
+ */
+export const day = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 'Use YYYY-MM-DD').transform((value) => {
+  const [y, m, d] = value.split('-').map(Number) as [number, number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return d <= last ? value : `${value.slice(0, 8)}${String(last).padStart(2, '0')}`;
+});

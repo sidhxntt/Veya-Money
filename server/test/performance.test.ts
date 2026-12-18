@@ -99,6 +99,7 @@ describe('sessions', () => {
 
     const before = token;
     const r = await api().post('/v1/auth/refresh').send({ refreshToken: before }).expect(200);
+    await api().get('/v1/me').set({ Authorization: `Bearer ${r.body.accessToken}` }).expect(200);
     const past = new Date(Date.now() - (config.REFRESH_REUSE_GRACE_SECONDS + 5) * 1000);
     await prisma.session.updateMany({ where: { userId: s.userId }, data: { rotatedAt: past } });
     await api().post('/v1/auth/refresh').send({ refreshToken: before }).expect(401);

@@ -1867,9 +1867,15 @@ extension AppStore {
             return
         // Plan and goal alerts (PlanAlerts.swift). veyamoney://payday/save is the "Add to goals" button.
         case "plan", "payday":
-            if url.host == "payday", parts.first == "save" { saveFirstNow() }
             goTab(.plan)
             planMain = .plan
+            // The reminder's "Add to goals" button. Any link, web page or QR code can open this address too, so
+            // it asks first and never moves money between goals by itself.
+            if url.host == "payday", parts.first == "save", !saveFirstShares.isEmpty, !saveFirstDone {
+                ask("Add this month\u{2019}s amounts to your goals?", "The amounts from Save first in your plan go to the goals you picked.", action: "Add") { [weak self] in
+                    self?.saveFirstNow()
+                }
+            }
             return
         case "goals":
             openPlan(goals: true)

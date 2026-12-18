@@ -29,6 +29,9 @@ final class AppStore {
     var notJoinedIn: [String: Set<String>] = [:]
     var groupOrder: [String] = []
     var groupExpenses: [GroupExpense] = []
+    /// Group expenses the server has as deleted (from the last load). A repeating expense's copy among them was
+    /// taken out by someone for that month, so it isn't added again (`runGroupRepeats`).
+    @ObservationIgnored var deletedGroupExpenseIDs: Set<String> = []
     var settlements: [Settlement] = []
     var txns: [Txn] = []
     var bills: [Bill] = []
@@ -173,8 +176,11 @@ final class AppStore {
 
     /// This year, and this month counted from 0 (January). Dates in the app are a day of the month
     /// plus how many months back, counted from today.
-    private var calendarYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
-    private var calendarMonthIndex: Int { Calendar(identifier: .gregorian).component(.month, from: Date()) - 1 }
+    /// Both come from the month the store was loaded in (`DayCalendar.anchor`), the one every `monthsAgo` counts
+    /// back from, not from the clock: over a month end the two can differ for a moment, and a row must never be
+    /// labelled with a month it isn't stored in. The sync engine moves the anchor on when the month turns.
+    private var calendarYear: Int { DayCalendar.anchor / 12 }
+    private var calendarMonthIndex: Int { DayCalendar.anchor % 12 }
     private let monthSymbols = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     /// Short month name, `monthsAgo` months before the current one.
@@ -309,6 +315,8 @@ final class AppStore {
         goTab(.logger)
         AppLock.shared.follow(false)
         AlertPrints.clear()
+        // An invite opened but not answered was for whoever was signed in then.
+        PendingInvite.code = nil
         UserDefaults.standard.set(false, forKey: onboardingDoneKey)
     }
 
@@ -823,7 +831,15 @@ final class AppStore {
 
     func deleteTxn(_ id: String) {
         if let expenseID = txn(id)?.groupExpenseID {
-            groupExpenses.removeAll { $0.id == expenseID }
+            // An expense someone else added stays in the group: only your payment comes off it.
+            let someoneElses = groupExpenses.first { $0.id == expenseID }?.addedByOther == true
+            if !someoneElses { groupExpenses.removeAll { $0.id == expenseID } }
+        }
+        // This month's row of a recurring entry: deleting it means "not this month". Without the skip, the next
+        // load would log it again under the same id.
+        if let t = txn(id), t.monthsAgo == 0, let recurringID = t.recurringID,
+           let index = recurring.firstIndex(where: { $0.id == recurringID }) {
+            recurring[index].skipped = true
         }
         if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }
@@ -1000,6 +1016,21 @@ final class AppStore {
                             source: iPaid ? (myMethod ?? source) : "Group", day: expense.day, minute: tick(),
                             groupID: expense.groupID, groupExpenseID: expense.id, notSpending: expense.reimbursed,
                             monthsAgo: expense.monthsAgo), at: 0)
+        }
+    }
+
+    /// A group expense the server says is deleted (someone took it out before this iPhone's copy of it was
+    /// saved): it goes here too, without a word, along with the row the app made for it in Home.
+    func dropGroupExpense(_ id: String) {
+        groupExpenses.removeAll { $0.id == id }
+        for index in txns.indices.reversed() where txns[index].groupExpenseID == id {
+            if txns[index].source == "Group" {
+                txns.remove(at: index)
+            } else {
+                txns[index].groupID = nil
+                txns[index].groupExpenseID = nil
+                txns[index].share = txns[index].total
+            }
         }
     }
 

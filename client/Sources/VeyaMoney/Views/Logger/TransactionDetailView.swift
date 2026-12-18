@@ -266,9 +266,13 @@ struct TransactionDetailView: View {
                 RowDivider()
             }
             ActionRow(label: "Delete transaction", color: Till.bad) {
-                let message = txn.groupExpenseID != nil
-                    ? "It will also be removed from \(group?.name ?? "the group")."
-                    : "It will be removed from Home."
+                let groupName: String = group?.name ?? "the group"
+                let someoneElses: Bool = txn.groupExpenseID.flatMap { id in store.groupExpenses.first { $0.id == id } }?.addedByOther == true
+                let message: String = txn.groupExpenseID == nil
+                    ? "It will be removed from Home."
+                    : someoneElses
+                        ? "It will be removed from Home. The expense stays in \(groupName): someone else added it."
+                        : "It will also be removed from \(groupName), for everyone in it."
                 store.ask("Delete this transaction?", message, action: "Delete") {
                     store.pop()
                     store.deleteTxn(txn.id)

@@ -227,9 +227,20 @@ struct MyQRSheet: View {
     var groupID: String? = nil
     @State private var image: UIImage?
 
+    /// The UPI link the QR holds. Built from parts, so a name with "&" or "+" in it ("Ravi & Sons") isn't cut short.
+    static func payLink(upi: String, name: String) -> String {
+        var parts = URLComponents()
+        parts.scheme = "upi"
+        parts.host = "pay"
+        parts.queryItems = [URLQueryItem(name: "pa", value: upi), URLQueryItem(name: "pn", value: name), URLQueryItem(name: "cu", value: "INR")]
+        // URLComponents leaves "+" as it is, and UPI apps read it as a space.
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.string ?? "upi://pay?pa=\(upi)&cu=INR"
+    }
+
     var body: some View {
         let upi = store.settings.mainUPI
-        let link = "upi://pay?pa=\(upi)&pn=\(store.settings.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")&cu=INR"
+        let link = Self.payLink(upi: upi, name: store.settings.name)
         let text = "Pay \(store.settings.name) on UPI: \(upi)"
         ShareSheetLayout(title: "Scan to pay \(store.settings.name)",
                          subtitle: "Works with any UPI app",

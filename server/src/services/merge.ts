@@ -91,6 +91,12 @@ export async function mergeAccounts(intoId: string, fromId: string) {
         data = replace(data::text, ${fromPrefix}, ${intoPrefix})::jsonb
       WHERE user_id = ${fromId}::uuid`;
 
+    // Both in a group that has been deleted (a live one is refused above): the other account's place there goes
+    // back to "not joined yet", so restoring the group never shows one person in two places.
+    await tx.$executeRaw`
+      UPDATE group_members m SET user_id = NULL, seq = nextval('group_seq'), updated_at = now()
+      WHERE m.user_id = ${fromId}::uuid AND m.left_at IS NULL AND EXISTS (
+        SELECT 1 FROM group_members o WHERE o.group_id = m.group_id AND o.user_id = ${intoId}::uuid AND o.left_at IS NULL)`;
     // Groups: the memberships, and who made what.
     await tx.$executeRaw`
       UPDATE group_members SET user_id = ${intoId}::uuid, seq = nextval('group_seq'), updated_at = now()

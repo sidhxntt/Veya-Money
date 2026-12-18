@@ -81,6 +81,10 @@ syncRouter.post('/push', async (req, res) => {
 
   // One read for the versions it checks, one write for the whole batch (not a round trip per change).
   if (changes.length > 0) await prisma.$transaction(async (tx) => {
+    // One push per account at a time. Two phones saving at once would otherwise both pass the version check
+    // below and the later one would overwrite silently; and a push that commits late would land behind a
+    // cursor another phone has already pulled past, so that phone would never see it.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`;
     const checked = changes.filter((c) => c.baseVersion !== undefined);
     const current = checked.length === 0 ? [] : await tx.$queryRaw<{ entity: string; id: string; data: unknown; deleted: boolean; version: number }[]>`
       SELECT r.entity, r.id, r.data, r.deleted, r.version FROM records r

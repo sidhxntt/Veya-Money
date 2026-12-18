@@ -46,4 +46,14 @@ enum OfflineCache {
     static func clear() {
         try? FileManager.default.removeItem(at: folder)
     }
+
+    /// Every copy but this account's: the server ended its session, and what it hadn't sent waits here for
+    /// when it signs in again. Also called once an account has loaded, so nobody else's copy is left behind.
+    static func clear(keeping userID: String) {
+        let keep = file(for: userID).lastPathComponent
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name != keep {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+    }
 }

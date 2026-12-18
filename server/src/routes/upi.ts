@@ -5,8 +5,11 @@ import { body } from '../lib/validate.js';
 
 export const upiRouter = Router();
 
-/** name@handle: 2+ of letters, digits, dot, dash or underscore, then a bank handle of letters. */
-export const UPI_PATTERN = /^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/;
+/**
+ * name@handle: 2+ of letters, digits, dot, dash or underscore, then a bank handle that starts with a letter
+ * and may carry digits, dots or dashes after it (handles aren't letters only).
+ */
+export const UPI_PATTERN = /^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,63}$/;
 
 /**
  * Checks a UPI ID before it's saved. Today only the format is checked: `verified` stays false and

@@ -15,6 +15,9 @@ export interface PushJob {
   topic?: 'Groups' | 'Bills';
   /** The group it's about, so someone who muted that one group doesn't get it (settings `mutedGroups`). */
   groupId?: string;
+  /** A bill reminder: when the bill was last changed (ms). A phone that hasn't opened since then has its own
+   *  reminders for the old bill, so it gets this one from the server. */
+  changedAt?: number;
 }
 
 /**

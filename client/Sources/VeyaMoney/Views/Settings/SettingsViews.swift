@@ -135,7 +135,7 @@ struct SettingsView: View {
                 }
                 SettingDivider()
                 SettingRow(symbol: "lock.fill", tint: Color(hex: 0x3DDC97), title: "Privacy",
-                           value: s.faceID ? "Face ID on" : "Face ID off") {
+                           value: AppLock.shared.enabled ? "\(AppLock.shared.method.name) on" : "\(AppLock.shared.method.name) off") {
                     store.push(.settingsPrivacy)
                 }
                 SettingDivider()
@@ -814,7 +814,9 @@ struct PrivacySettingsView: View {
             FormCard {
                 // Turning it on checks Face ID works here first, so you can't lock yourself out.
                 ToggleRow(label: AppLock.shared.method.name, subtitle: "When you open the app", isOn: Binding(
-                    get: { store.settings.faceID },
+                    // The lock is this iPhone's own: another phone switching its lock off doesn't switch this one.
+                    // (Reading the setting keeps the row fresh when it changes.)
+                    get: { _ = store.settings.faceID; return AppLock.shared.enabled },
                     set: { on in
                         guard on else {
                             store.settings.faceID = false
@@ -1023,7 +1025,7 @@ struct ProfileSettingsView: View {
                 // The server only takes a UPI ID like name@bank; anything else would quietly not save. Several
                 // are kept as "a@bank, b@bank".
                 let ids = draft.upi.split { $0 == "," || $0 == ";" || $0.isWhitespace }.map(String.init)
-                guard ids.allSatisfy({ $0.range(of: #"^[\w.\-]{2,256}@[a-zA-Z]{2,64}$"#, options: .regularExpression) != nil }) else {
+                guard ids.allSatisfy({ $0.range(of: #"^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,63}$"#, options: .regularExpression) != nil }) else {
                     store.showToast("A UPI ID doesn\u{2019}t look right. Each should be like name@bank")
                     return
                 }

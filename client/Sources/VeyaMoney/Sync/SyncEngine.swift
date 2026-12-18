@@ -95,6 +95,14 @@ final class SyncEngine {
     @ObservationIgnored private var peopleCache: [JSON] = []
     /// Personal changes not sent before the app last closed ("entity/id" → the change to push).
     @ObservationIgnored private var pendingOverlay: [String: JSON] = [:]
+    /// Group changes not sent before the app last closed: each group as this iPhone had it (or that it was
+    /// deleted here). Put back over the server's copy when the app opens on its own copy (`applyPendingGroups`).
+    @ObservationIgnored private var pendingGroups: [String: JSON] = [:]
+    /// The server ended the session: this account's copy, with what it hadn't sent, stays on this iPhone for
+    /// when the same account signs in again (`signOut`).
+    @ObservationIgnored private var keepCopyOnSignOut = false
+    /// Background time asked of iOS to finish a save as the app leaves the screen (`leaving`).
+    @ObservationIgnored private var leavingTask: UIBackgroundTaskIdentifier = .invalid
 
     private struct GroupCache {
         var group: JSON?
@@ -139,7 +147,7 @@ final class SyncEngine {
             lostConnection = false
             lastLoad = Date()
             Log.sync.info("Loaded in \(Log.ms(since: started), privacy: .public) ms: \(self.recordCache.count, privacy: .public) records, \(self.groupCache.count, privacy: .public) groups")
-            AppLock.shared.follow(store.settings.faceID)
+            AppLock.shared.followSynced(store.settings.faceID)
             watch()
             await logQueued()
             sayDropped()
@@ -151,6 +159,8 @@ final class SyncEngine {
             }
         } catch let error as APIError where error.isUnauthorized {
             Log.sync.notice("The server ended the session: signing out")
+            // What hadn't been sent stays on this iPhone, for when this account signs in again.
+            keepCopyOnSignOut = loaded && keepOfflineCopy()
             store.logOut()
             store.showToast("You were signed out. Sign in again.")
         } catch where onCopy && error is URLError {
@@ -158,7 +168,7 @@ final class SyncEngine {
             // Usable, with changes queued until the server is back.
             lostConnection = true
             phase = .failed("This is what was saved on this iPhone. Changes go up when you\u{2019}re back online.")
-            AppLock.shared.follow(store.settings.faceID)
+            AppLock.shared.followSynced(store.settings.faceID)
             store.runRecurring(quiet: true)
             await logQueued()
         } catch {
@@ -168,6 +178,58 @@ final class SyncEngine {
                 Diagnostics.report(area: "sync", phase: "load", status: error.status, requestID: error.requestID)
             }
             phase = .failed(Self.describe(error))
+            // Already open, and a new month began with no server to reload from: move on from this iPhone's copy.
+            if error is URLError { await rollOnCopy() }
+        }
+    }
+
+    /// The app is leaving the screen. What changed is written to this iPhone's copy at once (so it's there even
+    /// if iOS ends the app), then sent, with a little background time from iOS for the send to finish.
+    func leaving() {
+        guard loaded, phase != .signedOut, phase != .loading else { return }
+        guard saving || hasUnsentChanges() else { return }
+        keepOfflineCopy()
+        if leavingTask == .invalid {
+            leavingTask = UIApplication.shared.beginBackgroundTask(withName: "Save changes") { [weak self] in
+                Task { @MainActor [weak self] in self?.endLeaving() }
+            }
+        }
+        Task { @MainActor [weak self] in
+            await self?.saveNow()
+            self?.endLeaving()
+        }
+    }
+
+    private func endLeaving() {
+        guard leavingTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(leavingTask)
+        leavingTask = .invalid
+    }
+
+    /// The date changed while the app was open (midnight, or the clock was set). A new month needs every
+    /// "months ago" in the store counted again: from the server when it answers, else from this iPhone's copy.
+    func dateChanged() async {
+        guard loaded, phase != .loading, DayCalendar.anchor != DayCalendar.index(of: Date()) else { return }
+        await start()
+        await rollOnCopy()
+    }
+
+    /// Moves the store on to the phone's month without the server: everything unsent is written to this iPhone's
+    /// copy, and the store is filled again from it. Without this, a payment typed "today" on the 1st, offline,
+    /// would be filed under the month before.
+    private func rollOnCopy() async {
+        guard loaded, !saving, phase != .loading, phase != .signedOut,
+              DayCalendar.anchor != DayCalendar.index(of: Date()) else { return }
+        guard keepOfflineCopy(), let userID = api.userID, let saved = OfflineCache.read(userID: userID) else { return }
+        restoreOfflineCopy(saved)
+        // `load` only opens on the copy when nothing is loaded.
+        loaded = false
+        let opened: Bool = (try? await load(sendFirst: false, copyOnly: true)) == true
+        // The copy was written a moment ago, so this doesn't fail; if it somehow did, the store is as it was.
+        loaded = true
+        if opened {
+            Log.sync.notice("A new month began offline: counted from this iPhone's copy")
+            store.runRecurring(quiet: true)
         }
     }
 
@@ -401,7 +463,14 @@ final class SyncEngine {
         peopleCache = []
         groupSummaries = []
         pendingOverlay = [:]
-        OfflineCache.clear()
+        pendingGroups = [:]
+        if keepCopyOnSignOut, let userID = api.userID {
+            OfflineCache.clear(keeping: userID)
+        } else {
+            OfflineCache.clear()
+        }
+        keepCopyOnSignOut = false
+        endLeaving()
         sentRecords = [:]
         refused = [:]
         sentMe = nil
@@ -451,6 +520,11 @@ final class SyncEngine {
         if !loaded, recordCache.isEmpty, let userID = api.userID, let saved = OfflineCache.read(userID: userID) {
             restoreOfflineCopy(saved)
         }
+        // Group changes waiting from last time can only go up from the store, so it opens on this iPhone's copy
+        // first (launching already has; this is signing in again after the server ended the session).
+        if !loaded, !copyOnly, !pendingGroups.isEmpty, meCache != nil {
+            _ = try? await load(sendFirst: false, copyOnly: true)
+        }
         var fromCopy = false
         var meReply: JSON = [:]
         var records: [JSON] = []
@@ -460,16 +534,23 @@ final class SyncEngine {
             meReply = try await api.send("GET", "/v1/me")
             // Changes made offline before the app last closed go up before anything is pulled. Once the store is
             // open on the copy it holds them too (marked unsent), along with anything changed since: save that.
-            if !pendingOverlay.isEmpty {
+            if !pendingOverlay.isEmpty || !pendingGroups.isEmpty {
                 if loaded {
                     while saving { try await Task.sleep(for: .milliseconds(100)) }
                     await save()
                     if offline { throw URLError(.networkConnectionLost) }
                     pendingOverlay = [:]
+                    pendingGroups = [:]
                 } else {
+                    // Not open on the copy (so no group changes were put back): personal changes go up as they are.
                     try await pushPending()
                 }
             }
+            // A pull cut off half-way (the once-a-day full one empties these first) must not leave half an
+            // account in memory, to be written over this iPhone's copy by the next save.
+            let kept = (records: recordCache, cursor: recordCursor, groups: groupCache, pulledAt: fullPullAt,
+                        summaries: groupSummaries, people: peopleCache)
+            do {
             records = try await pullRecords()
             let groupList = try await api.send("GET", "/v1/groups")
             groupSummaries = groupList["groups"] as? [JSON] ?? []
@@ -487,6 +568,16 @@ final class SyncEngine {
             let listed = Set(groupRows.compactMap { $0.summary["id"] as? String })
             groupCache = groupCache.filter { listed.contains($0.key) }
             meCache = meReply
+            } catch {
+                recordCache = kept.records
+                recordCursor = kept.cursor
+                groupCache = kept.groups
+                fullPullAt = kept.pulledAt
+                groupSummaries = kept.summaries
+                peopleCache = kept.people
+                groupRows = []
+                throw error
+            }
         } catch where !loaded && error is URLError && meCache != nil {
             // Launching: open on the copy kept on this iPhone.
             meReply = meCache ?? [:]
@@ -718,6 +809,15 @@ final class SyncEngine {
         store.refill(\.groupOrder, extras.groupOrder.filter { groups[$0] != nil } + groups.keys.filter { !extras.groupOrder.contains($0) }.sorted())
         store.refill(\.groupExpenses, expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) })
         store.refill(\.settlements, settlements)
+        // Expenses someone deleted: a repeating expense's copy among them means "not this month", so it isn't
+        // added again (`runGroupRepeats`).
+        var deletedExpenses: Set<String> = []
+        for (_, changes) in groupRows {
+            for e in changes["expenses"] as? [JSON] ?? [] where (e["deleted"] as? Bool) == true {
+                if let id = e["id"] as? String { deletedExpenses.insert(id) }
+            }
+        }
+        store.deletedGroupExpenseIDs = deletedExpenses
         if store.selectedGroupID.map({ groups[$0] == nil }) ?? true { store.selectedGroupID = store.groupOrder.first }
 
         // What the server has now is exactly what was just loaded.
@@ -739,8 +839,13 @@ final class SyncEngine {
         if fromCopy {
             // What hadn't gone up before the app closed still has to: mark it unsent.
             for key in pendingOverlay.keys { sentRecords[key] = Data() }
+            // The same for groups: `sentGroups` is the server's copy, so putting the changes back leaves them unsent.
+            applyPendingGroups()
         } else {
             keepOfflineCopy()
+            // Loaded from the server as this account: nobody else's copy stays on this iPhone. (The app's own
+            // engine only: tests run several accounts side by side.)
+            if ownStore == nil, let userID = api.userID { OfflineCache.clear(keeping: userID) }
         }
         if store.chat.isEmpty { store.resetChat() }  // a reload keeps the conversation
         // Not on the copy: another phone may have logged this month's already.
@@ -781,7 +886,87 @@ final class SyncEngine {
         return OfflineCache.write([
             "me": meCache ?? [:], "records": recordCache, "cursor": recordCursor, "groupSummaries": groupSummaries,
             "people": peopleCache, "groups": groups, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0, "pending": pending,
+            "pendingGroups": unsentGroups(),
         ], userID: userID)
+    }
+
+    /// Every group that differs from what the server has, as this iPhone has it now: the group, its expenses and
+    /// settle-ups, and the people in them. A group deleted here is kept as that.
+    private func unsentGroups() -> JSON {
+        var out: JSON = [:]
+        let prints = groupWires().mapValues(Self.fingerprints)
+        for (id, mark) in prints where sentGroups[id] != mark {
+            guard let group = store.groups[id] else { continue }
+            let expenses = store.groupExpenses.filter { $0.groupID == id }
+            let settlements = store.settlements.filter { $0.groupID == id }
+            var ids = Set(group.members)
+            for e in expenses { ids.formUnion(e.paidAmounts.keys); ids.formUnion(e.splits.keys) }
+            for s in settlements { ids.insert(s.from); ids.insert(s.to) }
+            ids.remove("me")
+            let people: [Person] = ids.sorted().compactMap { store.people[$0] }
+            let notJoined: [String] = Array(store.notJoinedIn[id] ?? []).sorted()
+            let row: JSON = ["group": Wire.object(group), "expenses": Wire.object(expenses), "settlements": Wire.object(settlements),
+                             "people": Wire.object(people), "notJoined": notJoined, "anchor": DayCalendar.anchor]
+            out[id] = row
+        }
+        let gone: JSON = ["deleted": true]
+        for id in sentGroups.keys where prints[id] == nil { out[id] = gone }
+        return out
+    }
+
+    /// Puts back the group changes that hadn't gone up when the app last closed, over the server's copy the
+    /// store was just filled from. The next save sends them, as it would have.
+    private func applyPendingGroups() {
+        guard !pendingGroups.isEmpty else { return }
+        var groups = store.groups
+        var order = store.groupOrder
+        var expenses = store.groupExpenses
+        var settlements = store.settlements
+        var people = store.people
+        var notJoined = store.notJoinedIn
+        for (id, saved) in pendingGroups {
+            if (saved["deleted"] as? Bool) == true {
+                groups[id] = nil
+                order.removeAll { $0 == id }
+                expenses.removeAll { $0.groupID == id }
+                settlements.removeAll { $0.groupID == id }
+                continue
+            }
+            let none: [JSON] = []
+            guard let groupJSON = saved["group"], let group = try? Wire.decode(FinGroup.self, from: groupJSON),
+                  let savedExpenses = try? Wire.decode([GroupExpense].self, from: saved["expenses"] ?? none),
+                  let savedSettlements = try? Wire.decode([Settlement].self, from: saved["settlements"] ?? none) else {
+                Log.sync.error("Couldn't read the unsent changes of group \(id, privacy: .public)")
+                continue
+            }
+            // Months that began since it was written: everything in it is that much further back.
+            let passed: Int = max(0, DayCalendar.anchor - (saved["anchor"] as? Int ?? DayCalendar.anchor))
+            groups[id] = group
+            if !order.contains(id) { order.append(id) }
+            expenses.removeAll { $0.groupID == id }
+            expenses.append(contentsOf: savedExpenses.map { (expense: GroupExpense) -> GroupExpense in
+                var expense = expense
+                expense.monthsAgo += passed
+                return expense
+            })
+            settlements.removeAll { $0.groupID == id }
+            settlements.append(contentsOf: savedSettlements.map { (settlement: Settlement) -> Settlement in
+                var settlement = settlement
+                settlement.monthsAgo += passed
+                return settlement
+            })
+            let savedPeople: [Person] = (try? Wire.decode([Person].self, from: saved["people"] ?? none)) ?? []
+            for person in savedPeople where person.id != "me" { people[person.id] = person }
+            if let names = saved["notJoined"] as? [String] { notJoined[id] = names.isEmpty ? nil : Set(names) }
+        }
+        store.refill(\.people, people)
+        store.refill(\.groups, groups)
+        store.refill(\.notJoinedIn, notJoined)
+        store.refill(\.groupOrder, order)
+        store.refill(\.groupExpenses, expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) })
+        store.refill(\.settlements, settlements)
+        if store.selectedGroupID.map({ groups[$0] == nil }) ?? true { store.selectedGroupID = store.groupOrder.first }
+        Log.sync.info("Put back unsent changes in \(self.pendingGroups.count, privacy: .public) groups")
     }
 
     private func restoreOfflineCopy(_ saved: JSON) {
@@ -791,6 +976,7 @@ final class SyncEngine {
         groupSummaries = saved["groupSummaries"] as? [JSON] ?? []
         peopleCache = saved["people"] as? [JSON] ?? []
         pendingOverlay = saved["pending"] as? [String: JSON] ?? [:]
+        pendingGroups = saved["pendingGroups"] as? [String: JSON] ?? [:]
         let pulled = saved["fullPullAt"] as? Double ?? 0
         fullPullAt = pulled > 0 ? Date(timeIntervalSince1970: pulled) : nil
         groupCache = [:]
@@ -923,7 +1109,7 @@ final class SyncEngine {
         Log.sync.info("Opened on this iPhone's copy for an automation in \(Log.ms(since: started), privacy: .public) ms")
         // Not .ready: coming to the front loads from the server (`refresh(ifStale:)`, ContentView).
         phase = .onCopy
-        AppLock.shared.follow(store.settings.faceID)
+        AppLock.shared.followSynced(store.settings.faceID)
         watch()
         return true
     }
@@ -952,6 +1138,14 @@ final class SyncEngine {
         guard loaded, !loggingQueued else { return }
         loggingQueued = true
         defer { loggingQueued = false }
+        // Alerts that arrived while another account was signed in here aren't this one's.
+        if let userID = api.userID {
+            let others = Set(queue.items.filter { $0.account != nil && $0.account != userID }.map(\.id))
+            if !others.isEmpty {
+                Log.capture.notice("Dropped \(others.count, privacy: .public) queued captures that were another account's")
+                queue.remove(others)
+            }
+        }
         var tried: Set<UUID> = []
         while loaded {
             let ids = Set(queue.items.map(\.id)).subtracting(tried)
@@ -1007,6 +1201,9 @@ final class SyncEngine {
         guard loaded, phase != .signedOut else { return }
         if saving { saveAgain = true; return }
         saving = true
+        // The last try didn't reach the server: this one may wait on it for a long time, so what changed goes
+        // to this iPhone's copy first.
+        if offline || lostConnection { keepOfflineCopy() }
         offline = false
         rejected = false
         failedStatus = nil
@@ -1049,6 +1246,9 @@ final class SyncEngine {
         } else if failures == 0, DayCalendar.anchor != DayCalendar.index(of: Date()) {
             // A new month began since the load: reload so this month's payments count from it.
             await start()
+        } else if offline {
+            // The same, with no server to reload from.
+            await rollOnCopy()
         }
     }
 
@@ -1448,7 +1648,7 @@ final class SyncEngine {
         if !s.name.trimmingCharacters(in: .whitespaces).isEmpty { body["name"] = s.name }
         // The server keeps one UPI ID: the first of yours, the one friends pay.
         let upi = s.mainUPI
-        if upi.isEmpty { body["upi"] = NSNull() } else if upi.range(of: #"^[\w.\-]{2,}@[a-zA-Z]{2,}$"#, options: .regularExpression) != nil {
+        if upi.isEmpty { body["upi"] = NSNull() } else if upi.range(of: #"^[\w.\-]{2,}@[a-zA-Z][a-zA-Z0-9.\-]{1,}$"#, options: .regularExpression) != nil {
             body["upi"] = upi
         }
         do {
@@ -1639,6 +1839,13 @@ final class SyncEngine {
                         reply = try await write("PATCH", "/v1/groups/\(groupID)/expenses/\(id)", body)
                     }
                     if let version = (reply["expense"] as? JSON)?["version"] as? Int { expenseVersions[id] = version }
+                    if (reply["expense"] as? JSON)?["deleted"] as? Bool == true {
+                        // The server already has this id, deleted: someone removed it (this month's copy of a
+                        // repeating expense, say) before this iPhone's add arrived. It stays deleted here too.
+                        store.deletedGroupExpenseIDs.insert(id)
+                        store.dropGroupExpense(id)
+                        continue
+                    }
                     sent.expenses[id] = fingerprint
                 } catch { failures += fail("expense \(id)", error) }
             }
@@ -1679,6 +1886,19 @@ final class SyncEngine {
                     try await write("DELETE", "/v1/groups/\(groupID)/settlements/\(id)")
                     sent.settlements[id] = nil
                 } catch { failures += fail("delete settle-up \(id)", error) }
+            }
+
+            // Someone taken out who has been in an expense or a settle-up still needs their row (the money is
+            // theirs), so they're still in `wire.members`: the server is told they left all the same.
+            let inGroup = Set(store.groups[groupID]?.members ?? [])
+            for (personID, row) in wire.members.sorted(by: { $0.key < $1.key })
+            where (row["role"] as? String) == "member" && !inGroup.contains(personID) {
+                guard let memberID = memberIDs[groupID]?[personID],
+                      let onServer = groupCache[groupID]?.members[memberID], onServer["leftAt"] is NSNull else { continue }
+                do {
+                    try await write("DELETE", "/v1/groups/\(groupID)/members/\(memberID)")
+                    groupCache[groupID]?.members[memberID]?["leftAt"] = ISO8601DateFormatter().string(from: Date())
+                } catch { failures += fail("remove member \(personID)", error) }
             }
 
             // People taken out of the group (the app only allows it once they're settled).
@@ -1732,6 +1952,8 @@ final class SyncEngine {
 
     private static func turnedDown(_ error: Error) -> Bool {
         guard let error = error as? APIError else { return false }
+        // The first copy of this write is still running on the server: it goes again with the next save.
+        if error.code == "still_saving" { return false }
         return (400..<500).contains(error.status) && ![401, 408, 429].contains(error.status)
     }
 
