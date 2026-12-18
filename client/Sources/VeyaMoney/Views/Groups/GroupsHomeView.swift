@@ -646,7 +646,7 @@ private struct AlmanacCard<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: Almanac.radius, style: .continuous)
         ZStack(alignment: .topLeading) {
             content()
-            HStack(spacing: 12) {
+            HStack(spacing: 6) {
                 Text(name)
                     .font(Almanac.font(26, .bold))
                     .tracking(-0.57)
@@ -655,24 +655,21 @@ private struct AlmanacCard<Content: View>: View {
                 if join {
                     // Asks for the code (or the link pasted), then the join sheet opens.
                     InviteCodeEntry {
-                        HStack(spacing: 6) {
-                            Image(systemName: "ticket").font(.system(size: 12, weight: .bold))
-                            Text("Join with a code").font(Almanac.font(14, .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 14)
-                        .frame(height: 34)
-                        .background(Capsule().fill(.white.opacity(0.16)))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 1))
-                        .contentShape(Capsule())
+                        // The icon alone, in a round glass button; a 44 pt place to tap round it.
+                        Image(systemName: "ticket")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(.white.opacity(0.16)))
+                            .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
                     .accessibilityLabel("Join a group with a code")
                 }
             }
             .padding(.leading, 24)
-            .padding(.top, join ? 15 : 17)
+            .padding(.top, join ? 10 : 17)
             Text(sub)
                 .font(Almanac.font(14, .medium))
                 .tracking(-0.04)
