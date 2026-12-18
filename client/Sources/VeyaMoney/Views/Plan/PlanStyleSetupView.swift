@@ -1174,7 +1174,6 @@ private struct GroupPickCard: View {
                     Text(group.name)
                         .font(Knead.font(13, .bold))
                         .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: -6) {
@@ -1232,7 +1231,7 @@ private struct PeopleStrip: View {
             Text(ordered.map { $0 == "me" ? "You" : store.name($0) }.joined(separator: ", "))
                 .font(Knead.font(13, .medium))
                 .foregroundStyle(Theme.body)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
     }
@@ -1360,8 +1359,8 @@ private struct AmountRow: View {
                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(Knead.font(15, .semibold)).lineLimit(1)
-                if let subtitle { Text(subtitle).font(Knead.font(11)).foregroundStyle(Theme.subtle).lineLimit(1) }
+                Text(title).font(Knead.font(15, .semibold))
+                if let subtitle { Text(subtitle).font(Knead.font(11)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 4)
             RoundStepButton(symbol: "minus", label: "Less for \(title)") { value = max(0, value - step) }

@@ -102,8 +102,11 @@ struct TxnRow: View {
             HStack(spacing: 12) {
                 TxnIcon(txn: txn)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(d.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ember ? Till.ink : Theme.ink).lineLimit(1)
-                    Text(d.subtitle).font(.system(size: 12, weight: till ? .medium : .regular)).foregroundStyle(ember ? Till.ink2 : Theme.subtle).lineLimit(1)
+                    // A long shop name or source wraps (IN4) rather than being cut.
+                    Text(d.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ember ? Till.ink : Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(d.subtitle).font(.system(size: 12, weight: till ? .medium : .regular)).foregroundStyle(ember ? Till.ink2 : Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Text(d.amount).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(amountColor)

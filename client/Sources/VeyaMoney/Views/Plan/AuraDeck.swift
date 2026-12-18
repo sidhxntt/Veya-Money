@@ -595,8 +595,8 @@ struct AuraDeck: View {
     }
 
     private func when(_ months: Int) -> String {
-        guard let date = Calendar(identifier: .gregorian).date(byAdding: .month, value: months, to: store.todayDate) else { return "" }
-        return "Ready by \(date.formatted(.dateTime.month(.abbreviated).year()))"
+        guard let date = Calendar.india.date(byAdding: .month, value: months, to: store.todayDate) else { return "" }
+        return "Ready by \(date.formatted(.india.month(.abbreviated).year()))"
     }
 
     private func stats(_ idea: DeckCard, months: Int) -> [DeckStat] {

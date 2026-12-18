@@ -171,6 +171,7 @@ private struct DrawerChrome<Content: View>: View {
             }
         }
         .accessibilityAction(.escape) { close() }
+        .lockCovered()
     }
 
     /// The drawer's height: its content's own when it fits itself, else the fixed height it asked for.

@@ -23,6 +23,10 @@ struct GroupDetailView: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             VStack(spacing: 12) {
+                                // Put in by someone else, without an invite: keep it or leave (GP5).
+                                if let adder = SyncEngine.shared.addedBy[groupID] {
+                                    UnkeptGroupCard(group: group, adder: adder)
+                                }
                                 switch store.groupTab {
                                 case .activity: ActivityTab(group: group)
                                 case .balances: BalancesTab(group: group)
@@ -144,12 +148,11 @@ struct GroupDetailView: View {
                             Text(group.name)
                                 .font(Almanac.font(26, .bold))
                                 .tracking(-0.57)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text("\(group.members.count) members · \(group.meta)")
                                 .font(Almanac.font(14, .medium))
                                 .foregroundStyle(.white.opacity(0.72))
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
                         HStack(spacing: 6) {
@@ -191,6 +194,7 @@ struct GroupDetailView: View {
                         .buttonStyle(AlmanacPress())
                         .fullScreenCover(isPresented: $paying) {
                             PayScreen(groupID: group.id, startWith: mine.first.map { $0.from == "me" ? $0.to : $0.from })
+                                .lockCovered()
                         }
                         Button {
                             store.push(.groupSettings(group.id))
@@ -260,6 +264,78 @@ struct GroupDetailView: View {
     }
 }
 
+// MARK: - Put in without asking
+
+/// Someone put you in this group without you opening an invite (GP5). Keep it, or leave, whatever it says you owe:
+/// your place stays for the others with its balance. Leaving can block them too, so they can't do it again.
+private struct UnkeptGroupCard: View {
+    @Environment(AppStore.self) private var store
+    let group: FinGroup
+    let adder: SyncEngine.AddedBy
+    @State private var busy = false
+
+    private var first: String { adder.name.split(separator: " ").first.map(String.init) ?? adder.name }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(adder.name) added you to this group")
+                .font(Almanac.font(16, .semibold)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("You didn\u{2019}t open an invite for it. Keep it, or leave: you can leave whatever it says you owe, and your place stays for the others with its balance.")
+                .font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                SmallButton(title: "Keep it", style: .dark, height: 36) { keep() }
+                SmallButton(title: "Leave", style: .outline, height: 36) { leave(block: false) }
+            }
+            .disabled(busy)
+            Button { leave(block: true) } label: {
+                Text("Leave and block \(first)")
+                    .font(Almanac.font(13, .semibold)).foregroundStyle(Theme.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Theme.card))
+        .sticker(shape)
+    }
+
+    private func keep() {
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                try await SyncEngine.shared.keepGroup(group.id)
+                store.showToast("\(group.name) is yours to keep")
+            } catch { store.showToast(SyncEngine.describe(error)) }
+        }
+    }
+
+    private func leave(block: Bool) {
+        let net = store.myNet(group.id)
+        let owed = abs(net) < 1 ? "" : net < 0 ? " It says you owe \(store.inr(-net)); that stays with your place, not with you."
+            : " It says you\u{2019}re owed \(store.inr(net)); that stays with your place."
+        store.ask(block ? "Leave and block \(first)?" : "Leave \(group.name)?",
+                  (block ? "You leave the group, and \(first) can\u{2019}t put you in a group again. Unblock them in People." : "You leave the group.") + owed,
+                  action: block ? "Leave and block" : "Leave") {
+            busy = true
+            Task { @MainActor in
+                defer { busy = false }
+                do {
+                    try await SyncEngine.shared.leaveUnkept(group.id, block: block)
+                    store.pop()
+                    store.showToast(block ? "You left \(group.name) and blocked \(first)" : "You left \(group.name)")
+                } catch { store.showToast(SyncEngine.describe(error)) }
+            }
+        }
+    }
+}
+
 // MARK: - Activity rows
 
 private struct ExpenseRow: View {
@@ -295,7 +371,7 @@ private struct ExpenseRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(expense.title).font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
                     Text("\(foreign)\(payerText) paid \(store.inr(expense.amount))")
-                        .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
+                        .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
@@ -488,6 +564,9 @@ private struct ActivityTab: View {
     var body: some View {
         let days = timeline
         let hasExpenses = store.groupExpenses.contains { $0.groupID == group.id }
+        // Expenses the server turned down, with why (SV4).
+        let drafts = store.drafts(in: group.id)
+        if !drafts.isEmpty { GroupDraftsCard(drafts: drafts) }
         if hasExpenses { searchBar }
         if days.isEmpty && searching {
             Text("Nothing matches. Try a name, a person or an amount.")
@@ -636,7 +715,7 @@ private struct SettlementRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(text.title)
                         .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if settlement.bankConfirmed == true {
                         Label("\(text.kind) · confirmed by bank", systemImage: "checkmark.seal.fill")
                             .font(Almanac.font(12, .medium)).foregroundStyle(Theme.green)
@@ -898,7 +977,7 @@ private struct InsightsTab: View {
         let involvesMe = debt.from == "me" || debt.to == "me"
         return HStack(spacing: 8) {
             PersonAvatar(personID: debt.from, size: 32)
-            Text(store.name(debt.from)).font(Almanac.font(14, .semibold)).lineLimit(1)
+            Text(store.name(debt.from)).font(Almanac.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             HStack(spacing: 4) {
                 Text(store.inr(debt.amount)).font(Almanac.font(13, .bold)).monospacedDigit()
@@ -910,7 +989,7 @@ private struct InsightsTab: View {
             .background(Capsule().fill(involvesMe ? Theme.highlight : Theme.chip))
             .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
             Spacer(minLength: 4)
-            Text(store.name(debt.to)).font(Almanac.font(14, .semibold)).lineLimit(1)
+            Text(store.name(debt.to)).font(Almanac.font(14, .semibold)).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
             PersonAvatar(personID: debt.to, size: 32)
         }
         .accessibilityElement(children: .ignore)
@@ -1076,7 +1155,7 @@ private struct InsightsTab: View {
     private func barDays(_ expenses: [GroupExpense]) -> [RangeBars.Day] {
         let byDay = Dictionary(grouping: expenses, by: { store.ordinal($0) })
         let end = group.tripMode ? (byDay.keys.max() ?? store.todayOrdinal) : store.todayOrdinal
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         return ((end - 59)...end).map { day in
             let items = byDay[day] ?? []
@@ -1331,6 +1410,7 @@ private struct InsightsTab: View {
         .sheet(item: $wrapImage) { item in
             ShareSheet(items: [item.image])
                 .presentationDetents([.medium, .large])
+                .lockCovered()
         }
     }
 
@@ -1351,7 +1431,7 @@ private struct InsightsTab: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
             Text(value).font(Almanac.font(22, .semibold)).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.8)
-            Text(note).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
+            Text(note).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1429,8 +1509,7 @@ private struct TripWrapCard: View {
                 Text(wrap.name)
                     .font(Almanac.font(26, .bold))
                     .tracking(-0.57)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(wrap.dates)
                     .font(Almanac.font(14, .medium))
                     .foregroundStyle(.white.opacity(0.72))
@@ -1676,7 +1755,9 @@ private struct GroupSettingsTab: View {
                 Button {
                     store.askDeleteGroup(group.id)
                 } label: {
-                    Label("Delete group", systemImage: "trash")
+                    // Someone else's group is left, not deleted (GE14).
+                    Label(group.leaveOnly == true ? "Leave group" : "Delete group",
+                          systemImage: group.leaveOnly == true ? "rectangle.portrait.and.arrow.right" : "trash")
                         .font(Almanac.font(15, .semibold))
                         .foregroundStyle(Theme.red)
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -1684,9 +1765,11 @@ private struct GroupSettingsTab: View {
                         .sticker(Capsule())
                 }
                 .buttonStyle(.plain)
-                Text("Your share of its expenses stays on Home as personal spending.")
+                Text(group.leaveOnly == true ? "It stays for everyone else. Your share of its expenses stays on Home as personal spending."
+                        : "Your share of its expenses stays on Home as personal spending.")
                     .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 12)
         }
@@ -1765,9 +1848,16 @@ private struct GroupSettingsTab: View {
                 let addable = store.contacts.filter { !group.members.contains($0.id) }
                 VStack(alignment: .leading, spacing: 10) {
                     // Anyone can be added by name: they're a full member at once and join later from their own link.
-                    Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                    AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
-                        store.addByName(name, as: existing, to: group.id)
+                    if store.groupIsFull(group.id) {
+                        // The server's limit, said before anyone tries (GP10).
+                        Text("This group has \(AppStore.maxGroupMembers) people, the most a group can have. Remove someone to add another.")
+                            .font(Almanac.font(13, .medium)).foregroundStyle(Theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                        AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
+                            store.addByName(name, as: existing, to: group.id)
+                        }
                     }
                     Text("They don\u{2019}t need the app. They\u{2019}re in every split from now on, and their share becomes theirs if they join from the link you send them.")
                         .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
@@ -1877,7 +1967,7 @@ private struct GroupSettingsTab: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.name).font(Almanac.font(18, .bold)).tracking(-0.3)
                     if !group.meta.isEmpty {
-                        Text(group.meta).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).lineLimit(1)
+                        Text(group.meta).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer()
@@ -1925,7 +2015,7 @@ private struct GroupSettingsTab: View {
                 let range = group.presence[member]
                 HStack(spacing: 6) {
                     PersonAvatar(personID: member, size: 28)
-                    Text(store.name(member)).font(Almanac.font(14, .medium)).lineLimit(1)
+                    Text(store.name(member)).font(Almanac.font(14, .medium)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     presenceChip(range?.from.map { store.shortDate($0) } ?? "Start") {
                         presenceEdit = PresenceEdit(member: member, start: true)
@@ -1966,7 +2056,7 @@ private struct GroupSettingsTab: View {
 
     /// Three months either side of today, so past and upcoming trips both work.
     private var presenceRange: ClosedRange<Date> {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let today = store.todayDate
         return (calendar.date(byAdding: .month, value: -3, to: today) ?? today)...(calendar.date(byAdding: .month, value: 3, to: today) ?? today)
     }
@@ -2062,12 +2152,18 @@ private struct GroupSettingsTab: View {
         .frame(minHeight: 62)
     }
 
-    /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one.
+    /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one. Two
+    /// people of one name also say what tells them apart (GP11).
     private func memberNote(_ member: String) -> String {
         let upi = store.upi(member)
-        if member == "me" || store.isKitty(member) || store.hasJoined(member, in: group.id) { return upi }
+        let twin = member != "me" && group.members.contains { $0 != member && AppStore.nameKey(store.name($0)) == AppStore.nameKey(store.name(member)) }
+        // Their UPI ID already tells them apart; without one, say so.
+        let apart: String? = twin && upi.isEmpty ? "Same name as someone else here" : nil
+        if member == "me" || store.isKitty(member) || store.hasJoined(member, in: group.id) {
+            return apart.map { "\($0) \u{00B7} on the app" } ?? upi
+        }
         let waiting = store.hasApp(member) ? "Hasn\u{2019}t joined this group yet" : "Not joined yet"
-        return upi.isEmpty ? waiting : "\(waiting) \u{00B7} \(upi)"
+        return apart.map { "\(waiting) \u{00B7} \($0)" } ?? (upi.isEmpty ? waiting : "\(waiting) \u{00B7} \(upi)")
     }
 
     /// Only people who are settled can leave, so nobody's money goes missing.
@@ -2359,7 +2455,6 @@ struct InviteQRSheet: View {
                     Text(link.replacingOccurrences(of: "https://", with: ""))
                         .font(Almanac.font(12, .semibold))
                         .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)

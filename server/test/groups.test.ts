@@ -54,7 +54,7 @@ describe('groups', () => {
 
   it('refuses splits that do not add up, or include outsiders', async () => {
     const bad = expense(uuid(), 100_000, m.aarav, [m.aarav, m.priya]);
-    bad.splits[0]!.amount -= 1;
+    bad.splits[0]!.amount -= 100; // a rupee: a paisa is refused on its own (GE11)
     const res = await api().post(`/v1/groups/${g}/expenses`).set(aarav.auth).send(bad);
     expect(res.status).toBe(400);
     expect(res.body.error.message).toContain('split adds up');

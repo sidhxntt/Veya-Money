@@ -179,7 +179,7 @@ struct TillLedger: View {
         }
         var running = [0]
         for d in days { running.append(running[running.count - 1] + (spent[d.ago * 100 + d.day] ?? 0)) }
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let dates = (0..<days.count).map { calendar.date(byAdding: .day, value: -(days.count - 1 - $0), to: store.todayDate) ?? store.todayDate }
         // This month's three biggest repeating payments sit on the line, like Ledger's recurring buys.
         var marks: [(index: Int, amount: Int)] = []

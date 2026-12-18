@@ -320,7 +320,7 @@ private struct BasisChip: View {
     let figure: Figure
 
     var body: some View {
-        let date = figure.asOf.map { " · " + $0.formatted(.dateTime.day().month(.abbreviated)) } ?? ""
+        let date = figure.asOf.map { " · " + $0.formatted(.india.day().month(.abbreviated)) } ?? ""
         Text(figure.basis.label + date)
             .font(Knead.font(11, .bold))
             .foregroundStyle(figure.basis == .estimated ? Theme.amber : Theme.ink)

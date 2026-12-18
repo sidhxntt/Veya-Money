@@ -117,11 +117,13 @@ struct AddExpenseView: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 24)
-            .animation(.snappy, value: kind)
-            .animation(.snappy, value: splitParts)
-            .animation(.snappy, value: withGroup)
-            .animation(.snappy, value: excluded)
-            .animation(.snappy, value: toGoal)
+            // Reduce Motion (IN6): sections appear and go at once.
+            .transaction { if reduceMotion { $0.animation = nil } }
+            .animation(reduceMotion ? nil : .snappy, value: kind)
+            .animation(reduceMotion ? nil : .snappy, value: splitParts)
+            .animation(reduceMotion ? nil : .snappy, value: withGroup)
+            .animation(reduceMotion ? nil : .snappy, value: excluded)
+            .animation(reduceMotion ? nil : .snappy, value: toGoal)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
@@ -133,6 +135,7 @@ struct AddExpenseView: View {
                 showScanner = false
                 if let scan { useScan(scan) }
             }
+            .lockCovered()
         }
         .onChange(of: screenshotItem) { _, item in
             guard let item else { return }
@@ -206,7 +209,7 @@ struct AddExpenseView: View {
                 Capsule().fill(Till.ink)
                     .frame(width: w, height: 34)
                     .offset(x: 3 + CGFloat(index) * w)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.72), value: index)
+                    .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.72), value: index)
                 HStack(spacing: 0) {
                     ForEach(options.indices, id: \.self) { i in
                         let option = options[i]
@@ -220,7 +223,7 @@ struct AddExpenseView: View {
                                 .foregroundStyle(kind == option.0 ? Till.ground : Till.ink2)
                                 .frame(width: w, height: 34)
                                 .contentShape(Capsule())
-                                .animation(.easeOut(duration: 0.2), value: kind)
+                                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: kind)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(kind == option.0 ? .isSelected : [])
@@ -278,7 +281,7 @@ struct AddExpenseView: View {
                     .monospacedDigit()
                     .foregroundStyle(amount > 0 ? Till.ink : Till.ink3)
                     .contentTransition(.numericText(value: Double(amount)))
-                    .animation(.snappy(duration: 0.22), value: amount)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: amount)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                 if !done {
@@ -287,15 +290,14 @@ struct AddExpenseView: View {
                 }
             }
             .frame(height: 70)
-            HStack(spacing: 6) {
-                Text(done ? (txnID == nil ? "Logged" : "Saved") : what)
-                    .foregroundStyle(done ? Till.good : Till.ink)
-                Text("· \(dayText) · \(method.label)")
-                    .foregroundStyle(Till.ink3)
-            }
+            // A long title wraps (IN4) rather than shrinking out of reach.
+            (Text(done ? (txnID == nil ? "Logged" : "Saved") : what)
+                .foregroundStyle(done ? Till.good : Till.ink)
+             + Text("  \u{00B7} \(dayText) \u{00B7} \(method.label)")
+                .foregroundStyle(Till.ink3))
             .font(.system(size: 14, weight: .medium, design: .monospaced))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -303,7 +305,7 @@ struct AddExpenseView: View {
     }
 
     private var dayText: String {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         if calendar.isDate(date, inSameDayAs: store.todayDate) { return "Today" }
         if let y = calendar.date(byAdding: .day, value: -1, to: store.todayDate), calendar.isDate(date, inSameDayAs: y) { return "Yesterday" }
         return store.dayLabel(when.day, monthsAgo: when.monthsAgo)
@@ -342,7 +344,7 @@ struct AddExpenseView: View {
                         .frame(height: 36)
                         .background(Capsule().fill(on ? Till.ink : Till.tile))
                         .overlay(Capsule().strokeBorder(.white.opacity(on ? 0 : 0.07), lineWidth: 0.5))
-                        .animation(.easeOut(duration: 0.2), value: on)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: on)
                 }
                 .buttonStyle(TillPress(scale: 0.94))
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -514,12 +516,12 @@ struct AddExpenseView: View {
     /// Anything from six months ago up to today.
     private var dateRange: ClosedRange<Date> {
         let today = store.todayDate
-        let earliest = Calendar(identifier: .gregorian).date(byAdding: .month, value: -6, to: today) ?? today
+        let earliest = Calendar.india.date(byAdding: .month, value: -6, to: today) ?? today
         return earliest...today
     }
 
     private var dateRow: some View {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let today = store.todayDate
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
         let isToday = calendar.isDate(date, inSameDayAs: today)
@@ -805,10 +807,10 @@ struct AddExpenseView: View {
                 Text(missing ?? (isIncome ? "Money in" : excluded ? "Not counted" : "Counts as spending"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(ready ? Till.ink2 : Till.bad)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(height: 36)
+            .frame(minHeight: 36)
 
             ZStack {
                 Capsule().fill(Till.ink)

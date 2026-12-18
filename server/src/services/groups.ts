@@ -1,13 +1,16 @@
 import { prisma, type Tx } from '../lib/db.js';
-import { forbidden, notFound } from '../lib/errors.js';
+import { forbidden, HttpError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { enqueuePush, enqueuePushes, type PushJob } from '../lib/queue.js';
 import { pairwise, simplify, type Transfer } from './balances.js';
 
-/** The caller's member row in a group; 404 if the group's gone, 403 if they're not in it. */
+/**
+ * The caller's member row in a group; 404 if the group's gone, 403 if they're not in it. The 404 has its own code,
+ * `group_gone`, so a phone with changes for a group its owner deleted can keep them rather than drop them (GE14).
+ */
 export async function memberOf(groupId: string, userId: string, db: Tx | typeof prisma = prisma) {
   const group = await db.group.findUnique({ where: { id: groupId } });
-  if (!group || group.deleted) throw notFound('Group not found');
+  if (!group || group.deleted) throw new HttpError(404, 'group_gone', 'Group not found');
   const member = await db.groupMember.findFirst({ where: { groupId, userId, leftAt: null } });
   if (!member) throw forbidden("You're not in this group");
   return { group, member };
@@ -22,12 +25,16 @@ export async function lockGroup(db: Tx, groupId: string) {
   await db.$queryRaw`SELECT 1 FROM groups WHERE id = ${groupId}::uuid FOR UPDATE`;
 }
 
-/** When the owner leaves or deletes their account, the longest-standing member with the app takes over. */
+/**
+ * When the owner leaves or deletes their account, the longest-standing member with the app takes over: someone
+ * who joined or kept the group before anyone put in without asking who hasn't said yes (GP5).
+ */
 export async function passOwnership(db: Tx, groupId: string, fromMemberId: string) {
-  const heir = await db.groupMember.findFirst({
+  const heirs = await db.groupMember.findMany({
     where: { groupId, leftAt: null, userId: { not: null }, id: { not: fromMemberId } },
     orderBy: { createdAt: 'asc' },
   });
+  const heir = heirs.find((m) => m.addedBy === null || m.acceptedAt !== null) ?? heirs[0];
   if (!heir) return;
   await db.$executeRaw`
     UPDATE group_members SET role = 'owner', seq = nextval('group_seq'), updated_at = now() WHERE id = ${heir.id}::uuid`;
@@ -98,12 +105,12 @@ const outbox = new WeakMap<object, PushJob[]>();
  * A transaction for group changes. Pushes its events queue are sent only after it commits, so the
  * transaction never waits on Redis and nobody hears about a change that was rolled back.
  */
-export async function groupTransaction<T>(run: (tx: Tx) => Promise<T>): Promise<T> {
+export async function groupTransaction<T>(run: (tx: Tx) => Promise<T>, options?: { timeout?: number }): Promise<T> {
   const jobs: PushJob[] = [];
   const result = await prisma.$transaction(async (tx) => {
     outbox.set(tx, jobs);
     return run(tx);
-  });
+  }, options);
   // The change is saved. A push that can't be queued (Redis down) must not turn it into an error the app retries.
   try {
     await enqueuePushes(jobs);
@@ -122,10 +129,17 @@ export async function groupEvent(
   payload: Record<string, unknown>,
   push?: { title: string; body: string; collapse?: string },
 ) {
-  await db.groupEvent.create({ data: { groupId, actorId, kind, payload: payload as object } });
+  // The actor's name in the group as it was then (GE15), so the history still says who a year on.
+  const actor = await db.groupMember.findFirst({ where: { groupId, userId: actorId }, orderBy: { createdAt: 'desc' }, select: { name: true } });
+  await db.groupEvent.create({ data: { groupId, actorId, actorName: actor?.name ?? null, kind, payload: payload as object } });
   if (!push) return;
+  // Someone put in without asking who hasn't kept the group hears only that they were added, not everything
+  // after it (GP5): they decide from the group itself.
   const others = await db.groupMember.findMany({
-    where: { groupId, leftAt: null, userId: { not: null, notIn: [actorId] } },
+    where: {
+      groupId, leftAt: null, userId: { not: null, notIn: [actorId] },
+      ...(kind === 'group.created' ? {} : { OR: [{ addedBy: null }, { acceptedAt: { not: null } }] }),
+    },
     select: { userId: true },
   });
   const job: PushJob = {

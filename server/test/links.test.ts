@@ -24,7 +24,13 @@ describe('invite links', () => {
 
     const page = await api().get(`/invite/${inv.body.code}`).expect(200);
     expect(page.headers['content-type']).toContain('text/html');
-    expect(page.text).toContain('Join Goa &lt;trip&gt; on Veya Money');
+    // The group's name is on the page, never in its title (a link's preview shows the title: GP15).
+    expect(page.text).toContain('<h1 class="vm-name">Goa &lt;trip&gt;</h1>');
+    expect(page.text).toMatch(/<title>[^<]*on Veya Money<\/title>/);
+    expect(page.text.match(/<title>([^<]*)<\/title>/)?.[1]).not.toContain('Goa');
+    // In another app's browser the open button is often blocked: the code can be copied (GP16).
+    expect(page.text).toContain(`data-code="${inv.body.code}"`);
+    expect(page.text).toContain('Copy the code');
     expect(page.text).toContain(`veyamoney://invite/${inv.body.code}`);
     // Who's in already, as a count and avatars: never a name.
     expect(page.text).toContain('1 joined');

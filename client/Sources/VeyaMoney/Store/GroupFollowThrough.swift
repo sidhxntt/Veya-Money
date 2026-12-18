@@ -63,6 +63,20 @@ extension AppStore {
     /// The question before deleting a group: its open balances first, when there are any.
     func askDeleteGroup(_ groupID: String) {
         guard let group = groups[groupID] else { return }
+        // Someone else's group: you leave it, and it stays for everyone else (GE14). Leaving needs you settled up.
+        if group.leaveOnly == true {
+            let net = myNet(groupID)
+            guard net == 0 else {
+                showToast("Settle up first: \(net > 0 ? "you're owed" : "you owe") \(inr(abs(net))) in \(group.name)")
+                return
+            }
+            ask("Leave \(group.name)?",
+                "It stays for everyone else: only the person who made it can delete it. Your share of its expenses stays on Home as personal spending.",
+                action: "Leave group") { [weak self] in
+                self?.deleteGroup(groupID)
+            }
+            return
+        }
         let base = "It goes for everyone in it. Your share of its expenses stays on Home as personal spending."
         let restore = "You can bring it back for 30 days (Groups › Recently deleted)."
         let message = (openBalancesLine(groupID).map { "\($0) Settle up first, or those balances go too. \(base)" } ?? base) + " " + restore

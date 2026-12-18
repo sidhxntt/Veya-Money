@@ -69,7 +69,7 @@ struct BillsCalendarSheet: View {
     var body: some View {
         let byDay = itemsByDay
         let days = store.daysInMonth(ago: monthsAgo)
-        let weekday = Calendar(identifier: .gregorian).component(.weekday, from: store.date(day: 1, monthsAgo: monthsAgo))
+        let weekday = Calendar.india.component(.weekday, from: store.date(day: 1, monthsAgo: monthsAgo))
         let lead = weekday - 1
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         ScrollView {

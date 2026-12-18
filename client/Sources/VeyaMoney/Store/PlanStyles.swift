@@ -217,7 +217,7 @@ extension AppStore {
     var planStyle: PlanStyle? { plan == nil ? nil : planner.style }
 
     /// Months from now until a month comes round again (this month counts as 12 away once it's passed today).
-    var currentMonthNumber: Int { Calendar(identifier: .gregorian).component(.month, from: todayDate) }
+    var currentMonthNumber: Int { Calendar.india.component(.month, from: todayDate) }
 
     func monthsUntil(_ month: Int) -> Int {
         let gap = (month - currentMonthNumber + 12) % 12
@@ -284,7 +284,7 @@ extension AppStore {
     }
 
     func monthYear(monthsFromNow months: Int) -> String {
-        let date = Calendar(identifier: .gregorian).date(byAdding: .month, value: months, to: todayDate) ?? todayDate
+        let date = Calendar.india.date(byAdding: .month, value: months, to: todayDate) ?? todayDate
         return Planner.monthYear(date)
     }
 

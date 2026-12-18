@@ -210,10 +210,11 @@ struct SplitwiseImportTests {
         let expenses = store.groupExpenses.filter { $0.groupID == id }
         #expect(expenses.count == 2)
         #expect(store.settlements.filter { $0.groupID == id }.count == 1)
-        // Splitwise's balance: you're owed ₹200, Priya and Rohan owe ₹100 each.
+        // The rows' balance in paise: you're owed ₹199.67, Priya owes ₹99.33 and Rohan ₹100.34. In whole rupees that
+        // adds up to zero as ₹200, -₹99 and -₹101 (the rupee over goes to whoever was rounded furthest, SW6).
         let nets = store.nets(id)
         #expect(nets["me"] == 200)
-        #expect(group.members.dropFirst().allSatisfy { nets[$0] == -100 })
+        #expect(group.members.dropFirst().map { nets[$0] ?? 0 }.sorted() == [-101, -99])
         let dinner = try #require(expenses.first { $0.title == "Dinner, Toit" })
         #expect(dinner.category == .food && dinner.paidBy == "me" && dinner.splits.values.reduce(0, +) == dinner.amount)
         // History, not this month's spending.

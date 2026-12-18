@@ -770,7 +770,9 @@ private struct StickerOutline<S: InsettableShape>: ViewModifier {
 /// Parses "1,234" or "1234.50" style input into whole rupees.
 func rupees(_ text: String) -> Int {
     let cleaned = text.filter { "0123456789.".contains($0) }
-    return Int((Double(cleaned) ?? 0).rounded())
+    // A figure too long for a whole number is held far past any limit, to be refused, not to crash (GE10).
+    let value: Double = Double(cleaned) ?? 0
+    return value.isFinite ? Int(min(value, 1e12).rounded()) : 0
 }
 
 // MARK: - Sheets that fit their content

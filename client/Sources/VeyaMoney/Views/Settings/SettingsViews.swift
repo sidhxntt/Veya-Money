@@ -55,7 +55,7 @@ private struct SettingRow: View {
                     Text(title).font(.ember(18)).tracking(-0.05)
                     if let subtitle {
                         Text(subtitle).font(.ember(13)).foregroundStyle(Ember.dim)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
@@ -332,6 +332,7 @@ struct AutoLoggingSettingsView: View {
         .animation(.easeOut(duration: 0.25), value: on)
         .fullScreenCover(item: $guide) { guide in
             SetupGuideView(guide, then: SetupGuide.allCases.filter { $0.isOn(store.settings) })
+                .lockCovered()
         }
         // Straight from onboarding's "Set it up": the first guide opens by itself.
         .task {
@@ -485,7 +486,7 @@ struct AutoLoggingSettingsView: View {
             Text(value).font(.ember(22, .semibold)).tracking(-0.4).monospacedDigit()
                 .foregroundStyle(lit ? Ember.accent : .white)
                 .contentTransition(.numericText())
-            Text(label).font(.ember(12.5)).foregroundStyle(Ember.dim).lineLimit(1).minimumScaleFactor(0.8)
+            Text(label).font(.ember(12.5)).foregroundStyle(Ember.dim).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
@@ -504,7 +505,7 @@ struct AutoLoggingSettingsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(source.title).font(.ember(16.5)).foregroundStyle(.white)
                 Text(on && count > 0 ? "\(source.how) · \(count) this month" : source.how)
-                    .font(.ember(13)).foregroundStyle(Ember.dim).lineLimit(1)
+                    .font(.ember(13)).foregroundStyle(Ember.dim).fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
             Spacer(minLength: 8)
@@ -573,8 +574,8 @@ struct AutoLoggingSettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SettingIcon(symbol: symbol, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.ember(15, .medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
-                    Text(note).font(.ember(12)).foregroundStyle(Ember.dim).lineLimit(1)
+                    Text(title).font(.ember(15, .medium)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+                    Text(note).font(.ember(12)).foregroundStyle(Ember.dim).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -625,7 +626,7 @@ private struct AccountRowView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(row.title)
-                .font(.ember(16.5)).lineLimit(1).minimumScaleFactor(0.85)
+                .font(.ember(16.5)).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Text(row.kind.label).foregroundStyle(Ember.dim)
                 if let card = row.card {
@@ -643,7 +644,6 @@ private struct AccountRowView: View {
                 }
             }
             .font(.ember(13).monospacedDigit())
-            .lineLimit(1)
         }
     }
 }
@@ -665,7 +665,7 @@ struct SourcesSettingsView: View {
                     )) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(key.label)
-                                .font(.ember(16.5)).lineLimit(1).minimumScaleFactor(0.85)
+                                .font(.ember(16.5)).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
                                 Text("\(count) payment\(count == 1 ? "" : "s")").foregroundStyle(Ember.dim)
                                 if key == .cash {
@@ -674,7 +674,6 @@ struct SourcesSettingsView: View {
                                 }
                             }
                             .font(.ember(13).monospacedDigit())
-                            .lineLimit(1)
                         }
                         .padding(.trailing, 12)
                     }
@@ -739,7 +738,7 @@ struct RulesSettingsView: View {
                             Text((rule.groupID.flatMap { store.groups[$0]?.name }.map { (rule.autoConfirm ? "Split with " : "Suggest ") + $0 } ?? "Personal")
                                  + (rule.autoConfirm ? " · no review" : ""))
                                 .font(.ember(13)).foregroundStyle(Ember.dim)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.trailing, 12)
                     }
@@ -813,7 +812,9 @@ struct PrivacySettingsView: View {
         SettingsScroll(title: "Privacy") {
             FormCard {
                 // Turning it on checks Face ID works here first, so you can't lock yourself out.
-                ToggleRow(label: AppLock.shared.method.name, subtitle: "When you open the app", isOn: Binding(
+                ToggleRow(label: AppLock.shared.method.name,
+                          subtitle: AppLock.shared.enabled && !AppLock.shared.passcodeSet
+                            ? "The lock needs a passcode on this iPhone" : "When you open the app", isOn: Binding(
                     // The lock is this iPhone's own: another phone switching its lock off doesn't switch this one.
                     // (Reading the setting keeps the row fresh when it changes.)
                     get: { _ = store.settings.faceID; return AppLock.shared.enabled },
@@ -946,7 +947,7 @@ struct ProfileSettingsView: View {
                     Text(settings.name.isEmpty ? "Your name" : settings.name)
                         .font(.ember(28, .semibold)).tracking(-0.3)
                         .foregroundStyle(.white)
-                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.leading, 26)
                 .padding(.top, 24)
@@ -981,8 +982,6 @@ struct ProfileSettingsView: View {
                                 Text(option.label)
                                     .font(.ember(11.5, .semibold))
                                     .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.85)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .foregroundStyle(selected ? Color.white : Ember.dim)
@@ -1165,8 +1164,10 @@ private struct ProfileSignInRow: View {
             } catch is CancellationError {
             } catch let needed as SyncEngine.MergeNeeded {
                 // That sign-in has its own account: offer to bring it into this one.
+                // What it would bring over, show twice or drop, when the server says (AC6).
+                let what = needed.preview.map { " " + $0.summary } ?? ""
                 store.ask("Merge the two accounts?",
-                          "\(needed.errorDescription ?? "") Merge it into this one? Its payments, plans and groups move here, and the other account is deleted. This can't be undone.",
+                          "\(needed.errorDescription ?? "")\(what) Merge it into this one? Its payments, plans and groups move here, and the other account is deleted. This can't be undone.",
                           action: "Merge") {
                     Task { @MainActor in
                         do {

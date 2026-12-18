@@ -1621,8 +1621,7 @@ struct KneadBoard: View {
                 .font(Knead.font(12.5))
                 .tracking(-0.125)
                 .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(Knead.onKind)
         .padding(.horizontal, 22)

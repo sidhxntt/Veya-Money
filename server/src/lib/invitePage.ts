@@ -56,6 +56,9 @@ const STYLE = `
   .vm-sub{margin:0 0 10px;font-size:13px;color:#9A9AA2}
   .vm-code{display:flex;flex-wrap:wrap;gap:6px}
   .vm-code b{flex:1 1 22px;max-width:36px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#232326;font:600 17px/1 ui-monospace,"SF Mono",Menlo,monospace;color:#F5F5F7}
+  .vm-copy{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:12px;padding:10px 18px;border:0;border-radius:999px;font:600 15px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#0A0A0C;background:#F5F5F7;cursor:pointer}
+  .vm-copy:focus-visible{outline:2px solid #F5F5F7;outline-offset:3px}
+  .vm-code b{-webkit-user-select:all;user-select:all}
   .vm-gone{min-height:0;background:#141416}
   .vm-gone:before{display:none}
   .vm-gone .vm-name{font-size:24px}
@@ -87,6 +90,7 @@ const STYLE = `
   .vm-grid .vm-sub{margin-bottom:14px;font-size:15px}
   .vm-grid .vm-code{gap:10px}
   .vm-grid .vm-code b{flex:1 1 40px;max-width:64px;height:64px;border-radius:14px;font-size:26px}
+  .vm-grid .vm-copy{min-height:56px;margin-top:16px;font-size:17px}
   }
 `;
 
@@ -187,8 +191,21 @@ const cover = (index: number) => {
   return `background:radial-gradient(70% 60% at 92% 4%,${bright} 0,transparent 62%),radial-gradient(75% 65% at 6% 12%,${light} 0,transparent 60%),radial-gradient(120% 95% at 50% 108%,${deep} 0,transparent 68%),${main}`;
 };
 
+/**
+ * "Copy the code": in another app's browser (WhatsApp, Instagram, Gmail) the button to open the app is often
+ * blocked, so the code is what gets someone in (GP16). The clipboard where it's allowed, else a selected field.
+ */
+const COPY = `(function(){
+var b=document.getElementById('vm-copy');if(!b)return;var code=b.getAttribute('data-code')||'';
+function done(ok){b.textContent=ok?'Copied. Now open Veya Money':'Press and hold the code to copy it'}
+function old(){var t=document.createElement('textarea');t.value=code;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';
+document.body.appendChild(t);t.select();t.setSelectionRange(0,code.length);var ok=false;try{ok=document.execCommand('copy')}catch(e){}document.body.removeChild(t);done(ok)}
+b.addEventListener('click',function(){if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(code).then(function(){done(true)},old)}else{old()}});
+})();`;
+
 export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl, storeId, pageUrl, joined = [], nonce }: InvitePage): string {
-  const title = live ? `Join ${groupName} on Veya Money` : 'This invite has expired';
+  // The title is what a link's preview shows in WhatsApp or iMessage: never the group's name (GP15).
+  const title = live ? 'You\u2019re invited to a group on Veya Money' : 'This invite has expired';
   const body = live
     ? `<section class="vm-cover" style="${cover(colorIndex)}">
 <p class="vm-kicker">You&#39;re invited to join</p>
@@ -206,8 +223,9 @@ ${storeUrl ? `<a class="vm-btn vm-ghost" href="${escape(storeUrl)}">Get the app<
 <li><span class="vm-n">3</span><span>You&#39;re in the group, with your share of what&#39;s been added.</span></li>
 </ol>
 <div class="vm-rule"></div>
-<p class="vm-sub">Or enter this code in the app: in Groups, tap Join with a code.</p>
+<p class="vm-sub">Or enter this code in the app: in Groups, tap Join with a code. Opened this inside WhatsApp, Instagram or Gmail? Copy the code, then open Veya Money.</p>
 <div class="vm-code" aria-label="Invite code ${escape(code)}">${[...code].map((c) => `<b>${escape(c)}</b>`).join('')}</div>
+<button type="button" class="vm-btn vm-copy" id="vm-copy" data-code="${escape(code)}">Copy the code</button>
 </section>
 </div>`
     : `<section class="vm-cover vm-gone">
@@ -224,5 +242,5 @@ ${storeUrl ? `<a class="vm-btn vm-ghost" href="${escape(storeUrl)}">Get the app<
 <p class="vm-brand">${MARK}<span>Veya Money</span></p>
 ${body}
 </div></main>
-<script${nonce ? ` nonce="${escape(nonce)}"` : ''}>${GROUND}</script></body></html>`;
+<script${nonce ? ` nonce="${escape(nonce)}"` : ''}>${GROUND}${live ? COPY : ''}</script></body></html>`;
 }

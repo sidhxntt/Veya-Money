@@ -91,9 +91,10 @@ struct SharedPeople {
             var out: [String: Int] = [:]
             for row in e[key] as? [JSON] ?? [] {
                 guard let member = row["memberId"] as? String else { continue }
-                out[personFor[member] ?? member, default: 0] += Paise.rupees(row["amount"])
+                out[personFor[member] ?? member, default: 0] += (row["amount"] as? NSNumber)?.intValue ?? 0
             }
-            return out
+            // Whole rupees that add up to the amount, even from an older row with paise in it (GE11).
+            return AppStore.wholeRupees(out, total: Paise.rupees(e["amount"]))
         }
         let splits = flows("splits")
         let payers = flows("payers")
@@ -141,8 +142,10 @@ struct SharedPeople {
         expense.refunded = extra.refunded / 100
         expense.repeatMonthly = extra.repeatMonthly
         expense.repeatOf = extra.repeatOf
+        expense.repeatHeld = extra.repeatHeld
         expense.receiptKey = e["receiptKey"] as? String
         if !writer.isEmpty, let mine = myUserID, writer != mine { expense.addedByOther = true }
+        expense.addedByName = e["createdByName"] as? String
         return expense
     }
 

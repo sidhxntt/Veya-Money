@@ -79,7 +79,7 @@ enum DayCalendar {
 
     /// The month a date falls in on the phone's calendar.
     nonisolated static func index(of date: Date) -> Int {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
+        let parts = Calendar.india.dateComponents([.year, .month], from: date)
         return (parts.year ?? 2000) * 12 + (parts.month ?? 1) - 1
     }
 
@@ -247,6 +247,8 @@ struct SettingsExtras: Codable {
     var sourcesIncluded: [String: Bool]? = nil
     var reminded: Set<String> = []
     var dismissedRecurring: Set<String> = []
+    /// Someone else's group expenses whose Home row you deleted (`AppStore.unloggedShares`).
+    var unloggedShares: [String]? = nil
     /// The order of the group cards.
     var groupOrder: [String] = []
     /// Alerts whose rows you deleted (hash → when), so no iPhone logs them again. Capped (`AppStore.capped`).
@@ -272,6 +274,7 @@ struct SettingsExtras: Codable {
         sourcesIncluded = try? c.decodeIfPresent([String: Bool].self, forKey: .sourcesIncluded)
         reminded = try c.decodeIfPresent(Set<String>.self, forKey: .reminded) ?? []
         dismissedRecurring = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedRecurring) ?? []
+        unloggedShares = try? c.decodeIfPresent([String].self, forKey: .unloggedShares)
         groupOrder = try c.decodeIfPresent([String].self, forKey: .groupOrder) ?? []
         deletedAlerts = try? c.decodeIfPresent([String: Date].self, forKey: .deletedAlerts)
         walletsSpentOnTopUp = try? c.decodeIfPresent([String].self, forKey: .walletsSpentOnTopUp)
@@ -368,6 +371,8 @@ struct ExpenseExtra: Codable {
     /// Repeats monthly, and the expense a month's copy repeats (R4). Older apps ignore both.
     var repeatMonthly: Bool? = nil
     var repeatOf: String? = nil
+    /// The month a repeating expense didn't repeat because someone in its split has left (RP3). Older apps ignore it.
+    var repeatHeld: String? = nil
     /// The member row of each person named in `paidBy`, `payments` and the items: their ids are the writing
     /// phone's own (see `SharedPeople`).
     var who: [String: String]? = nil

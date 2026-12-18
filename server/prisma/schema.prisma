@@ -41,6 +41,8 @@ model User {
   memberships     GroupMember[]
   idempotencyKeys IdempotencyKey[]
   aiUsage         AiUsage[]
+  blocks          Block[]         @relation("Blocker")
+  blockedBy       Block[]         @relation("Blocked")
 
   @@map("users")
 }
@@ -136,6 +138,8 @@ model Group {
   extra           Json     @default("{}")
   createdBy       String?  @map("created_by") @db.Uuid
   deleted         Boolean  @default(false)
+  /// Goes up with each change to the settings, so two members changing them at once can be told apart (SY7).
+  version         Int      @default(1)
   seq             BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz
@@ -158,6 +162,9 @@ model GroupMember {
   name      String
   phone     String?
   upi       String?
+  /// The account whose phone set `upi` (their own, or whoever added or edited the place), and when.
+  upiSetBy  String?   @map("upi_set_by") @db.Uuid
+  upiSetAt  DateTime? @map("upi_set_at") @db.Timestamptz
   /// owner, member, guest, kitty, or deleted (their account is gone; the row stays for the balances).
   role      String    @default("member")
   /// App-owned details: the contact this member is, avatar, initials.
@@ -165,6 +172,13 @@ model GroupMember {
   /// Paid minus owed, settle-ups included (positive: they're owed). Kept up to date with each change.
   net       BigInt    @default(0)
   leftAt    DateTime? @map("left_at") @db.Timestamptz
+  /// Someone with the app put this account straight in (no invite opened): who did. Null for every row that
+  /// joined by itself. Until `acceptedAt`, the person can leave whatever the group says they owe (GP5).
+  addedBy    String?   @map("added_by") @db.Uuid
+  acceptedAt DateTime? @map("accepted_at") @db.Timestamptz
+  /// The last time someone else changed this place's UPI ID or phone number: who (their member id) and when (GP6).
+  contactChangedBy String?   @map("contact_changed_by") @db.Uuid
+  contactChangedAt DateTime? @map("contact_changed_at") @db.Timestamptz
   seq       BigInt    @default(dbgenerated("nextval('group_seq'::regclass)"))
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz
@@ -196,6 +210,8 @@ model Expense {
   /// App-owned details: payments by method, extras and discount, foreign currency, refunds.
   extra      Json     @default("{}")
   createdBy  String?  @map("created_by") @db.Uuid
+  /// Who added it, by their name in the group at the time (GE15): kept when they leave or delete their account.
+  createdByName String? @map("created_by_name")
   deleted    Boolean  @default(false)
   version    Int      @default(1)
   seq        BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
@@ -249,6 +265,8 @@ model Settlement {
   /// App-owned details: what kind of payment it was (settle-up, loan, kitty top-up) and on which day.
   extra      Json     @default("{}")
   createdBy  String?  @map("created_by") @db.Uuid
+  /// Who recorded it, by their name in the group at the time (GE15).
+  createdByName String? @map("created_by_name")
   deleted    Boolean  @default(false)
   seq        BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
@@ -268,6 +286,8 @@ model GroupEvent {
   id        String   @id @default(uuid()) @db.Uuid
   groupId   String   @map("group_id") @db.Uuid
   actorId   String?  @map("actor_id") @db.Uuid
+  /// The actor's name in the group when it happened (GE15).
+  actorName String?  @map("actor_name")
   kind      String
   payload   Json     @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
@@ -276,6 +296,20 @@ model GroupEvent {
 
   @@index([groupId, createdAt])
   @@map("group_events")
+}
+
+/// People you've blocked: they can't put you into a group (you can still join theirs with an invite). GP5.
+model Block {
+  userId    String   @map("user_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user    User @relation("Blocker", fields: [userId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([userId, blockedId])
+  @@index([blockedId])
+  @@map("blocks")
 }
 
 model Invite {
@@ -304,6 +338,8 @@ model IdempotencyKey {
   path      String
   status    Int
   body      Json
+  /// SHA-256 of the request body, so the same key with a different body is refused (OP5). Null on older keys.
+  bodyHash  String?  @map("body_hash")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

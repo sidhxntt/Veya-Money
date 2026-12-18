@@ -474,6 +474,8 @@ struct FinGroup: Codable, Identifiable, Hashable, Sendable {
     /// The numbers of the default split when it's by percent or shares (a couple at 60/40), by person. Nil or empty:
     /// none remembered yet.
     var defaultValues: [String: Int]? = nil
+    /// True when someone else owns the group: you can leave it, but only its owner can delete it (GE14).
+    var leaveOnly: Bool? = nil
 }
 
 /// First and last day someone was around. Either end can be open.
@@ -548,9 +550,14 @@ struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
     var repeatMonthly: Bool? = nil
     /// For a month's copy: the expense it repeats.
     var repeatOf: String? = nil
+    /// On the template: the month ("2026-12") it didn't repeat because someone in its split has left the group. Set
+    /// once, by the first phone to find it, so the group is told once (RP3).
+    var repeatHeld: String? = nil
     /// Someone else in the group added it (from the server, on load). Deleting your own payment tied to it
     /// leaves the expense where it is.
     var addedByOther: Bool? = nil
+    /// The name its writer had in the group when they added it (GE15), kept by the server for when they've left.
+    var addedByName: String? = nil
 
     /// What each person paid towards this expense.
     var paidAmounts: [String: Int] {
@@ -692,6 +699,9 @@ struct Recurring: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool = true
     /// Skipped for this month only; it comes back next month.
     var skipped: Bool = false
+    /// The last month ("2026-12") it was logged or skipped in. A load after months the app wasn't opened logs each
+    /// month in between (DT5).
+    var loggedThrough: String? = nil
 }
 
 /// The balance a bank alert last reported.
@@ -873,7 +883,7 @@ struct Contribution: Codable, Hashable, Sendable {
 
     var fromBank: Bool { source == "bank" }
     /// The day of the month it went in, from `date`.
-    var day: Int? { date.map { Calendar(identifier: .gregorian).component(.day, from: $0) } }
+    var day: Int? { date.map { Calendar.india.component(.day, from: $0) } }
     /// The month it went in, "2026-12", from `date`.
     var month: String? {
         date.map { (date: Date) -> String in
@@ -1020,6 +1030,8 @@ struct ChatMessage: Identifiable, Hashable, Sendable {
     var card: AICard? = nil
     /// The phone had no answer of its own (Wren then asks the server).
     var unknown = false
+    /// The server's answer ran out of room mid-way: it ends in "…" and the screen offers "Go on" (WR4).
+    var cut = false
 }
 
 // MARK: - UPI apps
@@ -1060,14 +1072,92 @@ enum UPIApp: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .bhim:
             components.scheme = "upi"; components.host = "pay"
         }
-        components.queryItems = [
-            URLQueryItem(name: "pa", value: payee),
-            URLQueryItem(name: "pn", value: name),
-            URLQueryItem(name: "am", value: String(amount)),
-            URLQueryItem(name: "cu", value: "INR"),
-            URLQueryItem(name: "tn", value: note),
-        ]
+        components.queryItems = Self.payItems(payee: payee, name: name, amount: amount, note: note)
         return components.url
+    }
+
+    /// The plain UPI link any UPI app answers (UP7): tried when the chosen app's own link doesn't open (it isn't
+    /// installed, or has changed its link), before falling back to copying the UPI ID.
+    static func plainPaymentURL(payee: String, name: String, amount: Int, note: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "upi"
+        components.host = "pay"
+        components.queryItems = payItems(payee: payee, name: name, amount: amount, note: note)
+        return components.url
+    }
+
+    private static func payItems(payee: String, name: String, amount: Int, note: String) -> [URLQueryItem] {
+        [URLQueryItem(name: "pa", value: payee), URLQueryItem(name: "pn", value: name), URLQueryItem(name: "am", value: String(amount)),
+         URLQueryItem(name: "cu", value: "INR"), URLQueryItem(name: "tn", value: Self.note(note))]
+    }
+
+    /// The app on its own, with nothing filled in (UP1): for paying by UPI ID when a link won't go through.
+    var homeURL: URL? {
+        switch self {
+        case .gpay: return URL(string: "gpay://")
+        case .phonepe: return URL(string: "phonepe://")
+        case .paytm: return URL(string: "paytmmp://")
+        case .bhim: return URL(string: "bhim://")
+        }
+    }
+
+    /// A payment's note as UPI apps take it (UP2): letters, digits and spaces only, at most 50 characters, ended at a
+    /// word. A group named "Goa 🏖️ & co." goes as "Goa co". Nothing left: "Settle up".
+    nonisolated static func note(_ text: String) -> String {
+        // Accents come off first, so "Café" reads "Cafe" rather than losing the letter.
+        let plain: String = text.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_IN"))
+        let kept = String(plain.unicodeScalars.map { scalar -> Character in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == " ") ? Character(scalar) : " "
+        })
+        var out = ""
+        for word in kept.split(separator: " ") {
+            let next = out.isEmpty ? String(word) : out + " " + word
+            if next.count > 50 { break }
+            out = next
+        }
+        if out.isEmpty, let first = kept.split(separator: " ").first { out = String(first.prefix(50)) }
+        return out.isEmpty ? "Settle up" : out
+    }
+
+    /// Above this, some UPI apps refuse a link to a personal UPI ID (UP1): paying by the ID in the app works.
+    static let linkLimit = 2_000
+    /// The most one UPI payment to a person can be in most banks (UP6).
+    static let paymentLimit = 1_00_000
+
+    /// An amount above one payment's limit as payments under it: as many full ones as fit, then the rest (UP6).
+    nonisolated static func parts(_ amount: Int, limit: Int = paymentLimit) -> [Int] {
+        guard amount > limit, limit > 0 else { return amount > 0 ? [amount] : [] }
+        return Array(repeating: limit, count: amount / limit) + (amount % limit > 0 ? [amount % limit] : [])
+    }
+}
+
+/// Where a group member's UPI ID came from (UP5): whose phone set it, and when. From the server, on load.
+struct UPISource: Hashable, Sendable {
+    enum Who: Hashable, Sendable {
+        /// From their own Veya Money profile.
+        case themselves
+        /// Typed on this phone.
+        case you
+        /// Typed on someone else's phone (their name in the group).
+        case someone(String)
+    }
+    /// The ID it's about: one saved in your contacts instead says nothing of this.
+    var upi: String
+    var who: Who
+    var at: Date?
+
+    /// "From Ravi's own app · 3 Dec", "Added by Asha · 3 Dec", "Added on this iPhone · 3 Dec".
+    func line(calendar: Calendar = .current, now: Date = Date()) -> String {
+        let from: String
+        switch who {
+        case .themselves: from = "From their own app"
+        case .you: from = "Added by you"
+        case .someone(let name): from = "Added by \(name)"
+        }
+        guard let at else { return from }
+        let style = calendar.isDate(at, equalTo: now, toGranularity: .year)
+            ? Date.FormatStyle().day().month(.abbreviated) : Date.FormatStyle().day().month(.abbreviated).year()
+        return "\(from) \u{00B7} \(at.formatted(style))"
     }
 }
 

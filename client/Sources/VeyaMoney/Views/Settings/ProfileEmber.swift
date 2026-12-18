@@ -458,7 +458,7 @@ struct EmberProfileScreen: View {
         .scrollIndicators(.hidden)
         .emberScreen("")
         .fullScreenCover(isPresented: $paying) {
-            MyCodeScreen()
+            MyCodeScreen().lockCovered()
         }
     }
 
@@ -638,8 +638,7 @@ struct EmberProfileScreen: View {
                 // First name on one line, the rest under it, kept clear of the floating card.
                 Text(Self.twoLines(store.settings.name.isEmpty ? "Veya Money" : store.settings.name))
                     .font(.ember(23, .bold)).tracking(-0.28)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: max(0, glassLeft - 28 - 12), alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(store.age.map { age in "\(age) yrs · \(stage?.name ?? "")" } ?? "Add your age")
@@ -700,9 +699,8 @@ struct EmberProfileScreen: View {
             }
             group("Account") {
                 EmberRow(title: "Log out", symbol: "rectangle.portrait.and.arrow.right") {
-                    store.ask("Log out?", "Everything you've logged stays in your account. Sign in again to see it.", action: "Log out") {
-                        store.logOutHere()
-                    }
+                    // Says first how many changes haven't been saved, if any (SV6).
+                    store.askToLogOut()
                 }
                 // Asks by dividing in two, Keep or Delete, and says what goes before you press it. Can't be undone.
                 VStack(alignment: .leading, spacing: 10) {

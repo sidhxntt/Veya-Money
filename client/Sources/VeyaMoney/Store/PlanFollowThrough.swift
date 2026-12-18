@@ -14,7 +14,7 @@ enum PlanMath {
     /// the 1st, in an earlier month, or the day isn't known.
     static func startFraction(started: Date?, now: Date) -> Double {
         guard let started else { return 1 }
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard calendar.isDate(started, equalTo: now, toGranularity: .month) else { return 1 }
         let day = calendar.component(.day, from: started)
         let days = calendar.range(of: .day, in: .month, for: now)?.count ?? 30
@@ -169,7 +169,7 @@ extension AppStore {
         if waitingSpend > 0 { parts.append("\(inr(waitingSpend)) waiting in review counted") }
         if owedToYou > 0 { parts.append("you're owed \(inr(owedToYou))") }
         if let started = partialFirstMonth {
-            parts.append("first month from \(Calendar(identifier: .gregorian).component(.day, from: started)) \(monthShort), targets scaled")
+            parts.append("first month from \(Calendar.india.component(.day, from: started)) \(monthShort), targets scaled")
         }
         guard !parts.isEmpty else { return nil }
         let line = parts.joined(separator: " · ")

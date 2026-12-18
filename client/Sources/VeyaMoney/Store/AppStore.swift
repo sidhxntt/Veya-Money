@@ -16,7 +16,7 @@ final class AppStore {
     /// This month, "Nov".
     var monthShort: String { shortMonthName(ago: 0) }
     /// Today's day of the month.
-    var today: Int { Calendar(identifier: .gregorian).component(.day, from: Date()) }
+    var today: Int { Calendar.india.component(.day, from: Date()) }
     /// When your account was made, from the server.
     var memberSince: Date?
 
@@ -27,12 +27,16 @@ final class AppStore {
     /// Group → the people in it whose place nobody has joined as, though they have the app (they joined another
     /// group). Joining is per group: each place is joined from that group's own link. From the server, on load.
     var notJoinedIn: [String: Set<String>] = [:]
+    /// Group → person → where their UPI ID in that group came from (UP5). From the server, on load.
+    var upiSources: [String: [String: UPISource]] = [:]
     var groupOrder: [String] = []
     var groupExpenses: [GroupExpense] = []
     /// Group expenses the server has as deleted (from the last load). A repeating expense's copy among them was
     /// taken out by someone for that month, so it isn't added again (`runGroupRepeats`).
     @ObservationIgnored var deletedGroupExpenseIDs: Set<String> = []
     var settlements: [Settlement] = []
+    /// Group expenses the server turned down, kept on this iPhone with the reason until they're saved or let go (SV4).
+    var groupDrafts: [GroupDraft] = []
     var txns: [Txn] = []
     var bills: [Bill] = []
     var subscriptions: [Subscription] = []
@@ -56,6 +60,8 @@ final class AppStore {
     var reminded: Set<String> = []
     /// "Looks recurring" suggestions you said no to, by merchant.
     var dismissedRecurring: Set<String> = []
+    /// Someone else's group expenses whose row you deleted from Home: your share isn't logged for them again (GE1).
+    var unloggedShares: Set<String> = []
     /// Wallets, FASTags and prepaid cards whose top-ups count as spending (their own payments then don't), by
     /// `ParsedAlert.wallet` name. The rest: a top-up moves your money, and what's paid from it is the spending.
     var walletsSpentOnTopUp: Set<String> = []
@@ -107,9 +113,11 @@ final class AppStore {
         people = [:]
         groups = [:]
         notJoinedIn = [:]
+        upiSources = [:]
         groupOrder = []
         groupExpenses = []
         settlements = []
+        groupDrafts = []
         selectedGroupID = nil
         txns = []
         bills = []
@@ -126,6 +134,7 @@ final class AppStore {
         memberSince = nil
         reminded = []
         dismissedRecurring = []
+        unloggedShares = []
         walletsSpentOnTopUp = []
         notOwnDigits = []
         personAliases = [:]
@@ -190,7 +199,7 @@ final class AppStore {
 
     /// Days since 1 Jan of this year, so dates from different months sort and subtract correctly.
     func ordinal(day: Int, monthsAgo: Int = 0) -> Int {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)),
               let month = calendar.date(byAdding: .month, value: calendarMonthIndex - monthsAgo, to: start),
               let date = calendar.date(byAdding: .day, value: day - 1, to: month) else { return day - 30 * monthsAgo }
@@ -203,7 +212,7 @@ final class AppStore {
 
     /// "12 Nov" for an ordinal from `ordinal(day:monthsAgo:)`.
     func shortDate(_ ordinal: Int) -> String {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)),
               let date = calendar.date(byAdding: .day, value: ordinal, to: start) else { return "" }
         let parts = calendar.dateComponents([.month, .day], from: date)
@@ -212,31 +221,31 @@ final class AppStore {
 
     /// The start of today, for date pickers.
     var todayDate: Date {
-        Calendar(identifier: .gregorian).startOfDay(for: Date())
+        Calendar.india.startOfDay(for: Date())
     }
 
     /// The real date for an ordinal from `ordinal(day:monthsAgo:)`.
     func date(ordinal: Int) -> Date {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)) else { return todayDate }
         return calendar.date(byAdding: .day, value: ordinal, to: start) ?? todayDate
     }
 
     /// The ordinal for a real date (days since 1 Jan of this year).
     func ordinal(of date: Date) -> Int {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         guard let start = calendar.date(from: DateComponents(year: calendarYear, month: 1, day: 1)) else { return 0 }
         return calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: date)).day ?? 0
     }
 
     /// The real date for a day-of-month some months back, for date pickers.
     func date(day: Int, monthsAgo: Int) -> Date {
-        Calendar(identifier: .gregorian).date(from: DateComponents(year: calendarYear, month: calendarMonthIndex + 1 - monthsAgo, day: day)) ?? todayDate
+        Calendar.india.date(from: DateComponents(year: calendarYear, month: calendarMonthIndex + 1 - monthsAgo, day: day)) ?? todayDate
     }
 
     /// A picked date as the app's day-of-month plus how many months back it is.
     func dayAndMonthsAgo(_ date: Date) -> (day: Int, monthsAgo: Int) {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        let parts = Calendar.india.dateComponents([.year, .month, .day], from: date)
         let monthsAgo = (calendarYear - (parts.year ?? calendarYear)) * 12 + (calendarMonthIndex + 1 - (parts.month ?? calendarMonthIndex + 1))
         return (parts.day ?? today, max(0, monthsAgo))
     }
@@ -251,15 +260,20 @@ final class AppStore {
     /// "Thu" for a day of this month.
     func weekday(_ day: Int) -> String {
         let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        return names[Calendar(identifier: .gregorian).component(.weekday, from: date(day: day, monthsAgo: 0)) - 1]
+        return names[Calendar.india.component(.weekday, from: date(day: day, monthsAgo: 0)) - 1]
     }
 
+    /// "8:15 pm", or "20:15" on a phone set to the 24-hour clock (IN5): a minute of the day in India time, through
+    /// the system's formatter rather than a hand-built string.
     func timeLabel(_ minute: Int) -> String {
-        var hour = minute / 60
-        let mins = minute % 60
-        let suffix = hour >= 12 ? "PM" : "AM"
-        hour = hour % 12 == 0 ? 12 : hour % 12
-        return "\(hour):" + String(format: "%02d", mins) + " " + suffix
+        Self.clockTime(minute)
+    }
+
+    nonisolated static func clockTime(_ minute: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        let clamped = min(max(minute, 0), 24 * 60 - 1)
+        let midnight = Calendar.india.startOfDay(for: Date(timeIntervalSince1970: 0))
+        let time = midnight.addingTimeInterval(TimeInterval(clamped * 60))
+        return time.formatted(Date.FormatStyle(time: .shortened, locale: locale, calendar: .india, timeZone: IndiaTime.zone))
     }
 
     // MARK: - People & groups
@@ -315,6 +329,8 @@ final class AppStore {
         goTab(.logger)
         AppLock.shared.follow(false)
         AlertPrints.clear()
+        AppleCredential.userID = nil
+        GoogleCredential.refreshToken = nil
         // An invite opened but not answered was for whoever was signed in then.
         PendingInvite.code = nil
         UserDefaults.standard.set(false, forKey: onboardingDoneKey)
@@ -329,16 +345,45 @@ final class AppStore {
         }
     }
 
+    /// SV6: Log out in Profile. Tries to save first; anything still not saved (no connection) is counted, and the
+    /// question says how many changes logging out would lose.
+    func askToLogOut() {
+        Task { @MainActor in
+            let sync = SyncEngine.shared
+            if sync.unsentCount() > 0 { await sync.saveNow() }
+            let unsent = sync.unsentCount()
+            guard unsent > 0 else {
+                ask("Log out?", "Everything you've logged stays in your account. Sign in again to see it.", action: "Log out") {
+                    self.logOutHere()
+                }
+                return
+            }
+            let what = unsent == 1 ? "1 change hasn\u{2019}t" : "\(unsent) changes haven\u{2019}t"
+            ask("\(what) been saved", "They\u{2019}re only on this iPhone, and logging out deletes them. Connect to the internet and they\u{2019}ll be saved to your account on their own.",
+                action: "Log out anyway") {
+                self.logOutHere()
+            }
+        }
+    }
+
     /// Deletes the account on the server (everything logged, planned and shared), then logs out.
     func deleteAccount() {
         Task { @MainActor in _ = await deleteAccountNow() }
     }
 
+    /// A delete was sent in this run, so a 401 on the next try means the first one went through (AC7).
+    private static var deleteTried = false
+
     /// The same, for a button that waits on it: true once it's gone (and logging out has started), false if the
     /// server said no (a toast says why).
     func deleteAccountNow() async -> Bool {
+        let triedBefore = Self.deleteTried
+        Self.deleteTried = true
         do {
             try await APIClient.shared.send("DELETE", "/v1/me")
+        } catch let error as APIError where error.isUnauthorized && triedBefore {
+            // AC7: an earlier try reached the server but its answer was lost; the account is gone, and its session with it.
+            Log.auth.notice("Delete answered 401 after an earlier try: the account is already gone")
         } catch {
             showToast(SyncEngine.describe(error))
             return false
@@ -443,13 +488,11 @@ final class AppStore {
         var owe: [String: Int] = [:]
         func add(_ a: String, _ b: String, _ value: Int) { owe["\(a)|\(b)", default: 0] += value }
         for expense in groupExpenses where expense.groupID == groupID {
-            // Each person's share is owed to the payers in proportion to what they paid.
+            // Each person's share is owed to the payers in proportion to what they paid, in whole rupees that add
+            // up to the share, rounded the way the server does it (GE4).
             let paid = expense.paidAmounts
-            let total = max(1, paid.values.reduce(0, +))
             for (person, part) in expense.splits {
-                for (payer, amount) in paid where payer != person {
-                    add(person, payer, Int((Double(part) * Double(amount) / Double(total)).rounded()))
-                }
+                for (payer, amount) in Self.apportion(part, among: paid) where payer != person { add(person, payer, amount) }
             }
         }
         for s in settlements where s.groupID == groupID { add(s.from, s.to, -s.amount) }
@@ -725,7 +768,7 @@ final class AppStore {
 
     /// The time now, in minutes after midnight, for something logged now.
     func tick() -> Int {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.hour, .minute], from: Date())
+        let parts = Calendar.india.dateComponents([.hour, .minute], from: Date())
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
     }
 
@@ -834,12 +877,15 @@ final class AppStore {
             // An expense someone else added stays in the group: only your payment comes off it.
             let someoneElses = groupExpenses.first { $0.id == expenseID }?.addedByOther == true
             if !someoneElses { groupExpenses.removeAll { $0.id == expenseID } }
+            // Not logged again on the next load (GE1).
+            if someoneElses { unloggedShares.insert(expenseID) }
         }
         // This month's row of a recurring entry: deleting it means "not this month". Without the skip, the next
         // load would log it again under the same id.
         if let t = txn(id), t.monthsAgo == 0, let recurringID = t.recurringID,
            let index = recurring.firstIndex(where: { $0.id == recurringID }) {
             recurring[index].skipped = true
+            markRecurringHandled(index)
         }
         if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }
@@ -1057,15 +1103,27 @@ final class AppStore {
         for i in txns.indices where txns[i].groupExpenseID == id { txns[i].category = category }
     }
 
-    /// Money back from the shop: comes off the total, and every share and payment shrinks in proportion.
-    func refund(_ expenseID: String, amount: Int) {
+    /// Money back from the shop: comes off the total, and every share shrinks in proportion. With several payers,
+    /// `to` is who got the money back (GE6): it comes off what they paid. Without one, every payment shrinks too.
+    /// The whole amount back is deleting the expense, which the refund sheet offers instead.
+    func refund(_ expenseID: String, amount: Int, to receiver: String? = nil) {
         guard let index = groupExpenses.firstIndex(where: { $0.id == expenseID }) else { return }
         var expense = groupExpenses[index]
         let refund = min(amount, expense.amount)
-        guard refund > 0 else { return }
+        guard refund > 0, refund < expense.amount else { return }
         let remaining = expense.amount - refund
         expense.splits = scaled(expense.splits, to: remaining)
-        if !expense.payments.isEmpty {
+        if let receiver, !expense.payments.isEmpty, (expense.paidAmounts[receiver] ?? 0) >= refund {
+            // Their payments, last first, give the money back until it's covered.
+            var left = refund
+            for i in expense.payments.indices.reversed() where expense.payments[i].person == receiver && left > 0 {
+                let back = min(left, expense.payments[i].amount)
+                expense.payments[i].amount -= back
+                left -= back
+            }
+            expense.payments.removeAll { $0.amount == 0 }
+            if let biggest = expense.payers.first { expense.paidBy = biggest }
+        } else if !expense.payments.isEmpty {
             let parts = scaled(Dictionary(uniqueKeysWithValues: expense.payments.map { ($0.id, $0.amount) }), to: remaining)
             for i in expense.payments.indices { expense.payments[i].amount = parts[expense.payments[i].id] ?? 0 }
         }
@@ -1371,8 +1429,19 @@ final class AppStore {
     }
 
     func addMember(_ personID: String, to groupID: String) {
+        // The server's limit, said here rather than as a refused save (GP10).
+        if let group = groups[groupID], !group.members.contains(personID), groupIsFull(groupID) {
+            showToast("\(group.name) has \(Self.maxGroupMembers) people, the most a group can have")
+            return
+        }
         updateGroup(groupID) { if !$0.members.contains(personID) { $0.members.append(personID) } }
         showToast("\(name(personID)) added to \(groups[groupID]?.name ?? "the group")")
+    }
+
+    /// Whether a group holds as many people as it can: everyone in it, plus the kitty's place when it has one.
+    func groupIsFull(_ groupID: String) -> Bool {
+        guard let group = groups[groupID] else { return false }
+        return group.members.count + (group.hasKitty ? 1 : 0) >= Self.maxGroupMembers
     }
 
     /// Takes someone out of a group. The settings screen only allows it once they're settled.
@@ -1383,6 +1452,8 @@ final class AppStore {
     }
 
     func deleteGroup(_ id: String) {
+        let leaving = groups[id]?.leaveOnly == true
+        let groupName = groups[id]?.name ?? "the group"
         groups[id] = nil
         groupOrder.removeAll { $0 == id }
         groupExpenses.removeAll { $0.groupID == id }
@@ -1393,7 +1464,7 @@ final class AppStore {
         }
         selectedGroupID = groupOrder.first
         goTab(.groups)
-        showToast("Group deleted")
+        showToast(leaving ? "You left \(groupName)" : "Group deleted")
     }
 
     // MARK: - Plan actions

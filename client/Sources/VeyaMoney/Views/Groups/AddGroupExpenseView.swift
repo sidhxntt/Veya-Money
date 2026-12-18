@@ -43,9 +43,12 @@ struct AddGroupExpenseView: View {
     }
 
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let groupID: String
     /// Set when editing an existing expense.
     var expenseID: String? = nil
+    /// Set when saving again an expense the server turned down (SV4): it opens as it was typed.
+    var draftID: String? = nil
 
     @State private var title = ""
     @State private var amountText = ""
@@ -83,7 +86,10 @@ struct AddGroupExpenseView: View {
     @FocusState private var focus: Field?
 
     private var group: FinGroup? { store.groups[groupID] }
-    private var editing: GroupExpense? { expenseID.flatMap { id in store.groupExpenses.first { $0.id == id } } }
+    private var editing: GroupExpense? {
+        expenseID.flatMap { id in store.groupExpenses.first { $0.id == id } }
+            ?? draftID.flatMap { id in store.groupDrafts.first { $0.id == id }?.expense }
+    }
 
     /// Members plus any guests on this expense.
     private var members: [String] {
@@ -121,8 +127,15 @@ struct AddGroupExpenseView: View {
 
     /// The amount as typed (or added up from the items), in the chosen currency.
     private var entered: Double { mode == .items ? itemsTotal : decimal(amountText) }
-    /// The amount in ₹, which is what balances use.
-    private var amount: Int { Int((entered * rate).rounded()) }
+    /// The amount in ₹, which is what balances use. Anything absurdly long is held at a figure far past the limit,
+    /// so it's refused rather than overflowing (GE10).
+    private var amount: Int {
+        let value: Double = entered * rate
+        return value.isFinite ? Int(min(max(value, 0), 1e12).rounded()) : 0
+    }
+
+    /// Characters the amount can take: ₹10 crore is nine digits; a foreign amount may have decimals (GE10).
+    private static let amountLength = 12
 
     private var paymentsCovered: Int { payments.reduce(0) { $0 + rupees($1.amountText) } }
 
@@ -143,23 +156,28 @@ struct AddGroupExpenseView: View {
 
     private func number(_ member: String) -> Double { decimal(values[member] ?? "") }
 
-    /// Splits weights into whole rupees that add up to `total`, keeping proportions.
+    /// Splits weights into whole rupees that add up to `total`, keeping proportions. Equal remainders go by the
+    /// group's order, from a place that turns with each expense, so the same split comes out the same each time and
+    /// the extra rupee doesn't always land on one person (GE7).
     private func proportional(_ weights: [String: Double], total: Int) -> [String: Int] {
-        let sum = weights.values.reduce(0, +)
-        guard sum > 0 else { return [:] }
-        var out: [String: Int] = [:]
-        var fractions: [(String, Double)] = []
-        for (person, weight) in weights {
-            let exact = Double(total) * weight / sum
-            out[person] = Int(exact.rounded(.down))
-            fractions.append((person, exact - exact.rounded(.down)))
+        let seed: String = expenseID ?? "\(groupID)#\(store.groupExpenses.filter { $0.groupID == groupID }.count)"
+        return AppStore.wholeParts(weights, total: total, order: members, rotate: AppStore.rotation(for: seed))
+    }
+
+    /// What the split is in proportion to, for every way but exact amounts: one each, percents, shares, or what
+    /// each person had.
+    private var splitWeights: [String: Double]? {
+        var weights: [String: Double] = [:]
+        switch mode {
+        case .exact: return nil
+        case .equal: for m in members where included.contains(m) { weights[m] = 1 }
+        case .percent, .shares: for m in members where number(m) > 0 { weights[m] = number(m) }
+        case .items:
+            for item in items where decimal(item.priceText) > 0 && !item.people.isEmpty {
+                for person in item.people { weights[person, default: 0] += decimal(item.priceText) / Double(item.people.count) }
+            }
         }
-        var left = total - out.values.reduce(0, +)
-        for (person, _) in fractions.sorted(by: { $0.1 > $1.1 }) where left > 0 {
-            out[person, default: 0] += 1
-            left -= 1
-        }
-        return out
+        return weights
     }
 
     /// Computes each person's share and whether the split adds up.
@@ -214,7 +232,7 @@ struct AddGroupExpenseView: View {
     private var cleanTitle: String { title.trimmingCharacters(in: .whitespaces) }
 
     private var duplicate: GroupExpense? {
-        store.possibleDuplicate(groupID: groupID, amount: amount, ordinal: dateOrdinal, excluding: expenseID)
+        store.possibleDuplicate(groupID: groupID, amount: amount, ordinal: dateOrdinal, excluding: expenseID ?? draftID)
     }
 
     var body: some View {
@@ -235,12 +253,14 @@ struct AddGroupExpenseView: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 24)
-            .animation(.snappy, value: multiPay)
-            .animation(.snappy, value: mode)
+            // Reduce Motion (IN6): sections appear and go at once.
+            .transaction { if reduceMotion { $0.animation = nil } }
+            .animation(reduceMotion ? nil : .snappy, value: multiPay)
+            .animation(reduceMotion ? nil : .snappy, value: mode)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(computed) }
-        .almanacScreen(expenseID == nil ? "Add to \(group?.name ?? "group")" : "Edit expense")
+        .almanacScreen(draftID != nil ? "Not saved" : expenseID == nil ? "Add to \(group?.name ?? "group")" : "Edit expense")
         .alert("Add someone to the group", isPresented: $showGuestPrompt) {
             TextField("Their name", text: $guestName)
                 .textInputAutocapitalization(.words)
@@ -289,8 +309,11 @@ struct AddGroupExpenseView: View {
         }
         .onChange(of: date) { _, _ in
             // On trips, leave out whoever wasn't there that day.
-            guard expenseID == nil, group?.tripMode == true else { return }
+            guard expenseID == nil, draftID == nil, group?.tripMode == true else { return }
             included = Set(members.filter(present))
+        }
+        .onChange(of: amountText) { _, text in
+            if text.count > Self.amountLength { amountText = String(text.prefix(Self.amountLength)) }
         }
     }
 
@@ -386,7 +409,7 @@ struct AddGroupExpenseView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 CategoryIcon(category: category, size: 40, selected: true)
-                    .animation(.snappy, value: category)
+                    .animation(reduceMotion ? nil : .snappy, value: category)
                 TextField("What was it for?", text: $title)
                     .font(Almanac.font(17, .semibold))
                     .foregroundStyle(Theme.ink)
@@ -479,12 +502,12 @@ struct AddGroupExpenseView: View {
     /// Dates you can pick: the last two months up to today.
     private var dateRange: ClosedRange<Date> {
         let today = store.todayDate
-        let earliest = Calendar(identifier: .gregorian).date(byAdding: .month, value: -2, to: today) ?? today
+        let earliest = Calendar.india.date(byAdding: .month, value: -2, to: today) ?? today
         return earliest...today
     }
 
     private var dateRow: some View {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let today = store.todayDate
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
         let isToday = calendar.isDate(date, inSameDayAs: today)
@@ -816,6 +839,7 @@ struct AddGroupExpenseView: View {
                 withAnimation(.snappy) { receipt = scan.data }
                 fill(from: scan.found)
             }
+            .lockCovered()
         }
     }
 
@@ -1125,7 +1149,7 @@ struct AddGroupExpenseView: View {
 
     private func extraField(_ label: String, text: Binding<String>, suffix: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(Almanac.font(11, .semibold)).foregroundStyle(Theme.subtle).lineLimit(1)
+            Text(label).font(Almanac.font(11, .semibold)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 3) {
                 TextField("0", text: text)
                     .keyboardType(.decimalPad)
@@ -1164,6 +1188,7 @@ struct AddGroupExpenseView: View {
     private func bottomBar(_ computed: (splits: [String: Int], ok: Bool, status: String)) -> some View {
         let missing: String? = cleanTitle.isEmpty ? "Add a description"
             : amount == 0 ? (mode == .items ? "Add item prices" : "Add an amount")
+            : amount > Txn.saveLimit ? "Up to ₹10 crore"
             : rate <= 0 ? "Add the exchange rate"
             : !computed.ok ? "Fix the split"
             : multiPay && paymentsCovered != amount ? "Payments don't match"
@@ -1175,14 +1200,13 @@ struct AddGroupExpenseView: View {
                 Text(missing ?? "Your share")
                     .font(Almanac.font(12, .medium))
                     .foregroundStyle(missing == nil ? Theme.subtle : Theme.red)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(store.inr(computed.splits["me"] ?? 0))
                     .font(Almanac.font(20, .bold)).tracking(-0.4).monospacedDigit()
                     .foregroundStyle(Theme.ink)
             }
             .frame(width: 124, alignment: .leading)
-            PrimaryButton(title: expenseID == nil ? "Save expense" : "Save changes", enabled: missing == nil) { save(computed.splits) }
+            PrimaryButton(title: expenseID == nil && draftID == nil ? "Save expense" : "Save changes", enabled: missing == nil) { save(computed.splits) }
             }
             if missing != nil { FormHint() }
         }
@@ -1215,7 +1239,12 @@ struct AddGroupExpenseView: View {
     }
 
     private func save(_ splits: [String: Int]) {
-        guard result.ok, !cleanTitle.isEmpty, amount > 0, let group else { return }
+        guard result.ok, !cleanTitle.isEmpty, amount > 0, amount <= Txn.saveLimit, let group else { return }
+        var splits = splits
+        // Saved again without changing the split: it stays exactly as it was, not rounded afresh (GE7).
+        if let editing, let weights = splitWeights, AppStore.stillFits(editing.splits, weights: weights, total: amount) {
+            splits = editing.splits
+        }
         let when = store.dayAndMonthsAgo(date)
         var draft = ExpenseDraft(title: cleanTitle, amount: amount, paidBy: primaryPayer, splits: splits, category: category)
         draft.day = when.day
@@ -1246,7 +1275,9 @@ struct AddGroupExpenseView: View {
         if let kind = SplitDefault(rawValue: mode.rawValue) {
             store.rememberDefaultSplit(group.id, kind: kind, values: values.compactMapValues { Int($0) })
         }
-        if let expenseID {
+        if let draftID {
+            store.saveDraft(draftID, draft: draft)
+        } else if let expenseID {
             store.updateGroupExpense(expenseID, draft: draft)
         } else {
             store.addGroupExpense(groupID: group.id, draft: draft, source: "Manual")
@@ -1341,12 +1372,12 @@ struct AppCalendar: View {
     let range: ClosedRange<Date>
 
     static func startOfMonth(_ date: Date) -> Date {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         return calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
     }
 
     private var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar.india
         calendar.locale = Locale(identifier: "en_IN")
         return calendar
     }
@@ -1424,7 +1455,7 @@ struct AppCalendar: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel(day.formatted(date: .complete, time: .omitted) + (isToday ? ", today" : ""))
+        .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, time: .omitted, calendar: .india, timeZone: IndiaTime.zone)) + (isToday ? ", today" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

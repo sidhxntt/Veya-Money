@@ -62,6 +62,11 @@ struct AlertWords: Sendable, Equatable {
             let added = (entry["add"] as? [String] ?? []).filter { !$0.isEmpty && Self.compiles($0) }
             let combined = ([base] + added).map { "(?:\($0))" }.joined(separator: "|")
             guard combined != "(?:\(Self.builtIn[list] ?? ""))", Self.compiles(combined) else { continue }
+            // Too slow on the sample SMS (it would hold up every bank SMS): that list stays the app's own (OP4).
+            guard Self.quickEnough(combined) else {
+                Log.capture.notice("The server's \(name, privacy: .public) word list is too slow: using the app's own")
+                continue
+            }
             patterns[list] = combined
         }
         self.version = version
@@ -70,6 +75,44 @@ struct AlertWords: Sendable, Equatable {
 
     private static func compiles(_ pattern: String) -> Bool {
         (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])) != nil
+    }
+
+    /// Bank SMS of the kinds the reader sees, made up, and long repetitive ones that make a badly written pattern
+    /// backtrack for ages. The server runs a new list over the same kind of set before it sends it (OP4).
+    static let samples: [String] = [
+        "Rs.450.00 debited from A/c XX1234 on 12-12-26 to VPA swiggy@icici. UPI Ref 634512345678. Not you? Call 18002586161",
+        "INR 1,250.00 spent on HDFC Bank Card XX9876 at AMAZON PAY INDIA on 2026-12-12:10:31:22. Avl Lmt: INR 85,000.00",
+        "Dear Customer, your A/c XX5678 is credited with Rs 52,000.00 on 01-Dec-26 by NEFT from ACME PVT LTD SALARY.",
+        "Your SBI Card ending 4321 statement is generated. Total Amt Due Rs 12,345.00, Min Amt Due Rs 620.00, due by 18-Dec-26.",
+        "Rs 3,499 will be debited from your a/c XX1111 on 15-Dec-26 towards your SIP. Ignore if already paid.",
+        "Get flat 10% cashback up to Rs 500 on your next UPI payment! Use code SAVE10. T&C apply.",
+        "आपके खाते XX5555 से रु 750.00 डेबिट किए गए 12-12-26 को. UPI संदर्भ 634511112222",
+        "Rs " + String(repeating: "1,", count: 400) + "00 debited",
+        String(repeating: "a", count: 3000) + "!",
+        String(repeating: " ", count: 3000) + "x",
+        String(repeating: "debited credited ", count: 300),
+    ]
+
+    /// The longest one list may take over every sample.
+    static let timeLimit: Duration = .milliseconds(150)
+
+    /// Whether a pattern gets through the samples within the time limit. The regular expression reports its progress
+    /// while it matches (`reportProgress`), so one that backtracks for ages is stopped, not waited on.
+    static func quickEnough(_ pattern: String, limit: Duration = timeLimit) -> Bool {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: limit)
+        var late = false
+        for text in samples {
+            regex.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(text.startIndex..., in: text)) { _, _, stop in
+                if clock.now > deadline {
+                    late = true
+                    stop.pointee = true
+                }
+            }
+            if late || clock.now > deadline { return false }
+        }
+        return true
     }
 
     // MARK: In use

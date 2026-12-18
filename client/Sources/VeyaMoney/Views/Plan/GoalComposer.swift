@@ -92,7 +92,7 @@ struct GoalComposer: View {
     private var saved: Int { editing.map { min($0.saved, target) } ?? min(rupees(savedText), target) }
     private var cleanName: String { name.trimmingCharacters(in: .whitespaces) }
     private var date: Date? {
-        months > 0 ? Calendar(identifier: .gregorian).date(byAdding: .month, value: months, to: store.todayDate) : nil
+        months > 0 ? Calendar.india.date(byAdding: .month, value: months, to: store.todayDate) : nil
     }
     private var perMonth: Int { months > 0 ? max(0, target - saved) / months : 0 }
     private var missing: String? {
@@ -136,6 +136,7 @@ struct GoalComposer: View {
                      startSet: Self.funds.contains(template) ? 0 : 1,
                      startID: template == Self.custom ? nil : template.id,
                      onPick: pickIdea)
+                .lockCovered()
         }
         .animation(.snappy, value: template)
         .animation(.snappy, value: months)
@@ -163,14 +164,12 @@ struct GoalComposer: View {
                 .font(Knead.font(13, .semibold))
                 .foregroundStyle(Theme.ink)
                 .multilineTextAlignment(.leading)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Text(amount.map { store.inr($0) } ?? (unavailable ? "Not enough data yet" : item.worked != nil ? "Worked out" : "Your amount"))
                 .font(Knead.font(12, selected ? .bold : .semibold))
                 .foregroundStyle(selected ? Theme.ink : (amount == nil ? Theme.subtle : Theme.ink))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .frame(width: width, height: height, alignment: .topLeading)
@@ -790,7 +789,6 @@ struct GoalComposer: View {
                     Text(group.name)
                         .font(Knead.font(13, .bold))
                         .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: -6) {
@@ -917,7 +915,7 @@ struct GoalComposer: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.ink)
                 Text(title).font(Knead.font(14, .bold)).foregroundStyle(Theme.ink)
-                Text(detail).font(Knead.font(12)).foregroundStyle(Theme.body).lineLimit(2)
+                Text(detail).font(Knead.font(12)).foregroundStyle(Theme.body)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
@@ -940,7 +938,7 @@ struct GoalComposer: View {
         targetText = String(goal.target)
         template = (Self.funds + Self.personal).first { $0.name == goal.name } ?? Self.custom
         if let date = store.planner.goalDates[goal.id] {
-            let parts = Calendar(identifier: .gregorian).dateComponents([.month], from: store.todayDate, to: date)
+            let parts = Calendar.india.dateComponents([.month], from: store.todayDate, to: date)
             months = max(1, parts.month ?? 0)
         } else {
             months = 0

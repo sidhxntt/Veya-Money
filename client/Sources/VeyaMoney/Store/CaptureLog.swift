@@ -393,8 +393,12 @@ final class CaptureQueue {
     nonisolated static let limit = 200
     nonisolated static let maxAge: TimeInterval = 30 * 86_400
 
+    /// SV9: captures the file couldn't take (the iPhone is full). They're logged straight away from here, in this
+    /// run, and go into the file with the next write that works.
+    private var unwritten: [PendingCapture] = []
+
     /// One this version can't read (an Apple Pay tap kept by an older version) is skipped, not the whole file.
-    var items: [PendingCapture] { ((try? readAll()) ?? []).filter { !Self.expired($0) } }
+    var items: [PendingCapture] { (((try? readAll()) ?? []) + unwritten).filter { !Self.expired($0) } }
 
     nonisolated static func expired(_ item: PendingCapture, now: Date = Date()) -> Bool {
         now.timeIntervalSince(item.received) >= maxAge
@@ -424,11 +428,18 @@ final class CaptureQueue {
         }
     }
 
-    func add(_ item: PendingCapture) {
-        let all = current() + [item]
+    /// False when the file couldn't be written: the capture is held in memory instead (`unwritten`).
+    @discardableResult
+    func add(_ item: PendingCapture) -> Bool {
+        let all = current() + unwritten + [item]
         // Past the limit the oldest go, and are noted so the next sign-in can say so.
         noteDropped(Array(all.dropLast(Self.limit)))
-        write(Array(all.suffix(Self.limit)))
+        if write(Array(all.suffix(Self.limit))) {
+            unwritten = []
+            return true
+        }
+        unwritten = Array((unwritten + [item]).suffix(Self.limit))
+        return false
     }
 
     // MARK: Dropped without being logged
@@ -442,7 +453,7 @@ final class CaptureQueue {
 
         /// "3 bank SMS that came while you were signed out couldn't be kept (from 2 Nov to 20 Nov)…"
         var message: String {
-            let format = Date.FormatStyle().day().month(.abbreviated)
+            let format = Date.FormatStyle.india.day().month(.abbreviated)
             let from = first.formatted(format), to = last.formatted(format)
             let when = from == to ? "from \(from)" : "from \(from) to \(to)"
             let what = count == 1 ? "1 bank SMS that came while you were signed out wasn\u{2019}t logged"
@@ -481,6 +492,7 @@ final class CaptureQueue {
     }
 
     func remove(_ ids: Set<UUID>) {
+        unwritten.removeAll { ids.contains($0.id) }
         write(current().filter { !ids.contains($0.id) })
     }
 
@@ -500,6 +512,7 @@ final class CaptureQueue {
     }
 
     func clear() {
+        unwritten = []
         try? FileManager.default.removeItem(at: file)
     }
 
@@ -509,8 +522,12 @@ final class CaptureQueue {
         try? FileManager.default.removeItem(at: droppedFile)
     }
 
-    private func write(_ items: [PendingCapture]) {
-        guard !items.isEmpty else { return clear() }
+    @discardableResult
+    private func write(_ items: [PendingCapture]) -> Bool {
+        guard !items.isEmpty else {
+            try? FileManager.default.removeItem(at: file)
+            return true
+        }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(items).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -518,9 +535,12 @@ final class CaptureQueue {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try url.setResourceValues(values)
+            return true
         } catch {
             Log.capture.error("Couldn't keep \(items.count, privacy: .public) captures for later: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
             Diagnostics.report(area: "capture", phase: "queue")
+            StorageFull.check(error)
+            return false
         }
     }
 }

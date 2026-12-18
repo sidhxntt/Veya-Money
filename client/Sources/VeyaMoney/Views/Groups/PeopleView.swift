@@ -7,6 +7,7 @@ struct PeopleView: View {
     @Environment(AppStore.self) private var store
     @State private var open: String?
     @State private var search = ""
+    private var sync = SyncEngine.shared
 
     private func matching(_ name: String) -> Bool {
         let wanted = search.trimmingCharacters(in: .whitespaces)
@@ -28,6 +29,17 @@ struct PeopleView: View {
                         }
                     }
                 }
+                // People you've blocked can't put you in a group (GP5). Unblock them here.
+                if !sync.blocked.isEmpty {
+                    list("Blocked", count: sync.blocked.count) {
+                        ForEach(sync.blocked) { person in blockedRow(person) }
+                    }
+                    Text("They can\u{2019}t put you in a group. You can still join theirs from an invite, and groups you share stay as they are.")
+                        .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                        .padding(.top, -12)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -36,6 +48,7 @@ struct PeopleView: View {
         .scrollDismissesKeyboard(.interactively)
         .almanacScreen("People")
         .sensoryFeedback(.selection, trigger: open)
+        .task { await sync.loadBlocked() }
     }
 
     // MARK: Pieces
@@ -83,7 +96,7 @@ struct PeopleView: View {
                         Text(groups.isEmpty ? "No group together now" : groups.map(\.name).joined(separator: ", "))
                             .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
                     }
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if net != 0 {
                         VStack(alignment: .trailing, spacing: 1) {
@@ -111,6 +124,9 @@ struct PeopleView: View {
                     chip("New group with \(person.name.split(separator: " ").first.map(String.init) ?? person.name)", symbol: "plus", filled: true) {
                         store.push(.newGroupWith(person.id))
                     }
+                    if let account = person.accountID, !sync.blocked.contains(where: { $0.id == account }) {
+                        chip("Block", symbol: "hand.raised", filled: false) { askBlock(person, account: account) }
+                    }
                 }
                 .padding(.bottom, 14)
                 .transition(.opacity)
@@ -118,15 +134,47 @@ struct PeopleView: View {
         }
     }
 
+    private func blockedRow(_ person: SyncEngine.Blocked) -> some View {
+        HStack(spacing: 12) {
+            Text(person.name).font(Almanac.font(16, .semibold)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            SmallButton(title: "Unblock", style: .outline, height: 34) {
+                Task { @MainActor in
+                    do {
+                        try await sync.unblock(person.id)
+                        store.showToast("\(person.name) is unblocked")
+                    } catch { store.showToast(SyncEngine.describe(error)) }
+                }
+            }
+        }
+        .frame(minHeight: 58)
+    }
+
+    private func askBlock(_ person: Person, account: String) {
+        let first = person.name.split(separator: " ").first.map(String.init) ?? person.name
+        store.ask("Block \(first)?",
+                  "\(first) won\u{2019}t be able to put you in a group. Groups you share stay as they are, and you can unblock them here.",
+                  action: "Block") {
+            Task { @MainActor in
+                do {
+                    try await sync.block(account)
+                    store.showToast("\(first) is blocked")
+                } catch { store.showToast(SyncEngine.describe(error)) }
+            }
+        }
+    }
+
     private func chip(_ title: String, symbol: String, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(title).font(Almanac.font(13.5, .semibold)).lineLimit(1)
+                Text(title).font(Almanac.font(13.5, .semibold)).fixedSize(horizontal: false, vertical: true)
                 Image(systemName: symbol).font(.system(size: 10.5, weight: .bold))
             }
             .foregroundStyle(filled ? Theme.onHighlight : Theme.ink)
             .padding(.horizontal, 14)
-            .frame(height: 38)
+            .padding(.vertical, 6)
+            .frame(minHeight: 38)
             .background(Capsule().fill(filled ? Theme.highlight : Theme.chip))
         }
         .buttonStyle(.plain)

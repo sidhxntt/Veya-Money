@@ -4,7 +4,7 @@ import type { User } from '../generated/prisma/client.js';
 import { prisma } from '../lib/db.js';
 import { exchangeAppleCode, revokeAppleToken, verifyAppleToken } from '../lib/apple.js';
 import { verifyGoogleToken } from '../lib/google.js';
-import { mergeAccounts } from '../services/merge.js';
+import { mergeAccounts, mergePreview, type MergePreview } from '../services/merge.js';
 import { forgetSessions } from '../lib/sessionCache.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
@@ -49,7 +49,9 @@ meRouter.patch('/', async (req, res) => {
   }
   if (input.upi !== undefined) {
     await prisma.$executeRaw`
-      UPDATE group_members SET upi = ${input.upi}, seq = nextval('group_seq'), updated_at = now()
+      UPDATE group_members SET upi = ${input.upi}, contact_changed_by = NULL, contact_changed_at = NULL, seq = nextval('group_seq'), updated_at = now(),
+        upi_set_by = CASE WHEN ${input.upi}::text IS NULL THEN NULL ELSE ${user.id}::uuid END,
+        upi_set_at = CASE WHEN ${input.upi}::text IS NULL THEN NULL ELSE now() END
       WHERE user_id = ${user.id}::uuid AND left_at IS NULL`;
   }
   res.json({ user: publicUser(user) });
@@ -72,7 +74,7 @@ meRouter.post('/link/apple', authLimiter, async (req, res) => {
   const apple = await verifyAppleToken(input.identityToken, input.nonce);
   const owner = await prisma.user.findUnique({ where: { appleSub: apple.sub }, select: { id: true } });
   if (owner && owner.id !== me(req)) {
-    if (!input.merge) throw inUse('apple_in_use', 'This Apple Account already has its own Veya Money account.');
+    if (!input.merge) throw inUse('apple_in_use', 'This Apple Account already has its own Veya Money account.', await mergePreview(me(req), owner.id));
     await mergeAccounts(me(req), owner.id);
   }
   const refresh = input.authorizationCode ? await exchangeAppleCode(input.authorizationCode) : null;
@@ -93,7 +95,7 @@ meRouter.post('/link/google', authLimiter, async (req, res) => {
   const google = await verifyGoogleToken(input.idToken, input.nonce);
   const owner = await prisma.user.findUnique({ where: { googleSub: google.sub }, select: { id: true } });
   if (owner && owner.id !== me(req)) {
-    if (!input.merge) throw inUse('google_in_use', 'This Google account already has its own Veya Money account.');
+    if (!input.merge) throw inUse('google_in_use', 'This Google account already has its own Veya Money account.', await mergePreview(me(req), owner.id));
     await mergeAccounts(me(req), owner.id);
   }
   const current = await prisma.user.findUniqueOrThrow({ where: { id: me(req) }, select: { email: true } });
@@ -104,8 +106,11 @@ meRouter.post('/link/google', authLimiter, async (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
-/** Linking a sign-in that has its own account: the app can offer to merge (send the same token with `merge: true`). */
-const inUse = (code: string, message: string) => new HttpError(409, code, message, { canMerge: true });
+/**
+ * Linking a sign-in that has its own account: the app can offer to merge (send the same token with `merge: true`).
+ * `preview` says what the merge would bring over, show twice or drop (AC6), for the app to say before asking.
+ */
+const inUse = (code: string, message: string, preview: MergePreview) => new HttpError(409, code, message, { canMerge: true, preview });
 
 // ---------------------------------------------------------------- delete
 
@@ -128,7 +133,7 @@ meRouter.delete('/', async (req, res) => {
     // A place with nothing owed is closed (it has left), so it can't be put in new expenses; one with a balance
     // stays open until someone settles it.
     await tx.$executeRaw`
-      UPDATE group_members SET user_id = NULL, name = 'Deleted user', phone = NULL, upi = NULL, role = 'deleted',
+      UPDATE group_members SET user_id = NULL, name = 'Deleted user', phone = NULL, upi = NULL, upi_set_by = NULL, upi_set_at = NULL, role = 'deleted',
         left_at = CASE WHEN net = 0 AND left_at IS NULL THEN now() ELSE left_at END,
         seq = nextval('group_seq'), updated_at = now()
       WHERE user_id = ${userId}::uuid`;

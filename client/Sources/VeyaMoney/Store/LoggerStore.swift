@@ -191,7 +191,7 @@ extension AppStore {
             // Only a balance (or a Re 1 check): it refreshes that account's balance, and is checked like any other.
             if from?.isPerson != true, var only = AlertParser.balanceOnly(in: text, ownDigits: accountDigits, sender: from) {
                 if let received, let read = only.date, abs(read.timeIntervalSinceNow) < 120, received < read,
-                   Calendar.current.isDate(received, inSameDayAs: read) { only.date = received }
+                   Calendar.india.isDate(received, inSameDayAs: read) { only.date = received }
                 only.date = only.date ?? received ?? Date()
                 guard doubt(about: only) == nil else { return "Couldn't find a payment in that message." }
                 let before = balances
@@ -257,7 +257,7 @@ extension AppStore {
         // was offline, or the automation queued it), it's placed when it arrived.
         var alert = alert
         if let received, let read = alert.date, abs(read.timeIntervalSinceNow) < 120, received < read,
-           Calendar.current.isDate(received, inSameDayAs: read) {
+           Calendar.india.isDate(received, inSameDayAs: read) {
             alert.date = received
         }
         let result = ingestAlert(alert, source: source, channel: channel, received: received)
@@ -394,7 +394,7 @@ extension AppStore {
         if stale {
             t.status = .review
             autoSplitGroup = nil
-            let said = alert.date.map { $0.formatted(.dateTime.day().month(.abbreviated).year()) } ?? "an earlier date"
+            let said = alert.date.map { $0.formatted(.india.day().month(.abbreviated).year()) } ?? "an earlier date"
             t.note = [t.note, "The SMS says this happened on \(said), more than a month before it came. Check the date."]
                 .filter { !$0.isEmpty }.joined(separator: ". ")
         }
@@ -1733,23 +1733,75 @@ extension AppStore {
 
     // MARK: - Recurring
 
-    /// Logs every recurring entry whose day has come this month and isn't logged yet.
+    /// Logs every recurring entry whose day has come this month and isn't logged yet. A month the app wasn't opened
+    /// in (DT5) gets its row too: each month since the entry was last logged or skipped, up to a year back.
     func runRecurring(quiet: Bool = false) {
         var logged: [String] = []
-        for r in recurring where r.enabled && !r.skipped && r.day <= today {
-            guard !txns.contains(where: { $0.recurringID == r.id && $0.monthsAgo == 0 }) else { continue }
-            // One id per entry per month, so two phones logging it the same month make one row, not two.
-            txns.insert(Txn(id: "rec-\(r.id)-\(DayCalendar.monthText(DayCalendar.anchor))", title: r.title, total: r.amount, share: r.kind == .expense ? r.amount : 0,
-                            category: r.category, source: r.source, day: r.day, minute: 540, kind: r.kind,
-                            incomeType: r.incomeType, recurringID: r.id), at: 0)
-            logged.append(r.title)
+        for index in recurring.indices where recurring[index].enabled {
+            let r = recurring[index]
+            var added = false
+            for ago in Self.missedMonths(through: recurringHandledThrough(r)) {
+                guard !txns.contains(where: { $0.recurringID == r.id && $0.monthsAgo == ago }) else { continue }
+                txns.insert(recurringRow(r, monthsAgo: ago), at: 0)
+                added = true
+            }
+            let due = !r.skipped && min(r.day, daysInMonth(ago: 0)) <= today
+            if due, !txns.contains(where: { $0.recurringID == r.id && $0.monthsAgo == 0 }) {
+                txns.insert(recurringRow(r, monthsAgo: 0), at: 0)
+                added = true
+            }
+            if added { logged.append(r.title) }
+            // Where the next missed month counts from: this one once it's logged or skipped, else the one before.
+            let through = DayCalendar.anchor - (due || r.skipped ? 0 : 1)
+            if (r.loggedThrough.flatMap(DayCalendar.month(from:)) ?? .min) < through {
+                recurring[index].loggedThrough = DayCalendar.monthText(through)
+            }
         }
         if !quiet, !logged.isEmpty { showToast("Logged \(logged.joined(separator: ", "))") }
+    }
+
+    /// One id per entry per month, so two phones logging it the same month make one row, not two. A day past the
+    /// month's end (the 31st in November) is the month's last day.
+    private func recurringRow(_ r: Recurring, monthsAgo: Int) -> Txn {
+        var row = Txn(id: "rec-\(r.id)-\(DayCalendar.monthText(DayCalendar.anchor - monthsAgo))", title: r.title, total: r.amount,
+                      share: r.kind == .expense ? r.amount : 0, category: r.category, source: r.source,
+                      day: min(r.day, daysInMonth(ago: monthsAgo)), minute: 540, kind: r.kind,
+                      incomeType: r.incomeType, recurringID: r.id)
+        row.monthsAgo = monthsAgo
+        return row
+    }
+
+    /// The last month an entry was logged or skipped in: its own note, or a newer month it has a row in (another
+    /// iPhone logged it). Nil until it has a note: an entry from before notes, or one never logged, has nothing to
+    /// catch up on (a row deleted back then may have been a skip), and is noted from this run on.
+    func recurringHandledThrough(_ r: Recurring) -> Int? {
+        guard let noted = r.loggedThrough.flatMap(DayCalendar.month(from:)) else { return nil }
+        let newest = txns.filter { $0.recurringID == r.id }.map(\.monthsAgo).min().map { DayCalendar.anchor - $0 }
+        return max(noted, newest ?? noted)
+    }
+
+    /// The months between `through` and this one, as months ago, oldest first: at most twelve.
+    nonisolated static func missedMonths(through: Int?, anchor: Int) -> [Int] {
+        guard let through else { return [] }
+        let gap = anchor - through - 1
+        guard gap > 0 else { return [] }
+        return Array((1...min(gap, 12)).reversed())
+    }
+
+    private static func missedMonths(through: Int?) -> [Int] { missedMonths(through: through, anchor: DayCalendar.anchor) }
+
+    /// This month counts as handled for an entry (logged by hand, or skipped), so a month the app isn't opened after
+    /// doesn't log it again.
+    func markRecurringHandled(_ index: Int) {
+        guard recurring.indices.contains(index) else { return }
+        recurring[index].loggedThrough = DayCalendar.monthText(DayCalendar.anchor)
     }
 
     func setRecurringEnabled(_ id: String, _ enabled: Bool) {
         guard let index = recurring.firstIndex(where: { $0.id == id }) else { return }
         recurring[index].enabled = enabled
+        // The months it was off aren't caught up on.
+        if enabled { recurring[index].loggedThrough = DayCalendar.monthText(DayCalendar.anchor - 1) }
         if enabled { runRecurring() }
     }
 
@@ -1765,7 +1817,7 @@ extension AppStore {
 
     /// Days in a month, `monthsAgo` months back.
     func daysInMonth(ago monthsAgo: Int) -> Int {
-        Calendar(identifier: .gregorian).range(of: .day, in: .month, for: date(day: 1, monthsAgo: monthsAgo))?.count ?? 30
+        Calendar.india.range(of: .day, in: .month, for: date(day: 1, monthsAgo: monthsAgo))?.count ?? 30
     }
 
     /// Counted spending per day of a month.
