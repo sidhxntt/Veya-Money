@@ -7,7 +7,7 @@ extension AppStore {
     /// One request: kept in the history (Asked before) and answered on the phone when it can; anything
     /// else goes to Wren on the server. The screen plays it out.
     ///
-    /// Asked from an insight or a magazine story (`topic`), it goes to the server first with that card's figures: the
+    /// Asked from an insight (`topic`), it goes to the server first with that card's figures: the
     /// phone's rules go by words in the question and would answer about the month instead.
     func askAI(_ question: String, about topic: WrenTopic? = nil) async -> ChatMessage {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)

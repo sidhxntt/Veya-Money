@@ -31,7 +31,6 @@ struct VeyaMoneyApp: App {
                         await AppConfig.shared.load()
                         await SyncEngine.shared.refresh(ifStale: true)
                         await CaptureLog.shared.flush()
-                        await MoneyMagazine.shared.refresh()
                         // A new day: the next 40 days of bill reminders move on with it.
                         await Notifications.shared.scheduleBillReminders()
                         await Notifications.shared.schedulePlanReminders()

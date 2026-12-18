@@ -12,8 +12,6 @@ struct WrenTopic: Hashable, Sendable {
     var question: String
     /// The card's figures in words. Real amounts even with Hide amounts on: they go to Wren, not on the screen.
     var facts: String = ""
-    /// A story in the weekly magazine, "<week>:<position>". The server reads its own copy.
-    var story: String? = nil
 }
 
 extension AppStore {

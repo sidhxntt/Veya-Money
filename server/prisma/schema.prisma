@@ -258,15 +258,6 @@ model Settlement {
   @@map("settlements")
 }
 
-/// The weekly money magazine: one issue a week, the same for everyone (src/services/magazine.ts).
-model MagazineIssue {
-  /// The Monday it's for, in India.
-  week      DateTime @id @db.Date
-  content   Json
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
-
-  @@map("magazine_issues")
-}
 
 /// What happened in a group, for the activity feed and push.
 model GroupEvent {

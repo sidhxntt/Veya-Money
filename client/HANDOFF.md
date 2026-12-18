@@ -31,9 +31,6 @@ Last updated: 2 Dec 2026 (sections 0 and 2; the rest is from 15 Nov). Read this 
 - **Wren on every insight**: `FormCard(title:wren:)` or `AskWrenCard`, given a `WrenTopic` (the line, the question, the
   card's figures in words). Figures use `inrShown`, the line uses `inr`. A new insight card needs one. A tap opens Wren
   asking about that card (`.askWren`); the server gets the figures as `about`, and offline Wren says it only has the card.
-- **The Money Edit** (`Store/MoneyMagazine.swift`, `Views/Magazine/MagazineView.swift`, server `src/services/magazine.ts`):
-  one issue a week, kept on the phone; the newspaper on Profile shows once there is one. "For you" is worked out here from
-  the topics; `TOPICS` on the server and `magazineReason(topic:)` go together.
 - Tests for all of this: `Tests/VeyaMoneyTests/TestFlightTests.swift`.
 
 ## Shared groups and the month change (15 Dec 2026): read before editing sync

@@ -112,7 +112,7 @@ struct TestFlightTests {
         #expect(store.txns.isEmpty)
     }
 
-    // MARK: Wren on a card, and the magazine
+    // MARK: Wren on a card
 
     /// With no server to ask, Wren gives the card's own line and figures, and says that's all it is. Hidden amounts stay hidden.
     @Test func wrenOfflineAnswersFromTheCard() {
@@ -123,28 +123,5 @@ struct TestFlightTests {
         let hidden = store.answerOffline(topic).text
         #expect(hidden.contains("About half a usual month."))
         #expect(!hidden.contains("₹20,000"))
-    }
-
-    @Test func theMagazinePutsYourStoriesAfterTheCover() throws {
-        func story(_ topic: String) -> MoneyIssue.Story {
-            MoneyIssue.Story(kind: "spending", kicker: "K", headline: "H", dek: "D", body: ["B"], takeaway: "T", topics: [topic],
-                             source: .init(name: "RBI", url: "https://rbi.org.in/a", published: nil))
-        }
-        let issue = MoneyIssue(title: "T", week: "2026-12-14", stories: [story("upi"), story("gold"), story("loans")])
-        let store = makeStore()
-        #expect(store.magazineOrder(issue) == [0, 1, 2])
-        store.planner.emis = [EMI(id: "e1", name: "Bike", amount: 4_000, day: 5, monthsLeft: 10)]
-        #expect(store.magazineOrder(issue) == [0, 2, 1])
-        #expect(store.magazineReason(issue.stories[2]) == "your Bike EMI")
-        #expect(issue.topic(2).story == "2026-12-14:2")
-    }
-
-    /// An issue as the server sends it.
-    @Test func theServersIssueReads() throws {
-        let json = #"{"title":"Small payments","week":"2026-12-14","writtenAt":"2026-12-14T01:00:00Z","stories":[{"kind":"investing","kicker":"SIPs","headline":"H","dek":"D","body":["B"],"takeaway":"T","topics":["mutual-funds"],"source":{"name":"AMFI","url":"https://www.amfiindia.com/x","published":null}}]}"#
-        let issue = try JSONDecoder().decode(MoneyIssue.self, from: Data(json.utf8))
-        #expect(issue.stories.first?.kindTitle == "Saving & investing")
-        #expect(issue.stories.first?.source.link != nil)
-        #expect(MoneyIssue.day(issue.week) != nil)
     }
 }
