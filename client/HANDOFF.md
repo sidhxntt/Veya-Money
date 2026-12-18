@@ -20,8 +20,13 @@ Last updated: 2 Dec 2026 (sections 0 and 2; the rest is from 15 Nov). Read this 
 - **Card bills**: `AlertParser.billerWords` keeps electricity, phone and the rest from reading as one; a credit on a credit
   card with no shop named is a card bill. They stay out of spending.
 - **Photos** go through `Store/PhotoIntake.swift` (made smaller off the main thread) before anything reads them.
-- **People** (`Views/Groups/PeopleView.swift`, `GET /v1/people`): everyone you've shared a group with. `Person.accountID` is
-  their account. Someone with one is added to a new group straight away. Anyone else is added by name (`Store/GroupPeople.swift`, `AddByNameField`): a full member with no account, who joins later from a personal invite link (one use, made for them) or the group's link. A name never matches a person to their place; the link does.
+- **People** (`Views/Groups/PeopleView.swift`, `GET /v1/people`): everyone with the app you've shared a group with, each
+  once. `Person.accountID` is their account. Someone with one is added to a new group straight away. Anyone else is added
+  by name (`Store/GroupPeople.swift`, `AddByNameField`): a full member with no account, shown only in that group until
+  they get the app and join. A name never matches a person to their place; the link does.
+- **Joining is per group**: a group link joins its group, a personal link joins one person's place in one group, and
+  neither joins anything else. `AppStore.notJoinedIn` (from the member rows, on load) says whose place in a group is
+  still unjoined, so the same person can be in one group and only a name in another; ask `hasJoined(_:in:)`.
 - **App sounds** is one switch (`AppSettings.appSounds`), checked in `Blip`.
 - **Wren on every insight**: `FormCard(title:wren:)` or `AskWrenCard`, given a `WrenTopic` (the line, the question, the
   card's figures in words). Figures use `inrShown`, the line uses `inr`. A new insight card needs one. A tap opens Wren

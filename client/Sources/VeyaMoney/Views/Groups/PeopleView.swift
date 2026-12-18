@@ -1,28 +1,12 @@
 import SwiftUI
 
-/// Everyone you've been in a group with, from any group, even one that's gone. Tap someone for the groups you share
-/// and to start another with them. Under them, people added to a group by name who haven't opened its link yet.
+/// Everyone on the app you've been in a group with, from any group, even one that's gone: each person once, however
+/// many groups you share. Tap someone for those groups and to start another with them. Someone added to a group by
+/// name isn't here until they've got the app and joined: until then they're only in that group's own list.
 struct PeopleView: View {
     @Environment(AppStore.self) private var store
     @State private var open: String?
     @State private var search = ""
-
-    /// Someone in one of your groups who hasn't joined yet, and the group to send them the link of.
-    private struct Waiting: Identifiable {
-        let person: Person
-        let group: FinGroup
-        var id: String { person.id }
-    }
-
-    private var waiting: [Waiting] {
-        var seen: Set<String> = []
-        return store.orderedGroups.flatMap { group in
-            group.members.compactMap { id -> Waiting? in
-                guard id != "me", let person = store.people[id], person.accountID == nil, !person.isGuest, seen.insert(id).inserted else { return nil }
-                return Waiting(person: person, group: group)
-            }
-        }
-    }
 
     private func matching(_ name: String) -> Bool {
         let wanted = search.trimmingCharacters(in: .whitespaces)
@@ -31,24 +15,16 @@ struct PeopleView: View {
 
     var body: some View {
         let known = store.knownPeople
-        let waiting = self.waiting
         let nets = Dictionary(store.balancesAcrossGroups().map { ($0.person, $0.net) }) { first, _ in first }
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if known.isEmpty && waiting.isEmpty {
+                if known.isEmpty {
                     nobody
                 } else {
-                    if known.count + waiting.count > 8 { searchField }
-                    if !known.isEmpty {
-                        list("On Veya Money", count: known.count) {
-                            ForEach(known.filter { matching($0.name) }) { person in
-                                row(person, net: nets[person.id] ?? 0)
-                            }
-                        }
-                    }
-                    if !waiting.isEmpty {
-                        list("Not joined yet", count: waiting.count) {
-                            ForEach(waiting.filter { matching($0.person.name) }) { item in waitingRow(item) }
+                    if known.count > 8 { searchField }
+                    list("On Veya Money", count: known.count) {
+                        ForEach(known.filter { matching($0.name) }) { person in
+                            row(person, net: nets[person.id] ?? 0)
                         }
                     }
                 }
@@ -149,23 +125,6 @@ struct PeopleView: View {
         }
     }
 
-    private func waitingRow(_ item: Waiting) -> some View {
-        HStack(spacing: 12) {
-            PersonAvatar(personID: item.person.id, size: 42).opacity(0.7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.person.name).font(Almanac.font(16, .semibold)).foregroundStyle(Theme.ink)
-                Text("In \(item.group.name)").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-            }
-            .lineLimit(1)
-            Spacer(minLength: 8)
-            if AppConfig.shared.invites {
-                // Their own link: it works once, for them.
-                chip("Invite", symbol: "link", filled: true) { store.invite(item.person.id, to: item.group.id) }
-            }
-        }
-        .frame(minHeight: 66)
-    }
-
     private func chip(_ title: String, symbol: String, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -189,7 +148,7 @@ struct PeopleView: View {
                 .overlay(Circle().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
                 .padding(.bottom, 8)
             Text("Nobody here yet").font(Almanac.font(22, .bold)).foregroundStyle(Theme.ink)
-            Text("Make a group and send its link. Everyone who joins stays in this list, ready for the next one.")
+            Text("Make a group and send its link. Everyone who gets the app and joins stays in this list, ready for the next one.")
                 .font(Almanac.font(14, .medium)).foregroundStyle(Theme.subtle)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

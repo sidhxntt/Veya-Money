@@ -24,6 +24,9 @@ final class AppStore {
 
     var people: [String: Person] = [:]
     var groups: [String: FinGroup] = [:]
+    /// Group → the people in it whose place nobody has joined as, though they have the app (they joined another
+    /// group). Joining is per group: each place is joined from that group's own link. From the server, on load.
+    var notJoinedIn: [String: Set<String>] = [:]
     var groupOrder: [String] = []
     var groupExpenses: [GroupExpense] = []
     var settlements: [Settlement] = []
@@ -100,6 +103,7 @@ final class AppStore {
     func clearAll() {
         people = [:]
         groups = [:]
+        notJoinedIn = [:]
         groupOrder = []
         groupExpenses = []
         settlements = []
@@ -1270,21 +1274,34 @@ final class AppStore {
         if !settings.upi.isEmpty { lines.append("Pay me on UPI: \(settings.upi)") }
         let message: [String] = lines
         let groupIDs: [String] = owed.map(\.groupID)
-        // Someone who hasn't joined gets their own invite link with it. Without one (offline, invites paused) the
-        // reminder still goes.
-        if !hasJoined(personID), people[personID]?.isGuest != true, AppConfig.shared.invites {
-            Task { @MainActor in
-                let link = try? await SyncEngine.shared.personalInviteLink(group: groupIDs[0], person: personID)
-                self.sendReminder(message, link: link, to: personID, for: groupIDs)
-            }
+        // A group they haven't joined comes with their own invite link to it: one link per group, as each joins only
+        // its own. Without one (offline, invites paused) the reminder still goes.
+        let toJoin: [String] = people[personID]?.isGuest == true || !AppConfig.shared.invites
+            ? [] : groupIDs.filter { !hasJoined(personID, in: $0) }
+        if toJoin.isEmpty {
+            sendReminder(message, links: [], to: personID, for: groupIDs)
         } else {
-            sendReminder(message, link: nil, to: personID, for: groupIDs)
+            Task { @MainActor in
+                var links: [(group: String, link: String)] = []
+                for groupID in toJoin {
+                    if let link = try? await SyncEngine.shared.personalInviteLink(group: groupID, person: personID) {
+                        links.append((self.groups[groupID]?.name ?? "our group", link))
+                    }
+                }
+                self.sendReminder(message, links: links, to: personID, for: groupIDs)
+            }
         }
     }
 
-    private func sendReminder(_ lines: [String], link: String?, to personID: String, for groupIDs: [String]) {
+    private func sendReminder(_ lines: [String], links: [(group: String, link: String)], to personID: String, for groupIDs: [String]) {
         var out = lines
-        if let link { out.append("See what it\u{2019}s for in Veya Money (this link is just for you): \(link)") }
+        if links.count == 1 {
+            let which = groupIDs.count == 1 ? "" : " to \(links[0].group)"
+            out.append("See what it\u{2019}s for in Veya Money (this link\(which) is just for you): \(links[0].link)")
+        } else if !links.isEmpty {
+            out.append("See what it\u{2019}s for in Veya Money. These links are just for you, one for each group:")
+            out += links.map { "\u{2022} \($0.group): \($0.link)" }
+        }
         ShareOut.text(out.joined(separator: "\n")) { [weak self] sent in
             guard let self, sent else { return }
             for groupID in groupIDs { self.reminded.insert(groupID + personID) }

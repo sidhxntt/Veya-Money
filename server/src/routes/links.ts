@@ -51,9 +51,11 @@ linksRouter.get('/invite/:code', async (req, res) => {
   p{margin:0 0 20px;color:#4B505A}
   .btn{display:block;margin-top:10px;padding:15px;border-radius:999px;background:#15171A;color:#fff;font-weight:600;text-decoration:none;border:2px solid #15171A}
   .ghost{background:#fff;color:#15171A}
+  .note{margin:18px 0 0;font-size:13.5px}
   .chip{display:inline-block;margin-bottom:14px;padding:4px 12px;border-radius:999px;background:#C8F169;border:2px solid #15171A;font-weight:800;font-size:13px}
 </style></head>
 <body><div class="card"><span class="chip">Veya Money</span><h1>${escape(title)}</h1><p>${body}</p>
-${live ? `<a class="btn" href="veyamoney://invite/${code}">Open in Veya Money</a>${store}` : ''}
+${live ? `<a class="btn" href="veyamoney://invite/${code}">Open in Veya Money</a>${store}
+<p class="note">New here? Get the app and sign in first, then open this link again to join. Or enter the code <b>${escape(code)}</b> in the app.</p>` : ''}
 </div></body></html>`);
 });

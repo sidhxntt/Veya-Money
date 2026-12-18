@@ -514,11 +514,9 @@ describe('people who are not on the app yet', () => {
     await api().post(`/v1/invites/${again.body.code}/accept`).set(right.auth).expect(201);
   });
 
-  it('someone who joined one of your groups is put on their name in another, and a guest can become a member', async () => {
+  it('joining one group joins nothing else, and a guest can become a member', async () => {
     const { owner, g, m } = await setUp();
     const arnav = await signIn(undefined, 'Arnav');
-    const inv = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(201);
-    await api().post(`/v1/invites/${inv.body.code}/accept`).set(arnav.auth).expect(201);
 
     // A second group where the same person was added by name, with a one-off guest.
     const flat = uuid();
@@ -526,21 +524,31 @@ describe('people who are not on the app yet', () => {
     await api().post('/v1/groups').set(owner.auth).send({
       id: flat, myMemberId: f.owner, name: 'Flat', members: [{ id: f.arnav, name: 'Arnavv' }, { id: f.guest, name: 'Dad', role: 'guest' }],
     }).expect(201);
+
+    // Each place has its own link, tied to its own group.
+    const first = await api().post(`/v1/groups/${g}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(201);
+    const second = await api().post(`/v1/groups/${flat}/invites`).set(owner.auth).send({ memberId: f.arnav }).expect(201);
+    expect(second.body.code).not.toBe(first.body.code);
+    await api().post(`/v1/groups/${flat}/invites`).set(owner.auth).send({ memberId: m.arnav }).expect(404);
+
+    await api().post(`/v1/invites/${first.body.code}/accept`).set(arnav.auth).expect(201);
+    // In the one group, and still only a name in the other.
     await api().get(`/v1/groups/${flat}`).set(arnav.auth).expect(403);
+    const before = await api().get(`/v1/groups/${flat}`).set(owner.auth).expect(200);
+    expect(before.body.members.find((x: { id: string }) => x.id === f.arnav)).toMatchObject({ name: 'Arnavv', hasApp: false });
+
+    // Nobody can put their account on that place for them, not even the owner who knows them now.
     const me = await api().get('/v1/me').set(arnav.auth).expect(200);
     const account = me.body.user?.id ?? me.body.id;
     const put = await api().patch(`/v1/groups/${flat}/members/${f.arnav}`).set(owner.auth).send({ name: 'Arnavv', userId: account }).expect(200);
-    expect(put.body.member).toMatchObject({ name: 'Arnav', hasApp: true });
-    await api().get(`/v1/groups/${flat}`).set(arnav.auth).expect(200);
+    expect(put.body.member).toMatchObject({ name: 'Arnavv', hasApp: false });
+    await api().get(`/v1/groups/${flat}`).set(arnav.auth).expect(403);
 
-    // An account you have never shared a group with can't be put on a row this way.
-    const stranger = await signIn(undefined, 'Stranger');
-    const strangerMe = await api().get('/v1/me').set(stranger.auth).expect(200);
-    const third = uuid();
-    await api().post(`/v1/groups/${flat}/members`).set(owner.auth).send({ id: third, name: 'Third' }).expect(201);
-    const no = await api().patch(`/v1/groups/${flat}/members/${third}`).set(owner.auth)
-      .send({ name: 'Third', userId: strangerMe.body.user?.id ?? strangerMe.body.id }).expect(200);
-    expect(no.body.member).toMatchObject({ name: 'Third', hasApp: false });
+    // The other group's own link is what joins it.
+    const preview = await api().get(`/v1/invites/${second.body.code}`).set(arnav.auth).expect(200);
+    expect(preview.body.for).toMatchObject({ id: f.arnav });
+    await api().post(`/v1/invites/${second.body.code}/accept`).set(arnav.auth).expect(201);
+    await api().get(`/v1/groups/${flat}`).set(arnav.auth).expect(200);
 
     const promoted = await api().patch(`/v1/groups/${flat}/members/${f.guest}`).set(owner.auth).send({ role: 'member' }).expect(200);
     expect(promoted.body.member.role).toBe('member');

@@ -142,7 +142,7 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `POST /v1/groups/:id/invites/reset`: ends every group link at once and returns a new one. Personal links stay.
 - `GET /v1/invites/:code`: group name and members, with who's unclaimed. The kitty and deleted accounts aren't listed. A personal link adds `for: {id, name}` ("Is this you?") and `invitedBy`.
 - `POST /v1/invites/:code/accept` `{memberId?}`: claim an existing member ("I'm Rohan") or join as someone new. A personal link always joins as its person. The row takes the account's own name, and a claimed guest becomes a member.
-- `PATCH /v1/groups/:id/members/:memberId` also takes `userId` (an account you've shared a group with, for a row nobody has joined as) and `role: "member"` (a one-off guest becomes a member).
+- `PATCH /v1/groups/:id/members/:memberId` also takes `role: "member"` (a one-off guest becomes a member). It never puts an account on a row: a place in a group is joined only from that group's own invite (its group link, or the personal link made for that place). Joining one group joins no other.
 - `POST /v1/groups/:id/members/:memberId/unclaim`: the owner undoes a join. The row goes back to "not joined yet" with its balance.
 - Opening and accepting share a limit of 30 per 15 minutes per user (`429 rate_limited`), so codes can't be guessed by trying them.
 

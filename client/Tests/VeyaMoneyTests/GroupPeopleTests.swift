@@ -12,6 +12,7 @@ struct GroupPeopleTests {
         store.goals = []
         store.people = [:]
         store.groups = [:]
+        store.notJoinedIn = [:]
         store.groupOrder = []
         store.groupExpenses = []
         store.settlements = []
@@ -30,8 +31,9 @@ struct GroupPeopleTests {
         #expect(store.people[id]?.isGuest == false)
         #expect(store.people[id]?.accountID == nil)
         #expect(store.groups[goa]?.members == ["me", id])
-        #expect(!store.hasJoined(id))
-        #expect(store.hasJoined("me"))
+        #expect(!store.hasJoined(id, in: goa))
+        #expect(!store.hasApp(id))
+        #expect(store.hasJoined("me", in: goa))
         // Found again by name whatever the case or spacing; a different name isn't them.
         #expect(store.contact(named: "ARNAV  Kumar")?.id == id)
         #expect(store.contact(named: "Arnav") == nil)
@@ -55,6 +57,41 @@ struct GroupPeopleTests {
         // Adding to a group they're already in changes nothing.
         store.addByName("Rahul", as: rahul, to: goa)
         #expect(store.groups[goa]?.members == ["me", rahul])
+    }
+
+    /// Joining is per group: the same person added by name to two groups, who joined one from its link, is still
+    /// only a name in the other until they open that group's link.
+    @Test func joiningOneGroupJoinsNoOther() {
+        let store = makeStore()
+        let goa = group(store, "Goa trip")
+        let flat = group(store, "Flat")
+        let arnav = store.addByName("Arnavv", to: goa)
+        store.addByName("Arnavv", as: arnav, to: flat)
+        #expect(!store.hasJoined(arnav, in: goa))
+        #expect(!store.hasJoined(arnav, in: flat))
+
+        // As a load reads it once they've used Goa trip's link: their account, and no one in their place in Flat.
+        store.people[arnav]?.accountID = "account"
+        store.notJoinedIn = [flat: [arnav]]
+        #expect(store.hasApp(arnav))
+        #expect(store.hasJoined(arnav, in: goa))
+        #expect(!store.hasJoined(arnav, in: flat))
+        // One person, so once in People.
+        #expect(store.knownPeople.map(\.id) == [arnav])
+
+        // Flat's own link, and they're in there too.
+        store.notJoinedIn = [:]
+        #expect(store.hasJoined(arnav, in: flat))
+    }
+
+    /// People is only people with the app: someone added by name isn't there until they've joined.
+    @Test func someoneAddedByNameIsNotInPeopleUntilTheyJoin() {
+        let store = makeStore()
+        let goa = group(store, "Goa trip")
+        let rahul = store.addByName("Rahul", to: goa)
+        #expect(store.knownPeople.isEmpty)
+        store.people[rahul]?.accountID = "account"
+        #expect(store.knownPeople.map(\.id) == [rahul])
     }
 
     @Test func aUPIIDCanBeKeptForSomeoneWhoHasNotJoined() {

@@ -264,35 +264,15 @@ groupsRouter.post('/:groupId/members', async (req, res) => {
 groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
   const userId = me(req);
   const { groupId, memberId } = req.params as { groupId: string; memberId: string };
-  const { group, member: actor } = await memberOf(groupId, userId);
+  const { member: actor } = await memberOf(groupId, userId);
   const input = body(req, z.object({
     name: z.string().trim().min(1).max(60), phone: z.string().nullable(), upi: z.string().nullable(), extra,
-    /** Someone with the app you've shared a group with, for a row nobody has joined as: they're in straight away. */
-    userId: uuid,
     /** `member` makes a one-off guest a full member of the group. Nothing else changes a role here. */
     role: z.enum(['member', 'guest', 'kitty']),
   }).partial());
   const target = await prisma.groupMember.findFirst({ where: { id: memberId, groupId } });
   if (!target) throw notFound('Member not found');
-  // The same person joined another group of yours from their link: this row becomes theirs too.
-  if (input.userId && !target.userId && target.leftAt === null && !UNCLAIMABLE.includes(target.role) && input.userId !== userId) {
-    const account = (await known(userId, [input.userId])).get(input.userId);
-    const inAlready = account ? await prisma.groupMember.findFirst({ where: { groupId, userId: account.id, leftAt: null } }) : null;
-    if (account && !inAlready) {
-      const joined = await groupTransaction(async (tx) => {
-        const row = await tx.groupMember.update({
-          where: { id: memberId },
-          data: { userId: account.id, name: account.name || target.name, phone: account.phone ?? target.phone, upi: account.upi ?? target.upi, role: 'member' },
-        });
-        await bump(tx, 'group_members', memberId);
-        await tx.invite.deleteMany({ where: { memberId } });
-        await groupEvent(tx, groupId, userId, 'member.joined', { memberId, name: row.name }, { title: group.name, body: `${row.name} was added` });
-        return row;
-      });
-      return res.json({ member: memberShape(joined) });
-    }
-  }
-  // An account or a role never rides along with ordinary details.
+  // An account never goes onto a row here: a place in a group is joined from that group's own invite, nowhere else.
   const role = input.role;
   const details = { name: input.name, phone: input.phone, upi: input.upi, extra: input.extra };
   if (target.userId && target.userId !== userId) throw forbidden('People with the app edit their own details');

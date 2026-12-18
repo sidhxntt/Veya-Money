@@ -339,8 +339,8 @@ final class SyncEngine {
             throw APIError(status: 0, code: "not_saved", message: "Couldn\u{2019}t find this person in the group. Try again in a moment.")
         }
         _ = try await api.send("POST", "/v1/groups/\(groupID)/members/\(memberID)/unclaim")
-        // Their account comes off here too, so they read as not joined until the next load says otherwise.
-        store.people[personID]?.accountID = nil
+        // Not joined in this group from now; a group they joined elsewhere is untouched.
+        store.notJoinedIn[groupID, default: []].insert(personID)
         personalLinks[groupID + "|" + personID] = nil
         await refresh()
     }
@@ -628,6 +628,7 @@ final class SyncEngine {
         var groups: [String: FinGroup] = [:]
         var expenses: [GroupExpense] = []
         var settlements: [Settlement] = []
+        var notJoinedIn: [String: Set<String>] = [:]
         memberIDs = [:]
         // Who each account is here, so the same friend is one person in every group: whoever this iPhone already has
         // for them, else the contact they were added as (one of yours first), else the account itself.
@@ -673,7 +674,12 @@ final class SyncEngine {
                         people[personID]?.initials = Self.initials(own)
                     }
                 }
-                if member["leftAt"] is NSNull, role != "guest", role != "kitty" { current.append(personID) }
+                if member["leftAt"] is NSNull, role != "guest", role != "kitty" {
+                    current.append(personID)
+                    // Nobody has joined as this place. It stays so until this group's own link is used, whatever
+                    // other group the same person has joined.
+                    if personID != "me", !(member["userId"] is String) { notJoinedIn[groupID, default: []].insert(personID) }
+                }
             }
             let extra = shared.groupExtra(row)
             let ordered = extra.memberOrder.filter(current.contains) + current.filter { !extra.memberOrder.contains($0) }
@@ -708,6 +714,7 @@ final class SyncEngine {
         }
         store.refill(\.people, people)
         store.refill(\.groups, groups)
+        store.refill(\.notJoinedIn, notJoinedIn)
         store.refill(\.groupOrder, extras.groupOrder.filter { groups[$0] != nil } + groups.keys.filter { !extras.groupOrder.contains($0) }.sorted())
         store.refill(\.groupExpenses, expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) })
         store.refill(\.settlements, settlements)
@@ -1493,8 +1500,9 @@ final class SyncEngine {
                     "extra": Wire.object(MemberExtra(personId: personID, initials: person?.initials, gender: person?.gender)),
                 ]
                 if let upi = person?.mainUPI, !upi.isEmpty { row["upi"] = upi }
-                // With their account, the server adds them straight away; without one they join from the invite link.
-                if let account = person?.accountID { row["userId"] = account }
+                // Someone you already share a group with, added here from People, is in straight away. A place
+                // nobody has joined as never carries an account: it's joined from this group's own invite link.
+                if let account = person?.accountID, store.hasJoined(personID, in: groupID) { row["userId"] = account }
                 members[personID] = row
             }
 

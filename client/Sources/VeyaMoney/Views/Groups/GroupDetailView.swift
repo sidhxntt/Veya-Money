@@ -2292,15 +2292,19 @@ private struct GroupSettingsTab: View {
             if member != "me" {
                 // Everything you can do with someone: invite them, give them a UPI ID, undo a wrong join, remove them.
                 Menu {
-                    if !store.hasJoined(member) {
+                    if !store.hasJoined(member, in: group.id) {
                         if AppConfig.shared.invites {
+                            // Their link to this group: it joins this group and no other.
                             Button { store.invite(member, to: group.id) } label: { Label("Send their invite link", systemImage: "link") }
                         }
-                        Button {
-                            upiText = store.people[member]?.upi ?? ""
-                            upiFor = member
-                        } label: {
-                            Label(store.upi(member).isEmpty ? "Add their UPI ID" : "Change their UPI ID", systemImage: "indianrupeesign.circle")
+                        // Someone with the app (they joined another group) keeps their own UPI ID.
+                        if !store.hasApp(member) {
+                            Button {
+                                upiText = store.people[member]?.upi ?? ""
+                                upiFor = member
+                            } label: {
+                                Label(store.upi(member).isEmpty ? "Add their UPI ID" : "Change their UPI ID", systemImage: "indianrupeesign.circle")
+                            }
                         }
                     } else {
                         Button {
@@ -2333,8 +2337,9 @@ private struct GroupSettingsTab: View {
     /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one.
     private func memberNote(_ member: String) -> String {
         let upi = store.upi(member)
-        if member == "me" || store.isKitty(member) || store.hasJoined(member) { return upi }
-        return upi.isEmpty ? "Not joined yet" : "Not joined yet \u{00B7} \(upi)"
+        if member == "me" || store.isKitty(member) || store.hasJoined(member, in: group.id) { return upi }
+        let waiting = store.hasApp(member) ? "Hasn\u{2019}t joined this group yet" : "Not joined yet"
+        return upi.isEmpty ? waiting : "\(waiting) \u{00B7} \(upi)"
     }
 
     /// Only people who are settled can leave, so nobody's money goes missing.

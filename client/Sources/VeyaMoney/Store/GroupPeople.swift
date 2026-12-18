@@ -3,6 +3,9 @@ import Foundation
 /// People who aren't on the app. They're added to a group by name and are full members from then on: offered on
 /// every expense, with one balance. They join later, if ever, from an invite link made for them, and their place
 /// and history become theirs. A name is never what matches someone to their place: the link is.
+///
+/// A link belongs to one group, and a personal link to one person's place in one group. Joining through it joins
+/// that group and nothing else: the same person added by name to two groups needs each group's link.
 extension AppStore {
     /// A name as it's compared: spaces tidied, case and accents ignored.
     static func nameKey(_ name: String) -> String {
@@ -22,9 +25,16 @@ extension AppStore {
         return contacts.first { !excluding.contains($0.id) && Self.nameKey($0.name) == key }
     }
 
-    /// Whether this person has joined with their own account. False for someone added by name who hasn't opened
-    /// their link yet.
-    func hasJoined(_ personID: String) -> Bool {
+    /// Whether this person has joined this group with their own account. Joining is per group: someone who joined
+    /// one group from its link is still only a name in another until they open that group's link too.
+    func hasJoined(_ personID: String, in groupID: String) -> Bool {
+        if personID == "me" { return true }
+        guard hasApp(personID) else { return false }
+        return !(notJoinedIn[groupID]?.contains(personID) ?? false)
+    }
+
+    /// Whether this person has the app at all: they've joined at least one group you're in, or were in one.
+    func hasApp(_ personID: String) -> Bool {
         personID == "me" || people[personID]?.accountID != nil
     }
 
@@ -59,11 +69,11 @@ extension AppStore {
         return parts.count == 2 && parts[0].count >= 2 && parts[1].count >= 2 && !upi.contains(" ")
     }
 
-    /// A UPI ID for someone who hasn't joined, so you can pay them. People with the app set their own.
+    /// A UPI ID for someone who isn't on the app, so you can pay them. People with the app set their own.
     @discardableResult
     func setUPI(_ text: String, for personID: String) -> Bool {
         let upi = text.trimmingCharacters(in: .whitespaces)
-        guard personID != "me", people[personID] != nil, !hasJoined(personID) else { return false }
+        guard personID != "me", people[personID] != nil, !hasApp(personID) else { return false }
         guard Self.looksLikeUPI(upi) else {
             showToast("A UPI ID looks like name@bank")
             return false
