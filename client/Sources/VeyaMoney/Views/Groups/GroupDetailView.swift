@@ -2602,11 +2602,9 @@ struct InviteQRSheet: View {
                         .font(Almanac.font(12, .semibold))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(2)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 28)
-                        .background(Capsule().fill(Theme.card))
-                        .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
                     if let ends {
                         Text("Works until \(ends.formatted(.dateTime.day().month(.abbreviated)))")
                             .font(Almanac.font(12, .semibold))
