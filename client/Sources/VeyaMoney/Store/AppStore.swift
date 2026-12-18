@@ -1371,8 +1371,19 @@ final class AppStore {
     }
 
     func addMember(_ personID: String, to groupID: String) {
+        // The server's limit, said here rather than as a refused save (GP10).
+        if let group = groups[groupID], !group.members.contains(personID), groupIsFull(groupID) {
+            showToast("\(group.name) has \(Self.maxGroupMembers) people, the most a group can have")
+            return
+        }
         updateGroup(groupID) { if !$0.members.contains(personID) { $0.members.append(personID) } }
         showToast("\(name(personID)) added to \(groups[groupID]?.name ?? "the group")")
+    }
+
+    /// Whether a group holds as many people as it can: everyone in it, plus the kitty's place when it has one.
+    func groupIsFull(_ groupID: String) -> Bool {
+        guard let group = groups[groupID] else { return false }
+        return group.members.count + (group.hasKitty ? 1 : 0) >= Self.maxGroupMembers
     }
 
     /// Takes someone out of a group. The settings screen only allows it once they're settled.

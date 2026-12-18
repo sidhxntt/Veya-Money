@@ -56,7 +56,10 @@ struct JoinGroupSheet: View {
                 .font(Almanac.font(15, .semibold))
                 .foregroundStyle(Theme.ink)
             FlowLayout(spacing: 8) {
-                ForEach(open) { member in chip(member.name, on: pick == member.id) { pick = member.id } }
+                // Two places of one name each say what tells them apart (GP11).
+                ForEach(open) { member in
+                    chip(member.hint.map { "\(member.name) \u{00B7} \($0)" } ?? member.name, on: pick == member.id) { pick = member.id }
+                }
                 chip("I\u{2019}m not on the list", on: pick == nil) { pick = nil }
             }
             .disabled(preview.alreadyMember)

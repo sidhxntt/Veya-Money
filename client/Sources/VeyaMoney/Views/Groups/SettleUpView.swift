@@ -98,6 +98,12 @@ struct SettleUpView: View {
             } else {
             Text("Pay in your UPI app. Money goes bank to bank, never through us.")
                 .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+            // Someone else changed this UPI ID lately: say who, before the money goes (GP6).
+            if let to, let change = SyncEngine.shared.contactChange(of: to, in: target.groupID) {
+                Text("\(payee) \u{00B7} UPI ID changed by \(change.by) on \(change.at.formatted(.dateTime.day().month(.abbreviated))). Check it with \(store.name(to)) if you\u{2019}re unsure.")
+                    .font(Almanac.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(UPIApp.allCases) { app in
                     Button { pay(with: app) } label: {

@@ -47,7 +47,7 @@ extension AppStore {
     /// A new person who isn't on the app. Nothing shows until they're added to a group.
     @discardableResult
     func addPerson(named name: String) -> String {
-        let clean = Self.tidyName(name)
+        let clean = Self.memberName(name) ?? ""
         let id = nextID("p")
         people[id] = Person(id: id, name: clean.isEmpty ? "Someone" : clean, initials: SyncEngine.initials(clean), upi: "")
         return id
@@ -61,12 +61,30 @@ extension AppStore {
         return id
     }
 
-    /// Whether a typed UPI ID looks like one ("name@bank"). Empty is fine: it clears it.
+    /// Whether a typed UPI ID looks like one ("name@bank"), by the same pattern the server and your profile use
+    /// (GP11). Empty is fine: it clears it.
     static func looksLikeUPI(_ text: String) -> Bool {
         let upi = text.trimmingCharacters(in: .whitespaces)
         if upi.isEmpty { return true }
-        let parts = upi.split(separator: "@", omittingEmptySubsequences: false)
-        return parts.count == 2 && parts[0].count >= 2 && parts[1].count >= 2 && !upi.contains(" ")
+        return upi.range(of: #"^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,63}$"#, options: .regularExpression) != nil
+    }
+
+    /// The most people one group holds, as the server counts them: you, everyone added, and the kitty (GP10).
+    static let maxGroupMembers = 100
+
+    /// A name as a group keeps it (GP11): spaces tidied, hidden characters gone, 60 characters at most. Nil when
+    /// nothing readable is left (no letter or number), so it's asked for again rather than sent and turned down.
+    static func memberName(_ name: String) -> String? {
+        // Line breaks become spaces first (`tidyName`), then whatever can't be seen goes.
+        let visible = String(String.UnicodeScalarView(tidyName(name).unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: return false
+            default: return true
+            }
+        }))
+        let tidy = String(tidyName(visible).prefix(60)).trimmingCharacters(in: .whitespaces)
+        guard tidy.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else { return nil }
+        return tidy
     }
 
     /// A UPI ID for someone who isn't on the app, so you can pay them. People with the app set their own.

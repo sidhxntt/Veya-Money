@@ -7,3 +7,6 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # The API's address, in one place: invite links (/invite/CODE) show its page (web/vite.config.ts writes
+  # _redirects from this). If the API moves, change it here and redeploy the site.
+  VEYA_API_ORIGIN = "https://api-production-7c7d2de7.up.railway.app"

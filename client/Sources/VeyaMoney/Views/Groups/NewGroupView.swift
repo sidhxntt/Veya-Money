@@ -35,6 +35,9 @@ struct NewGroupView: View {
 
     /// Everyone going in besides you: picked people, and those typed by name.
     private var count: Int { members.count + typed.count }
+    /// A group holds 100 people, you included (GP10).
+    private var full: Bool { count >= AppStore.maxGroupMembers - 1 }
+    private func sayFull() { store.showToast("A group can have up to \(AppStore.maxGroupMembers) people, you included") }
 
     private var missing: String? { cleanName.isEmpty ? "Name the group" : nil }
 
@@ -43,7 +46,7 @@ struct NewGroupView: View {
             VStack(alignment: .leading, spacing: 22) {
                 preview
                 section("Name & look") { detailsCard }
-                section("People", trailing: count == 0 ? "" : "\(count) picked") { peopleCard }
+                section("People", trailing: count == 0 ? "" : full ? "\(count) picked, the most" : "\(count) picked") { peopleCard }
                 section("How it works") { optionsCard }
                 splitwiseImport
             }
@@ -275,6 +278,7 @@ struct NewGroupView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             AddByNameField(taken: members, typed: typed) { name, existing in
+                guard !full else { return sayFull() }
                 withAnimation(.snappy) {
                     if let existing { members.insert(existing) } else { typed.append(name) }
                 }
@@ -314,6 +318,7 @@ struct NewGroupView: View {
     private func personChip(_ person: String) -> some View {
         let on = members.contains(person)
         return Button {
+            if !on, full { return sayFull() }
             withAnimation(.snappy) {
                 if on { members.remove(person) } else { members.insert(person) }
             }

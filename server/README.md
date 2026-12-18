@@ -110,7 +110,8 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
   - A stale `baseVersion` comes back in `conflicts` with the server's copy.
 
 **Groups**
-- `GET /v1/groups`: yours, with your net in each.
+- `GET /v1/groups`: yours, with your net in each. `addedBy: {userId, name}` on a group someone put you in without an invite (a member row naming your account) that you haven't kept yet; null otherwise.
+- `POST /v1/groups/:id/keep`: keeps such a group. Adding an expense or a settle-up yourself keeps it too.
 - `POST /v1/groups` `{id, myMemberId, name, members:[{id,name,phone?,upi?,role?,extra?}], tripMode?, simplifyDebts?, extra?, myExtra?, …}`
   - Member `role` is `member`, `guest` (someone outside your contacts, for one expense) or `kitty` (the group's shared pot). The server also sets `owner` and `deleted`.
   - `extra` on groups, members, expenses and settlements is the app's own JSON (card subtitle, which contact a member is, payment breakdowns, the kind and day of a settle-up). The server stores and returns it without reading it; up to 20 KB.
@@ -119,7 +120,10 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `POST /v1/groups/:id/members`, `PATCH`/`DELETE /v1/groups/:id/members/:memberId`, `POST /v1/groups/:id/leave`
   - Editing: people with the app edit their own row (others get 403). Anyone can change the name and `extra` of someone without the app, but only the owner can change their `upi` or `phone`, since settle-ups pay to those (403 otherwise; sending the same value is fine).
   - Removing: anyone can remove people without the app (guests, the kitty, people who haven't joined). Someone with the app is removed only by the owner, or leaves with `/leave`. The owner leaves with `/leave` too (`DELETE` on their own row is a 400).
-  - Removing a member or leaving needs their balance at ₹0.
+  - Removing a member or leaving needs their balance at ₹0. Except: someone put in without an invite who hasn't kept the group can `/leave` whatever it says they owe; with a balance, their account comes off the place, which stays with its name and balance. `/leave` takes `{block: true}` to also block whoever put them in.
+  - A member's `phone` (7 to 15 digits) and `upi` (the profile's pattern) are checked; `""` clears one. Names need a letter or a number and no line breaks.
+  - Changing someone else's `upi` or `phone` stamps the row's `contactChangedBy` (a member id) and `contactChangedAt`, shown in the app before paying. Joining as the place, or the person changing their own UPI ID, clears it.
+  - Someone put in without an invite who hasn't kept the group gets the "added you" push, and no other group pushes until they keep it.
   - Nobody else can remove the owner. When the owner leaves, the longest-standing member with the app becomes the owner.
   - People who have left can't be in new expenses or settle-ups, but old expenses with them can still be edited.
 - `GET /v1/groups/:id/expenses?before=YYYY-MM-DD`
@@ -130,7 +134,8 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `POST /v1/groups/:id/settlements` `{id, fromMember, toMember, amount, method?}`, `DELETE /v1/groups/:id/settlements/:sid`
 - `GET /v1/groups/:id/balances` → each member's net and who pays whom (simplified if the group has that on).
 - `GET /v1/groups/:id/changes?since=<cursor>`: everything that changed in the group, for offline sync.
-- `POST /v1/groups/changes` `{since: {groupId: cursor}}` → `{groups: {groupId: changes}}`: the same for several groups in one request (what the app uses). Groups you're not in are left out.
+- `POST /v1/groups/changes` `{since: {groupId: cursor}, limit?}` → `{groups: {groupId: changes}}`: the same for several groups in one request (what the app uses). Groups you're not in are left out.
+  - With `limit` (1 to 2000; both endpoints), each group's reply holds every changed member and at most `limit` expenses and settle-ups in feed order, with `more: true` when there's another page from the returned cursor. Without it, everything at once (older apps).
 - Each member's net and each group's total are stored and recomputed in the same transaction as every expense or settle-up change, so `GET /v1/groups` and simplified balances never re-add the history.
 - `GET /v1/groups/:id/activity`
 
@@ -139,12 +144,17 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
   - No body: the group's own link. Anyone holding it can join.
   - `memberId`: a personal link for one person added by name who hasn't joined. It works once, for them; a new one ends the one before.
 - `POST /v1/groups/:id/invites/reset`: ends every group link at once and returns a new one. Personal links stay.
-- `GET /v1/invites/:code`: group name and members, with who's unclaimed. The kitty and deleted accounts aren't listed. A personal link adds `for: {id, name}` ("Is this you?") and `invitedBy`.
-- `POST /v1/invites/:code/accept` `{memberId?}`: claim an existing member ("I'm Rohan") or join as someone new. A personal link always joins as its person. The row takes the account's own name, and a claimed guest becomes a member.
+- `GET /v1/groups/:id/invites/:code` → `{live, expiresAt}`: whether a link made earlier still works (not expired or reset; a personal one also not used). The app asks before sharing one again.
+- `GET /v1/invites/:code`: group name and members, with who's unclaimed. The kitty and deleted accounts aren't listed. A personal link adds `for: {id, name}` ("Is this you?") and `invitedBy`. Places that share a name each carry a `hint` ("phone ending 42", "UPI ra…@okaxis", "added 4 Mar").
+- `POST /v1/invites/:code/accept` `{memberId?}`: claim an existing member ("I'm Rohan") or join as someone new. A personal link always joins as its person. The row takes the account's own name, and a claimed guest becomes a member. Joining as someone new counts towards the 100 people a group holds.
 - `DELETE /v1/groups/deleted`: deletes for good every group you made and deleted (Recently deleted, emptied). `{removed}`.
 - `PATCH /v1/groups/:id/members/:memberId` also takes `role: "member"` (a one-off guest becomes a member). It never puts an account on a row: a place in a group is joined only from that group's own invite (its group link, or the personal link made for that place). Joining one group joins no other.
 - `POST /v1/groups/:id/members/:memberId/unclaim`: the owner undoes a join. The row goes back to "not joined yet" with its balance.
 - Opening and accepting share a limit of 30 per 15 minutes per user (`429 rate_limited`), so codes can't be guessed by trying them.
+
+**People**
+- `GET /v1/people`: everyone with the app you've been in a group with.
+- `GET /v1/people/blocked`, `PUT`/`DELETE /v1/people/:userId/block`: people you've blocked can't put you into a group (they're told what a stranger is told). Only someone you've shared a group with can be blocked.
 
 **Other**
 - `POST /v1/devices` `{token, environment: "sandbox"|"production"}`, `DELETE /v1/devices/:token`

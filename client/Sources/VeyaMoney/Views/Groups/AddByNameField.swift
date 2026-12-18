@@ -20,7 +20,8 @@ struct AddByNameField: View {
     @State private var asked = ""
     @FocusState private var focused: Bool
 
-    private var clean: String { AppStore.tidyName(name) }
+    /// The name as the group will keep it: nothing until it has a letter or a number (GP11).
+    private var clean: String { AppStore.memberName(name) ?? "" }
     private var ready: Bool { !clean.isEmpty }
 
     var body: some View {

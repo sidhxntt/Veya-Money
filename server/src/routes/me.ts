@@ -49,7 +49,7 @@ meRouter.patch('/', async (req, res) => {
   }
   if (input.upi !== undefined) {
     await prisma.$executeRaw`
-      UPDATE group_members SET upi = ${input.upi}, seq = nextval('group_seq'), updated_at = now()
+      UPDATE group_members SET upi = ${input.upi}, contact_changed_by = NULL, contact_changed_at = NULL, seq = nextval('group_seq'), updated_at = now()
       WHERE user_id = ${user.id}::uuid AND left_at IS NULL`;
   }
   res.json({ user: publicUser(user) });
