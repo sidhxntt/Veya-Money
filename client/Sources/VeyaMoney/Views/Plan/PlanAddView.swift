@@ -43,8 +43,8 @@ struct PlanAddView: View {
                 case .budget:
                     BudgetComposer()
                 case .plan:
-                    // The plan itself, and how what it saves should be invested.
-                    SegmentedPills(options: [(MoneyPlanTab.plan, "Money plan"), (MoneyPlanTab.invest, "Invest")],
+                    // The plan itself, and Grow: the next step after saving.
+                    SegmentedPills(options: [(MoneyPlanTab.plan, "Money plan"), (MoneyPlanTab.invest, "Grow")],
                                    selection: $store.moneyPlanTab, height: 42, fontSize: 15)
                     switch store.moneyPlanTab {
                     case .plan: PlanCatalogue()

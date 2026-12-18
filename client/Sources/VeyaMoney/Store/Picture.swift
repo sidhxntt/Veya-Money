@@ -97,15 +97,6 @@ enum HoldingType: String, Codable, CodingKeyRepresentable, CaseIterable, Identif
         }
     }
 
-    /// How it counts in the mix. NPS is taken as half equity, half debt (stated wherever the mix is shown).
-    var mix: [AssetClass: Int] {
-        switch self {
-        case .equityFunds, .shares: return [.equity: 100]
-        case .debtFunds, .deposits, .retirement: return [.debt: 100]
-        case .nps: return [.equity: 50, .debt: 50]
-        case .gold: return [.gold: 100]
-        }
-    }
 }
 
 /// An amount the user gave, and when. `amount` is a money key, so it syncs in paise.
@@ -135,10 +126,11 @@ struct PictureAnswers: Codable, Hashable, Sendable {
     /// By EMI id.
     var loans: [String: LoanDetail] = [:]
     var corrections: [PictureFigure: Correction] = [:]
-    /// When you'd like to stop working: the horizon for long-term money.
+    /// Asked by the Invest tab that Grow replaced. Kept so records saved then still load; nothing reads or sets them.
     var retireAge: Int? = nil
-    /// A monthly amount to invest, typed, for when there's no money plan and not enough data (U2).
     var investTyped: Correction? = nil
+    /// Term life cover, asked by Grow: 0 yes, 1 no, 2 no one depends on my income. Nil until answered.
+    var termCover: Int? = nil
 
     var isEmpty: Bool { self == PictureAnswers() }
 }
@@ -214,15 +206,6 @@ struct FinancialPicture: Sendable {
     var missing: [String] = []
 
     var loansTotal: Int { loans.reduce(0) { $0 + $1.outstanding.amount } }
-
-    /// What you hold by asset class, in rupees.
-    var heldByClass: [AssetClass: Int] {
-        var out: [AssetClass: Int] = [:]
-        for (type, holding) in holdings {
-            for (asset, percent) in type.mix { out[asset, default: 0] += holding.amount * percent / 100 }
-        }
-        return out
-    }
 }
 
 // MARK: - Working it out
@@ -470,11 +453,8 @@ extension AppStore {
         showToast("Loan details saved")
     }
 
-    func setRetireAge(_ age: Int?) { planner.picture.retireAge = age }
-
-    func setInvestTyped(_ amount: Int?) {
-        planner.picture.investTyped = amount.flatMap { $0 > 0 ? Correction(amount: $0, date: Date()) : nil }
-    }
+    /// Term life cover: 0 yes, 1 no, 2 no one depends on my income.
+    func setTermCover(_ pick: Int?) { planner.picture.termCover = pick }
 }
 
 // MARK: - The money plan, built on the picture

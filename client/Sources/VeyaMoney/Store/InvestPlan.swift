@@ -1,167 +1,110 @@
 import SwiftUI
 
-// MARK: - Asset classes
+// Grow: the next step after saving, built from what you really spend, keep and plan for. General guidance by time
+// and by type of money only. Nothing here scores risk, splits money across kinds of asset, projects growth, steers
+// new money, names a product or considers tax (`HANDOFF-GROW.md`).
 
-/// Where invested money goes, by kind of asset only (never a named fund or stock).
-enum AssetClass: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case equity, debt, gold, cash, loans
+// MARK: - How a goal's money should be kept
 
-    var id: String { rawValue }
+/// How a goal's money should be kept, by when it's needed. By time alone: no percentages, no products.
+enum GrowBand: Int, CaseIterable, Hashable, Sendable {
+    case safe, mixed, growth
 
-    var name: String {
+    /// Whole months away at which a goal stops being "safe": three years.
+    static let mixedFromMonths = 36
+    /// Whole months away at which a goal has "room to grow": seven years.
+    static let growthFromMonths = 84
+
+    init(monthsAway: Int) {
+        self = monthsAway < Self.mixedFromMonths ? .safe : monthsAway < Self.growthFromMonths ? .mixed : .growth
+    }
+
+    var label: String {
         switch self {
-        case .equity: return "Equity"
-        case .debt: return "Debt"
-        case .gold: return "Gold"
-        case .cash: return "Cash"
-        case .loans: return "Paying off loans"
+        case .safe: return "Keep it safe"
+        case .mixed: return "Part safe, part growth"
+        case .growth: return "Room to grow"
         }
     }
 
     var note: String {
         switch self {
-        case .equity: return "Shares, for growth over 5+ years. Expect ups and downs on the way."
-        case .debt: return "Fixed income. Steadier, with lower returns than equity."
-        case .gold: return "A small hedge that often holds up when markets fall."
-        case .cash: return "Kept safe and ready, for money you may need within a year."
-        case .loans: return "Clearing costly debt. A sure return no investment can promise."
+        case .safe: return "You'll need this within three years, so it should stay safe and easy to reach."
+        case .mixed: return "A few years away. A mix works, moving to safe as the date gets close."
+        case .growth: return "Long-term money has time to grow. Growth rises and falls along the way."
         }
     }
 
     var symbol: String {
         switch self {
-        case .equity: return "chart.line.uptrend.xyaxis"
-        case .debt: return "building.columns.fill"
-        case .gold: return "rhombus.fill"
-        case .cash: return "banknote.fill"
-        case .loans: return "flag.checkered"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .equity: return ChartTone.blue
-        case .debt: return ChartTone.teal
-        case .gold: return ChartTone.orange
-        case .cash: return ChartTone.plum
-        case .loans: return ChartTone.pink
+        case .safe: return "lock.fill"
+        case .mixed: return "circle.lefthalf.filled"
+        case .growth: return "leaf.fill"
         }
     }
 }
 
-// MARK: - Risk profile
+/// How even what you keep has been, month to month.
+enum GrowSteadiness: Int, Hashable, Sendable {
+    case steady, varies, uneven
 
-/// How much ups and downs your long-term money should take: what you can afford (age, income,
-/// dependents, EMIs, time) blended with what you're comfortable with (your answers).
-enum RiskProfile: Int, CaseIterable, Comparable, Hashable, Sendable {
-    case conservative, cautious, balanced, growth, aggressive
-
-    static func < (a: RiskProfile, b: RiskProfile) -> Bool { a.rawValue < b.rawValue }
-
-    var name: String {
+    var label: String {
         switch self {
-        case .conservative: return "Conservative"
-        case .cautious: return "Cautious"
-        case .balanced: return "Balanced"
-        case .growth: return "Growth"
-        case .aggressive: return "Aggressive"
+        case .steady: return "Steady"
+        case .varies: return "Varies"
+        case .uneven: return "Uneven"
         }
     }
-
-    var blurb: String {
-        switch self {
-        case .conservative: return "Keeping what you have matters most. Slow, steady growth."
-        case .cautious: return "Mostly steady, with some room to grow."
-        case .balanced: return "Growth and safety in roughly equal measure."
-        case .growth: return "Mostly growth. You can sit through a bad year."
-        case .aggressive: return "As much growth as possible, for the long haul."
-        }
-    }
-
-    /// The long-term mix, in percent: equity, debt, gold.
-    var mix: [AssetClass: Int] {
-        switch self {
-        case .conservative: return [.equity: 30, .debt: 60, .gold: 10]
-        case .cautious: return [.equity: 45, .debt: 45, .gold: 10]
-        case .balanced: return [.equity: 60, .debt: 30, .gold: 10]
-        case .growth: return [.equity: 75, .debt: 15, .gold: 10]
-        case .aggressive: return [.equity: 85, .debt: 10, .gold: 5]
-        }
-    }
-
-    /// Most equity in money for goals 3 to 5 years away.
-    var midTermEquity: Int { [20, 30, 35, 40, 45][rawValue] }
 }
 
 // MARK: - Questions
 
-/// One option of a question, with what it feeds into the plan.
+/// One option of a question.
 struct InvestOption: Hashable, Sendable {
     var label: String
     var detail: String? = nil
 }
 
-/// What the Invest tab asks, once. Age and income come from your profile and money plan.
+/// The questions kept with your account. Grow asks only `asked`, and only where your data can't tell. The others were
+/// asked by the Invest tab it replaced: their cases stay so answers saved then still load, and nothing reads them.
 enum InvestQuestion: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
     case income, dependents, cushion, costlyDebt, health, experience, drop, priority, horizon
 
     var id: String { rawValue }
 
+    /// The ones Grow may ask. Term cover is asked too, and kept with the picture (`PictureAnswers.termCover`).
+    static let asked: [InvestQuestion] = [.cushion, .costlyDebt, .health]
+
     var title: String {
         switch self {
-        case .income: return "How steady is your income?"
-        case .dependents: return "Who depends on your income?"
         case .cushion: return "If your income stopped today, how long could your savings cover your costs?"
         case .costlyDebt: return "Do you carry any costly debt?"
         case .health: return "Do you have health insurance?"
-        case .experience: return "Have you invested before?"
-        case .drop: return "Your investments fall 20% in a month. What do you do?"
-        case .priority: return "What matters more to you?"
-        case .horizon: return "When might you need your long-term money?"
+        case .income, .dependents, .experience, .drop, .priority, .horizon: return ""
         }
     }
 
     var hint: String {
         switch self {
-        case .income: return "Steadier income means you can take more ups and downs."
-        case .dependents: return "Partner, kids or parents you support."
-        case .cushion: return "Count savings you can get to within a few days, not investments."
+        case .cushion: return "Count savings you can get to within a few days."
         case .costlyDebt: return "Credit card bills you don't clear in full, personal loans, buy now pay later."
         case .health: return "One hospital stay without cover can undo years of saving."
-        case .experience: return "No wrong answers. This sets how gently we start."
-        case .drop: return "Markets do this every few years. Be honest, not brave."
-        case .priority: return "Growth and safety pull in opposite directions."
-        case .horizon: return "Only for money with no goal: goals carry their own dates."
+        case .income, .dependents, .experience, .drop, .priority, .horizon: return ""
         }
     }
 
     var symbol: String {
         switch self {
-        case .income: return "briefcase.fill"
-        case .dependents: return "person.2.fill"
         case .cushion: return "umbrella.fill"
         case .costlyDebt: return "creditcard.fill"
         case .health: return "cross.case.fill"
-        case .experience: return "graduationcap.fill"
-        case .drop: return "arrow.down.right"
-        case .priority: return "scalemass.fill"
-        case .horizon: return "hourglass"
+        case .income, .dependents, .experience, .drop, .priority, .horizon: return "questionmark"
         }
     }
 
+    /// The choices, in the order their index is saved. Retired questions have none.
     var options: [InvestOption] {
         switch self {
-        case .income: return [
-            InvestOption(label: "Fixed salary, very secure", detail: "Government, PSU or similar"),
-            InvestOption(label: "Salary from a private job"),
-            InvestOption(label: "Business or freelance, it varies"),
-            InvestOption(label: "Irregular right now"),
-        ]
-        case .dependents: return [
-            InvestOption(label: "Just me"),
-            InvestOption(label: "1 or 2 people"),
-            InvestOption(label: "3 or more"),
-        ]
         case .cushion: return [
             InvestOption(label: "Less than a month"),
             InvestOption(label: "1 to 3 months"),
@@ -179,31 +122,21 @@ enum InvestQuestion: String, Codable, CodingKeyRepresentable, CaseIterable, Iden
             InvestOption(label: "Both"),
             InvestOption(label: "No"),
         ]
-        case .experience: return [
-            InvestOption(label: "Never"),
-            InvestOption(label: "Only fixed deposits or PPF"),
-            InvestOption(label: "Mutual funds"),
-            InvestOption(label: "Mutual funds and shares"),
-        ]
-        case .drop: return [
-            InvestOption(label: "Sell everything", detail: "I can't watch it fall"),
-            InvestOption(label: "Sell some"),
-            InvestOption(label: "Wait it out"),
-            InvestOption(label: "Invest more", detail: "Things are on sale"),
-        ]
-        case .priority: return [
-            InvestOption(label: "Not losing money"),
-            InvestOption(label: "A bit of both"),
-            InvestOption(label: "Growing it as much as possible"),
-        ]
-        case .horizon: return [
-            InvestOption(label: "Within 3 years"),
-            InvestOption(label: "3 to 7 years"),
-            InvestOption(label: "7 to 15 years"),
-            InvestOption(label: "More than 15 years"),
-        ]
+        case .income, .dependents, .experience, .drop, .priority, .horizon: return []
         }
     }
+}
+
+/// Term life cover, asked alongside. Its pick is kept with the picture (`PictureAnswers.termCover`).
+enum TermCover {
+    static let title = "Do you have term life cover?"
+    static let hint = "It pays the people who depend on your income if you're no longer there."
+    static let symbol = "person.2.fill"
+    static let options: [InvestOption] = [
+        InvestOption(label: "Yes"),
+        InvestOption(label: "No"),
+        InvestOption(label: "No one depends on my income"),
+    ]
 }
 
 /// Your answers, as the picked option's index for each question.
@@ -214,68 +147,92 @@ struct InvestAnswers: Codable, Hashable, Sendable {
     /// The EMIs there were then, to ask again when a new one appears.
     var emisThen: [String]? = nil
 
-    var isComplete: Bool { InvestQuestion.allCases.allSatisfy { picks[$0] != nil } }
-
     func pick(_ question: InvestQuestion) -> Int { picks[question] ?? 0 }
 }
 
-// MARK: - The plan
+// MARK: - What the Grow screen shows
 
-/// One use of this month's money: a goal, the emergency fund, long-term wealth.
-struct InvestSlice: Identifiable, Hashable, Sendable {
-    let id: String
+/// One of the three basics: in place, open, or waiting for an answer.
+struct GrowBasic: Identifiable, Hashable, Sendable {
+    enum Kind: String, Hashable, Sendable { case cushion, costlyDebt, cover }
+    /// What its button does.
+    enum Action: Hashable, Sendable { case none, answer, startEmergencyFund, openGoals, openPicture }
+
+    let kind: Kind
     var title: String
     var detail: String
-    var symbol: String
-    var amount: Int
-    /// Percent of this slice in each asset class.
-    var mix: [AssetClass: Int]
+    /// True: in place. False: the next thing to sort out. Nil: needs an answer first.
+    var inPlace: Bool?
+    var action: Action
+    /// It rests on the person's own answer, not on balances or loans the app knows: shown as "You said".
+    var said = false
+
+    var id: String { kind.rawValue }
 }
 
-/// Something to sort out before (or while) investing.
-struct InvestCheck: Identifiable, Hashable, Sendable {
+/// A dated goal on the Grow screen: how its money should be kept, and whether it's on track.
+struct GrowGoal: Identifiable, Hashable, Sendable {
     let id: String
-    var title: String
-    var detail: String
-    var done: Bool
+    var name: String
+    var date: Date
+    /// Whole months from this month to the goal's month.
+    var monthsAway: Int
+    var band: GrowBand
+    /// What the date asks for each month (the goal screen's figure).
+    var perMonth: Int
+    /// Still to add this month to stay on track. 0: on track.
+    var behindBy: Int
+    /// People in on a group goal (1: your own). With more than one, `perMonth` is the whole group's.
+    var people: Int = 1
+    var shared: Bool { people > 1 }
+    /// Your part of `perMonth`.
+    var yourShare: Int { perMonth / max(1, people) }
 }
 
-/// Something that moved your mix, and which way.
-struct InvestFactor: Identifiable, Hashable, Sendable {
-    enum Push: Hashable, Sendable { case growth, safety, neutral }
-    let id: String
+/// What was kept in one earlier month: money in minus spending.
+struct GrowMonth: Identifiable, Hashable, Sendable {
+    let monthsAgo: Int
     var label: String
-    var push: Push
+    var kept: Int
+
+    var id: Int { monthsAgo }
 }
 
-struct InvestPlan: Sendable {
-    /// What there is to invest each month: what you really keep, else the plan's savings, else an amount you set.
-    var monthly: Int
-    var source: String
-    var profile: RiskProfile
-    var longTermMix: [AssetClass: Int]
-    var slices: [InvestSlice]
-    /// Rupees per asset class, biggest first; adds up to `monthly`.
-    var byClass: [(asset: AssetClass, amount: Int)]
-    /// How much more a month your dated goals need than is left for them.
-    var shortfall: Int
-    /// Goals without a date, so they can't be placed yet.
+struct GrowPlan: Sendable {
+    var basics: [GrowBasic]
+    /// What's really kept each month, on average. Nil until an earlier month is logged.
+    var kept: Int?
+    /// Months that average is taken over.
+    var keptMonths: Int
+    /// Each of the last full months, oldest first.
+    var keptByMonth: [GrowMonth]
+    /// Nil with fewer than three months.
+    var steadiness: GrowSteadiness?
+    /// What the money plan's savings buckets aim for. Nil without a plan.
+    var planAims: Int?
+    var goals: [GrowGoal]
+    /// Goals without a date: they can't be placed yet.
     var undated: [String]
-    var checks: [InvestCheck]
-    var factors: [InvestFactor]
+    /// What your dated goals ask of you each month, in all (your share of a group goal).
+    var goalsNeed: Int
+    /// Six months of costs.
     var emergencyTarget: Int
-    var emergencyHave: Int
-    /// What you already invest each month, as seen in SMS or as you said. Nil when nothing's seen.
-    var invested: Int? = nil
-    /// What you hold, by asset class (from the financial picture).
-    var held: [AssetClass: Int] = [:]
-    /// New long-term money is pointed at what your holdings are short of.
-    var steered = false
+    /// What's set aside: the emergency goal or your balances. Nil when neither is known.
+    var emergencyHave: Int?
+    /// What you said you hold, by type. Shown as it was given: nothing is worked out from it.
+    var holdings: [HoldingType: Holding]
 
-    func percent(_ asset: AssetClass) -> Int {
-        guard monthly > 0 else { return 0 }
-        return Int((Double(byClass.first { $0.asset == asset }?.amount ?? 0) * 100 / Double(monthly)).rounded())
+    /// The first basic that isn't in place, if any: the headline of the screen.
+    var openBasic: GrowBasic? { basics.first { $0.inPlace != true } }
+
+    /// How much more a month the goals ask for than is kept. 0 when what's kept isn't known.
+    var shortfall: Int {
+        guard let kept else { return 0 }
+        return max(0, goalsNeed - max(0, kept))
     }
+
+    /// Whether any goal is far enough away to have room to grow.
+    var hasLongGoal: Bool { goals.contains { $0.band == .growth } }
 }
 
 extension AppStore {
@@ -287,35 +244,6 @@ extension AppStore {
         answers.emisThen = planner.emis.map(\.id)
         planner.invest = answers
     }
-
-    /// Savings buckets of the money plan, split into money free to invest and money the plan already
-    /// spoken for (a debt-payoff extra, a freelancer's buffer, sinking funds).
-    private var planSavings: (free: Int, reserved: [InvestSlice]) {
-        guard let plan else { return (0, []) }
-        var free = 0
-        var reserved: [InvestSlice] = []
-        for bucket in plan.buckets where bucket.isSavings {
-            let amount = target(bucket)
-            guard amount > 0 else { continue }
-            switch (planner.style, bucket.id) {
-            case (.debtPayoff, "debt"):
-                reserved.append(InvestSlice(id: "plan-debt", title: "Extra loan payoff", detail: "Your plan's \(bucket.name) bucket, on top of your EMIs",
-                                            symbol: "flag.checkered", amount: amount, mix: [.loans: 100]))
-            case (.unevenIncome, "buffer"):
-                reserved.append(InvestSlice(id: "plan-buffer", title: "Income buffer", detail: "Kept ready for a lean month",
-                                            symbol: "waveform.path.ecg", amount: amount, mix: [.cash: 100]))
-            case (.sinkingFunds, "funds"):
-                reserved.append(InvestSlice(id: "plan-funds", title: "Yearly costs", detail: "Your sinking funds, due within a year",
-                                            symbol: "drop.fill", amount: amount, mix: [.cash: 100]))
-            default:
-                free += amount
-            }
-        }
-        return (free, reserved)
-    }
-
-    /// The emergency-fund goal, if you have one.
-    private var emergencyGoal: Goal? { emergencyFund }
 
     // MARK: Answers the picture gives
 
@@ -331,7 +259,7 @@ extension AppStore {
     /// Nil when the data can't tell (then it's asked).
     var costlyDebtPick: Int? {
         let p = picture
-        let costlyLoans = p.loans.filter { ($0.rate ?? 0) >= 15 }
+        let costlyLoans = p.loans.filter { ($0.rate ?? 0) >= GrowMath.costlyRate }
         let carried = p.cardCarried ? (p.cardDebt?.amount ?? 0) : 0
         let costly = carried + costlyLoans.reduce(0) { $0 + $1.outstanding.amount }
         if costly > 0 {
@@ -344,246 +272,178 @@ extension AppStore {
         return cardsKnown && ratesKnown && !accountDigits.list.isEmpty ? 0 : nil
     }
 
-    /// The Invest answers the picture fills in, for you to confirm.
+    /// The answers the picture fills in, for you to confirm.
     var pictureInvestPicks: [InvestQuestion: Int] {
         var out: [InvestQuestion: Int] = [:]
-        let p = picture
-        if let steadiness = p.steadiness { out[.income] = [1, 2, 3][steadiness.rawValue] }
         if let cushion = cushionPick { out[.cushion] = cushion }
         if let debt = costlyDebtPick { out[.costlyDebt] = debt }
-        if p.investingKinds.contains("market") { out[.experience] = 2 } else if p.investingKinds.contains("deposit") { out[.experience] = 1 }
         return out
     }
 
-    /// The horizon for long-term money: from when you'd like to stop working, else your answer.
-    func investHorizon(_ answers: InvestAnswers) -> Int {
-        guard let retire = planner.picture.retireAge, let age else { return answers.pick(.horizon) }
-        let years = retire - age
-        return years < 3 ? 0 : years < 7 ? 1 : years < 15 ? 2 : 3
+    // MARK: What you keep
+
+    /// What was kept in each of the last six earlier months that had money come in, oldest first: money in minus
+    /// spending, with rows waiting in review counted as spent.
+    var keptByMonth: [GrowMonth] {
+        let months: [Int] = pastLoggedMonths.filter { $0 <= 6 }.sorted(by: >)
+        return months.compactMap { ago -> GrowMonth? in
+            let income = moneyIn(monthsAgo: ago)
+            guard income > 0 else { return nil }
+            let waiting = txns.filter { $0.monthsAgo == ago && isWaitingSpend($0) }.reduce(0) { $0 + $1.total }
+            return GrowMonth(monthsAgo: ago, label: shortMonthName(ago: ago), kept: income - monthTotal(ago: ago) - waiting)
+        }
     }
 
-    /// What this month's money is: what's really kept after spending (U3), else the plan's savings, else an
-    /// amount you typed (U2). Nil when there's nothing to go on.
-    var investAmount: (monthly: Int, source: String)? {
-        let p = picture
-        if let kept = p.saving {
-            let months = p.spendMonths
-            return (max(0, kept.amount), kept.corrected ? "What you said you keep each month"
-                        : "What you really kept each month, on average over the last \(months) month\(months == 1 ? "" : "s")")
-        }
-        if let plan {
-            let savingBuckets = plan.buckets.filter(\.isSavings)
-            let amount = savingBuckets.reduce(0) { $0 + target($1) }
-            if amount > 0 {
-                return (amount, savingBuckets.count == 1 ? "Your \(plan.name) plan's \(savingBuckets[0].name) bucket"
-                            : "Your \(plan.name) plan's \(savingBuckets.map(\.name).joined(separator: " and ")) buckets")
+    // MARK: The basics
+
+    private func cushionBasic(covered: Double?, have: Int?, said: Int?, cushionTarget: Int) -> GrowBasic {
+        guard let covered else {
+            // Money is set aside, but a month's costs aren't known yet, so it can't be counted in months.
+            if let have, have > 0 {
+                return GrowBasic(kind: .cushion, title: "\(inr(have)) set aside",
+                                 detail: "Once a month of spending is logged, or you pick a money plan, this shows how many months of costs it covers.",
+                                 inPlace: nil, action: .none)
             }
+            return GrowBasic(kind: .cushion, title: "How many months of costs do you have set aside?",
+                             detail: "About six months of costs, kept safe and easy to reach, is the first basic.",
+                             inPlace: nil, action: .answer)
         }
-        if let typed = planner.picture.investTyped { return (typed.amount, "The amount you set") }
-        return nil
+        let saidText = ["less than a month", "one to three months", "three to six months", "more than six months"][min(3, max(0, said ?? 0))]
+        let covers: String = have.map { "\(inr($0)) set aside covers \(GrowMath.monthsText(covered)) of your costs." }
+            ?? "You said your savings cover \(saidText) of your costs."
+        if covered >= Double(GrowMath.cushionMonths) {
+            return GrowBasic(kind: .cushion, title: "About six months of costs set aside", detail: covers, inPlace: true, action: .none,
+                             said: have == nil)
+        }
+        let goal: String = cushionTarget > 0 ? " Six months is \(inr(cushionTarget))." : ""
+        return GrowBasic(kind: .cushion, title: "Set aside six months of costs first", detail: covers + goal, inPlace: false,
+                         action: emergencyFund == nil && cushionTarget > 0 ? .startEmergencyFund : .openGoals, said: have == nil)
     }
 
-    /// A long-term mix for new money that moves what you already hold towards `target`: new money goes to
-    /// whatever is short. Nil when nothing is held.
-    func steeredMix(_ target: [AssetClass: Int], adding amount: Int) -> [AssetClass: Int]? {
-        let held = picture.heldByClass.filter { [.equity, .debt, .gold].contains($0.key) }
-        let heldTotal = held.values.reduce(0, +)
-        guard heldTotal > 0, amount > 0 else { return nil }
-        let whole = Double(heldTotal + amount)
-        var short: [AssetClass: Double] = [:]
-        for (asset, percent) in target {
-            let gap: Double = whole * Double(percent) / 100 - Double(held[asset] ?? 0)
-            if gap > 0 { short[asset] = gap }
+    private func costlyBasic(_ p: FinancialPicture, answer: Int?) -> GrowBasic {
+        let rate = Int(GrowMath.costlyRate)
+        let costlyLoans = p.loans.filter { ($0.rate ?? 0) >= GrowMath.costlyRate }
+        if p.cardCarried || !costlyLoans.isEmpty {
+            var parts: [String] = []
+            if p.cardCarried {
+                let carried = p.cardDebt?.amount ?? 0
+                parts.append(carried > 0 ? "Card dues of \(inr(carried)) are being carried and charged interest."
+                             : "Card dues are being carried and charged interest.")
+            }
+            if !costlyLoans.isEmpty {
+                let left = costlyLoans.reduce(0) { $0 + $1.outstanding.amount }
+                parts.append(costlyLoans.count == 1 ? "\(costlyLoans[0].name) charges \(rate)% a year or more, with \(inr(left)) left to pay."
+                             : "\(costlyLoans.count) loans charge \(rate)% a year or more, with \(inr(left)) left to pay.")
+            }
+            parts.append("Clearing costly interest comes before growing money.")
+            return GrowBasic(kind: .costlyDebt, title: "Clear costly interest first", detail: parts.joined(separator: " "),
+                             inPlace: false, action: .openPicture)
         }
-        let totalShort = short.values.reduce(0, +)
-        guard totalShort > 0 else { return target }
-        // Whole percents that add up to 100, biggest gap first.
-        var mix: [AssetClass: Int] = short.mapValues { Int($0 * 100 / totalShort) }
-        let biggest = short.max { $0.value < $1.value }!.key
-        mix[biggest, default: 0] += 100 - mix.values.reduce(0, +)
-        return mix.filter { $0.value > 0 }
+        if costlyDebtPick == 0 {
+            return GrowBasic(kind: .costlyDebt, title: "No costly interest",
+                             detail: "No card dues are carried, and no loan charges \(rate)% a year or more.", inPlace: true, action: .none)
+        }
+        guard let answer else {
+            return GrowBasic(kind: .costlyDebt, title: "Is a card or loan charging you costly interest?",
+                             detail: "Card bills you don't clear in full, personal loans and pay-later dues usually cost the most.",
+                             inPlace: nil, action: .answer)
+        }
+        if answer == 0 {
+            return GrowBasic(kind: .costlyDebt, title: "No costly interest", detail: "You said you carry no costly debt.",
+                             inPlace: true, action: .none, said: true)
+        }
+        return GrowBasic(kind: .costlyDebt, title: "Clear costly interest first",
+                         detail: "You said you carry costly debt. Clearing it comes before growing money. Add each loan's rate to your financial picture to see it here.",
+                         inPlace: false, action: .openPicture, said: true)
     }
 
-    /// The monthly split of what you keep into asset classes, tailored to you. Nil until the questions are answered
-    /// and there's an amount to split.
-    var investPlan: InvestPlan? {
-        // Age is asked, never assumed (`InvestView` asks for it when it's been cleared, U8).
-        guard let answers = planner.invest, answers.isComplete, let amount = investAmount, let years = age else { return nil }
+    private func coverBasic(health: Int?, term: Int?, premiumsSeen: Bool) -> GrowBasic {
+        guard let health, let term else {
+            return GrowBasic(kind: .cover, title: "Do you have health and term cover?",
+                             detail: premiumsSeen ? "Insurance premiums show up in your SMS. Say what they cover."
+                                 : "Two quick questions. Cover keeps one bad month from undoing years of saving.",
+                             inPlace: nil, action: .answer)
+        }
+        let noHealth = health == 3
+        let noTerm = term == 1
+        if !noHealth && !noTerm {
+            var detail: String = term == 0 ? "You have health cover and term cover." : "You have health cover, and no one depends on your income."
+            if health == 0 { detail += " Cover through work ends when the job does." }
+            return GrowBasic(kind: .cover, title: "Cover in place", detail: detail, inPlace: true, action: .none, said: true)
+        }
+        var parts: [String] = []
+        if noHealth { parts.append("There's no health cover yet. One hospital stay without it can undo years of saving.") }
+        if noTerm { parts.append("People depend on your income, and there's no term cover yet.") }
+        let title: String = noHealth && noTerm ? "Health and term cover are missing" : noHealth ? "Health cover is missing" : "Term cover is missing"
+        return GrowBasic(kind: .cover, title: title, detail: parts.joined(separator: " "), inPlace: false, action: .answer, said: true)
+    }
+
+    // MARK: The whole screen
+
+    /// Everything the Grow screen shows. It always has something to show: with no answers, no age, no money plan and
+    /// no holdings, the basics ask and the rest says what's missing.
+    var growPlan: GrowPlan {
         let p = picture
-        let monthly = amount.monthly
-        let source = amount.source
+        let answers = planner.invest
 
-        // Reserved slices of a plan (a debt-payoff extra, a buffer, sinking funds), shrunk to fit what's really kept.
-        var reserved: [InvestSlice] = plan == nil ? [] : planSavings.reserved
-        let reservedTotal = reserved.reduce(0) { $0 + $1.amount }
-        if reservedTotal > monthly {
-            for index in reserved.indices { reserved[index].amount = reserved[index].amount * monthly / max(1, reservedTotal) }
-        }
-        let free = monthly - reserved.reduce(0) { $0 + $1.amount }
+        // --- The basics. Six months of costs: the emergency goal or your balances, else your answer.
+        let needs: Int = p.monthlyNeeds > 0 ? p.monthlyNeeds : monthlyNeeds
+        let cushionTarget: Int = needs * GrowMath.cushionMonths
+        let goalSaved: Int? = emergencyFund?.saved
+        let cash: Int? = p.cash.map { max(0, $0.amount) }
+        let have: Int? = goalSaved == nil && cash == nil ? nil : max(goalSaved ?? 0, cash ?? 0)
+        let said: Int? = answers?.picks[.cushion]
+        var fromData: Double? = nil
+        if let have, needs > 0 { fromData = Double(have) / Double(needs) }
+        // Your own answer counts where balances can't tell: the emergency goal may not hold all of it.
+        var fromSaid: Double? = nil
+        if let said, cash == nil || fromData == nil { fromSaid = [0.5, 2, 4.5, 8][min(3, max(0, said))] }
+        let saidWins: Bool = fromSaid != nil && (fromData == nil || (fromSaid ?? 0) > (fromData ?? 0))
+        let covered: Double? = saidWins ? fromSaid : fromData
+        let basics: [GrowBasic] = [
+            cushionBasic(covered: covered, have: saidWins ? nil : have, said: said, cushionTarget: cushionTarget),
+            costlyBasic(p, answer: answers?.picks[.costlyDebt]),
+            coverBasic(health: answers?.picks[.health], term: planner.picture.termCover, premiumsSeen: p.premiumsSeen),
+        ]
 
-        // --- Risk profile: what you can afford, blended with what you're comfortable with.
-        let stability = answers.pick(.income)        // 0 steadiest … 3 irregular
-        let dependents = answers.pick(.dependents)   // 0 none … 2 many
-        let horizon = investHorizon(answers)         // 0 short … 3 long
-        let drop = answers.pick(.drop)               // 0 sell all … 3 buy more
-        let experience = answers.pick(.experience)   // 0 never … 3 shares
-        let priority = answers.pick(.priority)       // 0 safety … 2 growth
-        let income = pictureIncome
-        let emiTotal = planner.emis.filter { $0.monthsLeft > 0 }.reduce(0) { $0 + $1.amount }
-        let emiShare = income > 0 ? emiTotal * 100 / income : 0
+        // --- What you keep.
+        let series = keptByMonth
+        let aims: Int? = plan.map { plan in plan.buckets.filter(\.isSavings).reduce(0) { $0 + self.target($1) } }
 
-        let ageScore = years <= 30 ? 3 : years <= 40 ? 2 : years <= 50 ? 1 : 0
-        let capacity = Double((3 - stability) + (2 - dependents) + horizon + ageScore + (emiShare < 20 ? 1 : 0)) / 12
-        let tolerance = Double(experience + drop * 2 + priority) / 11
-        let score = (2 * min(capacity, tolerance) + max(capacity, tolerance)) / 3
-        var profile: RiskProfile = score < 0.3 ? .conservative : score < 0.45 ? .cautious : score < 0.62 ? .balanced : score < 0.8 ? .growth : .aggressive
-        if horizon == 0 || drop == 0 { profile = min(profile, .cautious) }
-        if horizon == 1 { profile = min(profile, .balanced) }
-
-        // Equity no higher than about 110 minus your age.
-        var longTerm = profile.mix
-        let equityCap = min(85, max(25, 110 - years))
-        if let equity = longTerm[.equity], equity > equityCap {
-            longTerm[.equity] = equityCap
-            longTerm[.debt, default: 0] += equity - equityCap
-        }
-
-        // --- Where this month's money goes, in order.
-        var slices = reserved.filter { $0.amount > 0 }
-        var left = free
-
-        // 1. Costly debt first: nothing beats a guaranteed 30%+ saved. Known from card dues and loan rates (U10).
-        let debtShare = [0, 25, 50][min(2, costlyDebtPick ?? answers.pick(.costlyDebt))]
-        if debtShare > 0 && left > 0 {
-            let amount = left * debtShare / 100
-            slices.append(InvestSlice(id: "costly-debt", title: "Clear costly loans",
-                                      detail: "Card dues and personal loans often cost 30%+ a year. Paying them off beats any investment.",
-                                      symbol: "creditcard.fill", amount: amount, mix: [.loans: 100]))
-            left -= amount
-        }
-
-        // 2. Emergency fund: months of real needs, more if income is shaky or people rely on you. What you have is
-        // the emergency goal, or your balances when they're known (U9), else your answer.
-        let needs = p.monthlyNeeds > 0 ? p.monthlyNeeds : max(monthlyNeeds, income / 2)
-        let months = [6, 6, 9, 12][min(3, stability)] + [0, 2, 3][min(2, dependents)]
-        let target = needs * months
-        let cushion = [0.5, 2, 4.5, 8][min(3, answers.pick(.cushion))]
-        let cash = p.cash.map { max(0, $0.amount) } ?? Int(Double(needs) * cushion)
-        let have = max(emergencyGoal?.saved ?? 0, cash)
-        let gap = max(0, target - have)
-        if gap > 0 && left > 0 {
-            // The thinner the cushion, the bigger its share, but investing still starts alongside it.
-            let coveredMonths = needs > 0 ? Double(have) / Double(needs) : 0
-            let share = coveredMonths < 1 ? 60 : coveredMonths < 3 ? 40 : 20
-            let amount = min(left * share / 100, gap)
-            let full = amount > 0 ? Int((Double(gap) / Double(amount)).rounded(.up)) : 0
-            slices.append(InvestSlice(id: "emergency", title: "Emergency fund",
-                                      detail: "\(inr(have)) of \(inr(target)) (\(months) months of needs) · full in " + (full > 24 ? "about \(full / 12) years" : "about \(full) month\(full == 1 ? "" : "s")"),
-                                      symbol: "umbrella.fill", amount: amount, mix: [.cash: 100]))
-            left -= amount
-        }
-
-        // 3. Goals with a date, by how soon they're due or in your own order (`rankedGoals`).
-        var shortfall = 0
+        // --- Goals, by when the money is needed. Nothing is split between them.
+        var growGoals: [GrowGoal] = []
         var undated: [String] = []
-        let emergencyID = emergencyGoal?.id
-        for goal in rankedGoals where goal.progress < 1 && goal.id != emergencyID {
+        var goalsNeed = 0
+        let emergencyID = emergencyFund?.id
+        for goal in rankedGoals where goal.saved < goal.target && goal.id != emergencyID {
             guard let schedule = goalSchedule(goal) else { undated.append(goal.name); continue }
             var people = 1
             if let groupID = goal.groupID {
                 people = goal.members.isEmpty ? (groups[groupID]?.members.count ?? 1) : goal.members.count
             }
-            let need = schedule.perMonth / max(1, people)
-            let amount = min(need, left)
-            shortfall += need - amount
-            guard amount > 0 else { continue }
-            let mix: [AssetClass: Int]
-            let when: String
-            switch schedule.months {
-            case ...12:
-                mix = [.cash: 100]
-                when = "Due within a year, so kept safe"
-            case 13...36:
-                mix = [.debt: 100]
-                when = "1 to 3 years away: steady fixed income"
-            case 37...60:
-                let equity = min(longTerm[.equity] ?? 0, profile.midTermEquity)
-                mix = [.equity: equity, .debt: 100 - equity]
-                when = "3 to 5 years away: mostly steady, some growth"
-            default:
-                mix = longTerm
-                when = "5+ years away: your long-term mix"
-            }
-            slices.append(InvestSlice(id: "goal-\(goal.id)", title: goal.name,
-                                      detail: "By \(Planner.monthYear(schedule.date)) · \(when)" + (people > 1 ? " · your share" : ""),
-                                      symbol: "target", amount: amount, mix: mix))
-            left -= amount
+            goalsNeed += schedule.perMonth / max(1, people)
+            let away = max(0, schedule.months - 1)
+            growGoals.append(GrowGoal(id: goal.id, name: goal.name, date: schedule.date, monthsAway: away,
+                                      band: GrowBand(monthsAway: away), perMonth: schedule.perMonth,
+                                      behindBy: max(0, schedule.perMonth - schedule.thisMonth), people: max(1, people)))
         }
 
-        // 4. Everything else grows for the long term, pointed at whatever your holdings are short of.
-        let steered = steeredMix(longTerm, adding: left)
-        if left > 0 {
-            slices.append(InvestSlice(id: "long-term", title: "Long-term wealth",
-                                      detail: steered == nil ? "Retirement and goals 5+ years out · your \(profile.name.lowercased()) mix"
-                                          : "Retirement and goals 5+ years out · towards what your holdings are short of",
-                                      symbol: "leaf.fill", amount: left, mix: steered ?? longTerm))
-        }
+        return GrowPlan(basics: basics, kept: p.saving?.amount, keptMonths: pastLoggedMonths.filter { $0 <= 3 }.count, keptByMonth: series,
+                        steadiness: GrowMath.steadiness(series.map(\.kept)), planAims: aims, goals: growGoals, undated: undated,
+                        goalsNeed: goalsNeed, emergencyTarget: cushionTarget, emergencyHave: have, holdings: p.holdings)
+    }
 
-        // --- Add it up by asset class, so the rupees match the total exactly.
-        var totals: [AssetClass: Double] = [:]
-        for slice in slices {
-            for (asset, percent) in slice.mix { totals[asset, default: 0] += Double(slice.amount * percent) / 100 }
+    /// Starts an emergency fund goal at six months of costs, marked as the emergency fund.
+    func startEmergencyFund() {
+        let target = growPlan.emergencyTarget
+        guard target > 0, emergencyFund == nil else {
+            push(.goals)
+            return
         }
-        var byClass: [(asset: AssetClass, amount: Int)] = AssetClass.allCases.compactMap { asset in
-            totals[asset].map { (asset: asset, amount: Int($0.rounded())) }
-        }.filter { $0.amount > 0 }.sorted { $0.amount > $1.amount }
-        let drift = monthly - byClass.reduce(0) { $0 + $1.amount }
-        if drift != 0, !byClass.isEmpty { byClass[0].amount += drift }
-
-        // --- Foundations.
-        let health = answers.pick(.health)
-        var checks = [
-            InvestCheck(id: "emergency", title: gap == 0 ? "Emergency fund is full" : "Build your emergency fund",
-                        detail: gap == 0 ? "\(inr(have)) covers \(months) months of needs."
-                            : "\(inr(gap)) to go for \(months) months of needs. It's kept in cash, not invested.",
-                        done: gap == 0),
-            InvestCheck(id: "health", title: health == 3 ? "Get health insurance" : "Health cover in place",
-                        detail: health == 3 ? "Before investing much, so a hospital bill doesn't force you to sell."
-                            : health == 0 ? "Work cover ends when the job does. A small policy of your own helps." : "Keep it renewed every year.",
-                        done: health != 3),
-            InvestCheck(id: "debt", title: debtShare == 0 ? "No costly debt" : "Clear costly debt",
-                        detail: debtShare == 0 ? "Nothing expensive holding you back." : "\(debtShare)% of what you save goes here until it's gone.",
-                        done: debtShare == 0),
-        ]
-        if dependents > 0 {
-            checks.append(InvestCheck(id: "life", title: "Life cover for your family",
-                                      detail: "People rely on your income. Term cover of about 10 times your yearly income protects them.",
-                                      done: false))
-        }
-
-        // --- What moved the mix.
-        var factors: [InvestFactor] = []
-        if let age {
-            factors.append(InvestFactor(id: "age", label: "Age \(age)", push: age <= 35 ? .growth : age >= 50 ? .safety : .neutral))
-        }
-        factors.append(InvestFactor(id: "income", label: ["Very steady income", "Salaried", "Income varies", "Irregular income"][min(3, stability)],
-                                    push: stability <= 1 ? .growth : .safety))
-        if dependents > 0 { factors.append(InvestFactor(id: "deps", label: dependents == 1 ? "1–2 depend on you" : "3+ depend on you", push: .safety)) }
-        if emiShare >= 20 { factors.append(InvestFactor(id: "emi", label: "EMIs \(emiShare)% of income", push: .safety)) }
-        factors.append(InvestFactor(id: "drop", label: ["Sells in a fall", "Sells some in a fall", "Waits out a fall", "Buys in a fall"][min(3, drop)],
-                                    push: drop >= 2 ? .growth : .safety))
-        if let retire = planner.picture.retireAge, age != nil {
-            factors.append(InvestFactor(id: "horizon", label: "Stopping work at \(retire)", push: horizon >= 2 ? .growth : .safety))
-        } else {
-            factors.append(InvestFactor(id: "horizon", label: ["Needs it within 3 yrs", "3–7 year horizon", "7–15 year horizon", "15+ year horizon"][min(3, horizon)],
-                                        push: horizon >= 2 ? .growth : .safety))
-        }
-        factors.append(InvestFactor(id: "exp", label: ["New to investing", "FDs and PPF so far", "Knows mutual funds", "Knows shares"][min(3, experience)],
-                                    push: experience >= 2 ? .growth : .neutral))
-
-        return InvestPlan(monthly: monthly, source: source, profile: profile, longTermMix: longTerm, slices: slices,
-                          byClass: byClass, shortfall: shortfall, undated: undated, checks: checks, factors: factors,
-                          emergencyTarget: target, emergencyHave: have, invested: p.investing?.amount,
-                          held: p.heldByClass, steered: steered != nil)
+        let id = nextID("go")
+        var goal = Goal(id: id, name: "Emergency fund", target: target, saved: 0, groupID: nil, contributions: [])
+        goal.isEmergency = true
+        goals.append(goal)
+        showToast("Emergency fund goal created")
     }
 }

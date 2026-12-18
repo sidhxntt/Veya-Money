@@ -277,18 +277,20 @@ struct Batch11Tests {
         #expect(!store.isOverdue(store.goals.first { $0.id == done }!))
     }
 
-    @Test func t8GoalYearsAwayShowsGrowthAndPrices() {
-        let outlook = GoalMath.monthly(left: 1_200_000, months: 60)
-        #expect(outlook.plain == 20_000)
-        #expect(outlook.futureCost > 1_200_000)            // prices rise
-        #expect(outlook.invested < outlook.futureCost / 60) // growth helps
-        #expect(outlook.invested > 15_000)
-
+    /// T8: a goal three years or more away gets a yearly look at its target. Nothing is projected.
+    @Test func t8GoalYearsAwayAsksForAYearlyLook() {
         let store = makeStore()
         let near = goal(store, "Trip", target: 100_000, in: 12)
-        let far = goal(store, "House", target: 2_000_000, in: 48)
-        #expect(store.longGoalOutlook(store.goals.first { $0.id == near }!) == nil)
-        #expect(store.longGoalOutlook(store.goals.first { $0.id == far }!) != nil)
+        let edge = goal(store, "Car", target: 500_000, in: 35)
+        let far = goal(store, "House", target: 2_000_000, in: 36)
+        let done = goal(store, "Done", target: 10_000, saved: 10_000, in: 60)
+        let undated = goal(store, "Someday", target: 50_000)
+        func long(_ id: String) -> Bool { store.isLongGoal(store.goals.first { $0.id == id }!) }
+        #expect(!long(near))
+        #expect(!long(edge))
+        #expect(long(far))
+        #expect(!long(done))
+        #expect(!long(undated))
     }
 
     @Test func t9EmergencyFundIsASwitch() {
@@ -342,52 +344,215 @@ struct Batch11Tests {
         #expect(store.rankedGoals.map(\.id) == [near, far, undated])
     }
 
-    // MARK: - U. The Invest plan
+    // MARK: - U. Grow (`HANDOFF-GROW.md`)
 
-    private func answered(_ store: AppStore, age: Int? = 32) {
+    private func pay(_ store: AppStore, _ amount: Int, monthsAgo: Int) {
+        var t = Txn(id: UUID().uuidString, title: "Salary", total: amount, share: amount, category: .other, source: "Manual",
+                    day: 1, minute: 600, status: .logged, monthsAgo: monthsAgo)
+        t.kind = .income
+        t.incomeType = .salary
+        store.txns.append(t)
+    }
+
+    /// U1: how a goal's money should be kept goes by time alone, with the lines at three and seven years.
+    @Test func u1BandsByWhenTheMoneyIsNeeded() {
+        #expect(GrowBand(monthsAway: 0) == .safe)
+        #expect(GrowBand(monthsAway: 35) == .safe)
+        #expect(GrowBand(monthsAway: 36) == .mixed)
+        #expect(GrowBand(monthsAway: 83) == .mixed)
+        #expect(GrowBand(monthsAway: 84) == .growth)
+        #expect(GrowBand.safe.label == "Keep it safe")
+        #expect(GrowBand.mixed.label == "Part safe, part growth")
+        #expect(GrowBand.growth.label == "Room to grow")
+        #expect(GrowBand.safe.note == "You'll need this within three years, so it should stay safe and easy to reach.")
+        #expect(GrowBand.mixed.note == "A few years away. A mix works, moving to safe as the date gets close.")
+        #expect(GrowBand.growth.note == "Long-term money has time to grow. Growth rises and falls along the way.")
+
+        let store = makeStore()
+        for months in [35, 36, 83, 84] { goal(store, "g\(months)", target: 100_000, in: months) }
+        let grow = store.growPlan
+        #expect(grow.goals.map(\.monthsAway) == [35, 36, 83, 84])
+        #expect(grow.goals.map(\.band) == [.safe, .mixed, .mixed, .growth])
+        #expect(grow.hasLongGoal)
+    }
+
+    /// U2 and U8: Grow shows with no answers, no age, no money plan, no holdings and nothing logged.
+    @Test func u2GrowWorksWithNothingAnswered() {
+        let store = makeStore()
+        store.balances = [:]
+        store.setAge(nil)
+        let grow = store.growPlan
+        #expect(grow.basics.map(\.kind) == [.cushion, .costlyDebt, .cover])
+        #expect(grow.basics.allSatisfy { $0.inPlace == nil })
+        #expect(grow.openBasic?.kind == .cushion)
+        #expect(grow.kept == nil)
+        #expect(grow.keptByMonth.isEmpty)
+        #expect(grow.steadiness == nil)
+        #expect(grow.planAims == nil)
+        #expect(grow.goals.isEmpty && grow.undated.isEmpty)
+        #expect(grow.shortfall == 0)
+        #expect(!grow.hasLongGoal)
+        #expect(grow.holdings.isEmpty)
+    }
+
+    /// U3: what was kept in each of the last months, oldest first, and how even it has been.
+    @Test func u3KeptByMonthAndHowSteady() {
+        #expect(GrowMath.steadiness([10_000, 10_000]) == nil)
+        #expect(GrowMath.steadiness([10_000, 10_500, 9_500]) == .steady)
+        #expect(GrowMath.steadiness([10_000, 13_000, 7_000]) == .varies)
+        #expect(GrowMath.steadiness([20_000, 2_000, 8_000]) == .uneven)
+        #expect(GrowMath.steadiness([-5_000, 2_000, 1_000]) == .uneven)
+
+        let store = makeStore()
+        let spent = [30_000, 45_000, 50_000, 20_000]  // one, two, three and four months ago
+        for (index, amount) in spent.enumerated() {
+            pay(store, 60_000, monthsAgo: index + 1)
+            spend(store, amount, .groceries, monthsAgo: index + 1)
+        }
+        let grow = store.growPlan
+        #expect(grow.keptByMonth.map(\.monthsAgo) == [4, 3, 2, 1])
+        #expect(grow.keptByMonth.map(\.kept) == [40_000, 10_000, 15_000, 30_000])
+        #expect(grow.steadiness == GrowMath.steadiness([40_000, 10_000, 15_000, 30_000]))
+        // The headline is the financial picture's own figure, over the last three months.
+        #expect(grow.kept == store.picture.saving?.amount)
+        #expect(grow.keptMonths == 3)
+    }
+
+    /// U4: health and term cover are asked, and nobody is told how much cover to buy.
+    @Test func u4CoverIsAsked() {
+        let store = makeStore()
+        #expect(store.growPlan.basics[2].kind == .cover)
+        #expect(store.growPlan.basics[2].inPlace == nil)
         var answers = InvestAnswers()
-        for question in InvestQuestion.allCases { answers.picks[question] = 1 }
-        store.planner.invest = answers
-        store.setAge(age)
+        answers.picks[.health] = 1  // my own policy
+        store.saveInvestAnswers(answers)
+        #expect(store.growPlan.basics[2].inPlace == nil)  // term cover still to answer
+        store.setTermCover(0)
+        #expect(store.growPlan.basics[2].inPlace == true)
+        store.setTermCover(2)  // no one depends on my income
+        #expect(store.growPlan.basics[2].inPlace == true)
+        store.setTermCover(1)
+        #expect(store.growPlan.basics[2].inPlace == false)
+        #expect(store.growPlan.basics[2].title == "Term cover is missing")
+        answers.picks[.health] = 3  // no health cover
+        store.saveInvestAnswers(answers)
+        #expect(store.growPlan.basics[2].title == "Health and term cover are missing")
+        #expect(!store.growPlan.basics[2].detail.contains("10 times"))
+        #expect(TermCover.options.map(\.label) == ["Yes", "No", "No one depends on my income"])
     }
 
-    @Test func u7TaxIsSaidToBeLeftOut() {
-        #expect(InvestMath.notice.contains("Tax isn't considered"))
-        #expect(InvestMath.notice.contains("isn't investment advice"))
+    /// U7: the notice, word for word.
+    @Test func u7NoticeWordForWord() {
+        #expect(GrowMath.notice == "General guidance, not investment advice. Grow works by type of money only: it never names a fund "
+            + "or a share, and it doesn't consider tax. Growth isn't guaranteed and can fall. Talk to a SEBI-registered adviser "
+            + "before big decisions.")
     }
 
-    @Test func u8AgeIsAskedNotAssumed() {
+    /// U8: age isn't asked and changes nothing.
+    @Test func u8AgeChangesNothing() {
         let store = makeStore()
         planned(store)
-        answered(store, age: nil)
-        #expect(store.investPlan == nil)
-        store.setAge(30)
-        #expect(store.investPlan != nil)
+        goal(store, "Trip", target: 120_000, in: 11)
+        store.setAge(nil)
+        let without = store.growPlan
+        #expect(without.goals.count == 1)
+        store.setAge(58)
+        let with = store.growPlan
+        #expect(with.goals == without.goals)
+        #expect(with.basics == without.basics)
     }
 
-    @Test func u11DatedGoalsFundedSoonestFirstOrYourOrder() {
+    /// U9: the cushion is six months of costs for everyone, from the emergency fund goal or, failing that, your answer.
+    @Test func u9CushionIsSixMonthsFlat() {
         let store = makeStore()
-        planned(store)
-        answered(store)
-        // Small enough that the plan's savings cover both, so both get a slice.
+        store.balances = [:]
+        planned(store)  // Needs 50,000 a month
+        #expect(store.growPlan.emergencyTarget == 300_000)
+        #expect(store.growPlan.basics[0].inPlace == nil)  // nothing to go on: it's asked
+        goal(store, "Emergency fund", target: 300_000, saved: 150_000)
+        #expect(store.growPlan.basics[0].inPlace == false)
+        #expect(store.growPlan.emergencyHave == 150_000)
+        #expect(store.growPlan.basics[0].action == .openGoals)
+        store.goals[0].saved = 300_000
+        #expect(store.growPlan.basics[0].inPlace == true)
+        // The emergency fund is the cushion, not a goal to place.
+        #expect(store.growPlan.goals.isEmpty && store.growPlan.undated.isEmpty)
+
+        // The one-tap start: a goal at six months of costs, marked as the emergency fund.
+        let fresh = makeStore()
+        fresh.balances = [:]
+        planned(fresh)
+        fresh.startEmergencyFund()
+        #expect(fresh.emergencyFund?.target == 300_000)
+        #expect(fresh.emergencyFund?.isEmergency == true)
+        #expect(fresh.goals.count == 1)
+
+        let other = makeStore()
+        other.balances = [:]
+        var answers = InvestAnswers()
+        answers.picks[.cushion] = 3  // more than six months
+        other.saveInvestAnswers(answers)
+        #expect(other.growPlan.basics[0].inPlace == true)
+        answers.picks[.cushion] = 1  // one to three months
+        other.saveInvestAnswers(answers)
+        #expect(other.growPlan.basics[0].inPlace == false)
+    }
+
+    /// U11: on track or behind is the goal screen's own rule, and goals keep your order.
+    @Test func u11OnTrackMatchesTheGoalScreen() {
+        let store = makeStore()
+        let id = goal(store, "Trip", target: 120_000, in: 11)  // twelve months counting this one: 10,000 a month
+        var listed = store.growPlan.goals[0]
+        #expect(listed.perMonth == 10_000)
+        #expect(listed.behindBy == 10_000)
+        store.addToGoal(id, amount: 4_000)
+        listed = store.growPlan.goals[0]
+        var schedule = store.goalSchedule(store.goals[0])!
+        #expect(listed.behindBy == max(0, schedule.perMonth - schedule.thisMonth))
+        #expect(listed.behindBy == 6_000)
+        store.addToGoal(id, amount: 6_000)
+        listed = store.growPlan.goals[0]
+        schedule = store.goalSchedule(store.goals[0])!
+        #expect(schedule.thisMonth >= schedule.perMonth)
+        #expect(listed.behindBy == 0)
+
         let far = goal(store, "Far", target: 30_000, in: 30)
         let near = goal(store, "Near", target: 12_000, in: 6)
-        func order() -> [String] { store.investPlan?.slices.map(\.id).filter { $0.hasPrefix("goal-") } ?? [] }
-        #expect(order() == ["goal-\(near)", "goal-\(far)"])
-        store.rankGoals([far, near])
-        #expect(order() == ["goal-\(far)", "goal-\(near)"])
+        #expect(store.growPlan.goals.map(\.id) == [near, id, far])
+        store.rankGoals([far, near, id])
+        #expect(store.growPlan.goals.map(\.id) == [far, near, id])
     }
 
-    @Test func u13AskAgainAfterAYearOrANewEMI() {
-        let now = Date()
-        #expect(InvestMath.recheck(answeredOn: now, emisThen: [], emisNow: [], now: now) == nil)
-        #expect(InvestMath.recheck(answeredOn: now.addingTimeInterval(-400 * 86_400), emisThen: [], emisNow: [], now: now) != nil)
-        #expect(InvestMath.recheck(answeredOn: now, emisThen: ["car"], emisNow: ["car", "home"], now: now) != nil)
+    /// U12: what the goals ask for each month against what's kept. Nothing is split between them.
+    @Test func u12GoalsNeedAgainstWhatIsKept() {
+        var plan = GrowPlan(basics: [], kept: 8_000, keptMonths: 3, keptByMonth: [], steadiness: nil, planAims: nil, goals: [],
+                            undated: [], goalsNeed: 10_000, emergencyTarget: 0, emergencyHave: nil, holdings: [:])
+        #expect(plan.shortfall == 2_000)
+        plan.kept = 12_000
+        #expect(plan.shortfall == 0)
+        plan.kept = -3_000
+        #expect(plan.shortfall == 10_000)
+        plan.kept = nil
+        #expect(plan.shortfall == 0)
 
         let store = makeStore()
-        planned(store)
-        answered(store)
-        store.saveInvestAnswers(store.planner.invest!)
+        goal(store, "Trip", target: 120_000, in: 11)
+        goal(store, "Someday", target: 50_000)
+        let grow = store.growPlan
+        #expect(grow.goalsNeed == 10_000)
+        #expect(grow.undated == ["Someday"])
+    }
+
+    /// U13: a fresh look at the basics after a year or a new EMI, and only once something was answered.
+    @Test func u13AskAgainAfterAYearOrANewEMI() {
+        let now = Date()
+        #expect(GrowMath.recheck(answeredOn: now, emisThen: [], emisNow: [], now: now) == nil)
+        #expect(GrowMath.recheck(answeredOn: now.addingTimeInterval(-400 * 86_400), emisThen: [], emisNow: [], now: now) != nil)
+        #expect(GrowMath.recheck(answeredOn: now, emisThen: ["car"], emisNow: ["car", "home"], now: now) != nil)
+
+        let store = makeStore()
+        #expect(store.investRecheck == nil)
+        store.saveInvestAnswers(InvestAnswers())
         #expect(store.investRecheck == nil)
         store.planner.emis = [EMI(id: "home", name: "Home loan", amount: 20_000, day: 5, monthsLeft: 120)]
         #expect(store.investRecheck != nil)
@@ -395,17 +560,50 @@ struct Batch11Tests {
         #expect(store.investRecheck == nil)
     }
 
-    @Test func u15IdleCashIsMentionedOnceAMonth() {
-        #expect(InvestMath.idle(cash: 500_000, emergencyTarget: 300_000, monthlyNeeds: 50_000) == 200_000)
-        #expect(InvestMath.idle(cash: 320_000, emergencyTarget: 300_000, monthlyNeeds: 50_000) == nil)
-
+    /// U15 and U16: nothing Grow says splits money by percentage or points it at a kind of asset.
+    @Test func u15NoSplitNoSteering() {
         let store = makeStore()
         planned(store)
-        answered(store)
-        store.balances = ["hdfc": AccountBalance(amount: 5_000_000, day: 1)]
-        #expect(store.idleCash != nil)
-        store.dismissIdleCash()
-        #expect(store.idleCash == nil)
+        goal(store, "Trip", target: 120_000, in: 11)
+        store.planner.emis = [EMI(id: "pl", name: "Personal loan", amount: 5_000, day: 5, monthsLeft: 24)]
+        store.saveLoanDetail("pl", outstanding: 100_000, rate: 18)
+        var answers = InvestAnswers()
+        answers.picks[.health] = 3
+        store.saveInvestAnswers(answers)
+        store.setTermCover(1)
+        store.saveHoldings([.equityFunds: 500_000])
+        let grow = store.growPlan
+
+        var said: [String] = [GrowMath.notice, TermCover.title, TermCover.hint] + TermCover.options.map(\.label)
+        said += GrowBand.allCases.flatMap { [$0.label, $0.note] }
+        said += [GrowSteadiness.steady, .varies, .uneven].map(\.label)
+        said += InvestQuestion.asked.flatMap { [$0.title, $0.hint] + $0.options.map(\.label) + $0.options.compactMap(\.detail) }
+        said += grow.basics.flatMap { [$0.title, $0.detail] }
+        let avoided = ["equity", "mutual fund", "portfolio", "allocat", "rebalanc", "returns", "invest in", "80c", "risk profile",
+                       "aggressive", "conservative"]
+        for line in said {
+            let lower = line.lowercased()
+            for word in avoided { #expect(!lower.contains(word), "\(word) in: \(line)") }
+        }
+        // The only percentage anywhere is a loan's own interest rate.
+        for line in said where line.contains("%") { #expect(line.contains("a year or more")) }
+    }
+
+    /// U17: answers saved by the Invest tab that Grow replaced still load, and the ones Grow asks are still used.
+    @Test func u17OldInvestAnswersStillLoad() throws {
+        let wire: [String: Any] = ["picks": ["income": 1, "dependents": 0, "cushion": 2, "costlyDebt": 0, "health": 3,
+                                             "experience": 1, "drop": 2, "priority": 1, "horizon": 3]]
+        let old = try Wire.decode(InvestAnswers.self, from: wire)
+        #expect(old.picks.count == 9)
+        #expect(old.picks[.drop] == 2)
+        let store = makeStore()
+        store.balances = [:]
+        store.planner.invest = old
+        let grow = store.growPlan
+        #expect(grow.basics[0].inPlace == false)  // said three to six months
+        #expect(grow.basics[1].inPlace == true)   // said no costly debt
+        #expect(grow.basics[2].inPlace == nil)    // term cover was never asked
+        #expect(store.investRecheck == nil)       // no date on them, so nothing nags
     }
 
     // MARK: - R. Groups

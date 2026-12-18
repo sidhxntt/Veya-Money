@@ -28,7 +28,7 @@ export const ENTITIES = {
   person: z.object({ name: z.string().min(1) }).passthrough(),
   /** Singletons: one per user, id "me". */
   plan: z.object({}).passthrough(),
-  /** The Invest tab's answers: question id → picked option index. */
+  /** Grow's answers about the basics (and older Invest answers): question id → picked option index. */
   invest: z.object({ picks: z.record(z.string(), z.number().int().min(0).max(9)) }).passthrough(),
   settings: z.object({}).passthrough(),
   /**
@@ -40,6 +40,8 @@ export const ENTITIES = {
     loans: z.record(z.string(), z.object({ amount: money, rate: z.number().min(0).max(100).nullish() }).passthrough()).optional(),
     corrections: z.record(z.string(), z.object({ amount: money }).passthrough()).optional(),
     retireAge: z.number().int().min(18).max(100).nullish(),
+    /** Term life cover, asked by Grow: 0 yes, 1 no, 2 no one depends on my income. */
+    termCover: z.number().int().min(0).max(2).nullish(),
   }).passthrough(),
 } as const;
 

@@ -894,7 +894,7 @@ struct Goal: Codable, Identifiable, Hashable, Sendable {
     /// The emergency fund, switched on the goal. Nil for goals from before the switch: then a name with
     /// "emergency" in it still counts.
     var isEmergency: Bool? = nil
-    /// Finished with "I spent it": kept for the record, out of the goals list, the plan and the Invest tab.
+    /// Finished with "I spent it": kept for the record, out of the goals list, the plan and Grow.
     var archived: Bool? = nil
     /// A bill, SIP or RD (`Bill.id`) whose payment fills the goal: its bank SMS adds the amount (GoalMoney.swift).
     var billID: String? = nil
@@ -980,7 +980,7 @@ enum AIAction: Hashable, Sendable {
         case .openBills: return "Open bills"
         case .openGoals: return "Open goals"
         case .openPlan: return "See my plan"
-        case .openInvest: return "Open Invest"
+        case .openInvest: return "Open Grow"
         case .addGoal: return "Add a goal"
         case .openRecurring: return "See repeats"
         case .openInsights: return "Month insights"

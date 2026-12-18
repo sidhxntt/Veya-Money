@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Drag goals into the order money should go to them. The Invest tab funds them top first.
+/// Drag goals into the order money should go to them. Grow lists them in the same order.
 struct GoalRankSheet: View {
     @Environment(AppStore.self) private var store
     @DismissDrawer private var dismiss
@@ -28,7 +28,7 @@ struct GoalRankSheet: View {
                     }
                     .onMove { from, to in order.move(fromOffsets: from, toOffset: to) }
                 } footer: {
-                    Text("Drag to rank. The first goal gets this month's money first, in the plan and on the Invest tab.")
+                    Text("Drag to rank. The first goal gets this month's money first in the plan. Grow lists your goals in this order too.")
                         .font(Knead.font(12))
                         .fixedSize(horizontal: false, vertical: true)
                 }

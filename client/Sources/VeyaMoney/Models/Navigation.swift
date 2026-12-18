@@ -66,7 +66,7 @@ enum Route: Hashable, Sendable {
     case planAdd(PlanAddPage)
     /// Set up or edit one kind of money plan from the catalogue.
     case planStyle(PlanStyle)
-    /// The Invest tab's questions about you.
+    /// Grow's questions about the basics.
     case investQuiz
     // Groups
     case group(String)

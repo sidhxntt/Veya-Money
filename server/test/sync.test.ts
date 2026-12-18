@@ -24,6 +24,21 @@ describe('sync', () => {
     expect(next.body.changes[0]).toMatchObject({ id: 'b1', version: 2, data: { paid: true } });
   });
 
+  it("keeps the term cover answer when an older app saves the picture without it", async () => {
+    const s = await signIn();
+    const save = (data: object) => api().post('/v1/sync/push').set(s.auth)
+      .send({ changes: [{ entity: 'picture', id: 'me', op: 'upsert', data }] }).expect(200);
+    const read = async () => (await api().get('/v1/sync/pull?since=0').set(s.auth).expect(200))
+      .body.changes.find((c: { entity: string }) => c.entity === 'picture').data;
+
+    await save({ holdings: {}, termCover: 1 });
+    await save({ holdings: { gold: { amount: 50_000_00 } } }); // an app from before term cover
+    expect(await read()).toMatchObject({ holdings: { gold: { amount: 50_000_00 } }, termCover: 1 });
+
+    await save({ holdings: {}, termCover: null }); // a current app clearing the answer
+    expect((await read()).termCover).toBeNull();
+  });
+
   it("keeps each person's data separate", async () => {
     const a = await signIn();
     const b = await signIn();
