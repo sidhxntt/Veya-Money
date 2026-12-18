@@ -6,7 +6,7 @@ Dec 16, 2026 · @Siddhant Gupta
 
 Auto-logging handles the common bank SMS well. The open risks sit in six places: SMS that never reach the app, small payments that will stop sending SMS in January 2027, money moving between your own accounts and cards, messages that look like payments but aren't, payments the app logs twice, and things the app learns that don't survive a relaunch.
 
-There are 291 scenarios: 96 handled, 117 partly handled, 70 gaps and 8 to check on an iPhone. No product decision is open; each one has an answer in its last column. Sections A to Q cover auto-logging, R covers the Groups tab, and S, T and U cover the Goals & plans tab. Section V is a proposal for a financial picture that both plans should read from. Each row is one scenario, and the letter in its ID is its section.
+There are 291 scenarios: 125 handled, 101 partly handled, 57 gaps and 8 to check on an iPhone. No product decision is open; each one has an answer in its last column. Sections A to Q cover auto-logging, R covers the Groups tab, and S, T and U cover the Goals & plans tab. Section V is a proposal for a financial picture that both plans should read from. Each row is one scenario, and the letter in its ID is its section.
 
 - **Handled**: the code deals with it, and in most cases a test covers it.
 - **Partly**: it works in the plain case and fails in a named one.
@@ -24,15 +24,15 @@ An SMS can be lost before the app reads it: the action waits on the network befo
 | --- | --- | --- | --- | --- |
 | A1 | The app is closed when the SMS arrives (the usual case) | The action loads your account first, logs the payment and saves before it ends. | Handled |  |
 | A2 | Signed out, or onboarding not finished | Kept on the phone (up to 200, for 30 days), logged at the next sign-in. A notification says a payment is waiting. | Handled |  |
-| A3 | Weak network at the moment you pay (basement shop, metro) | The action waits for the server before logging. Each request can wait 20 seconds, and iOS limits a background action to roughly 30. The SMS is written to the waiting queue only after loading fails, so an action iOS cuts short loses it. | Gap | Write the SMS to the queue first. Log from the phone's saved copy without waiting for the server. Remove it from the queue only after the save. |
-| A4 | The app crashes, or iOS kills it, between logging and saving | Nothing is on disk until the save finishes, so the payment is gone. | Gap | Same fix as A3. |
-| A5 | SMS arrives after a restart, before the phone's first unlock | The saved session and files can't be read yet. The app reads the session once at start, so that run thinks it is signed out, and the queue file can't be written. | Check on iPhone | If protected data isn't available, do nothing and exit. Read the session again once it is. Test on a restarted, locked phone. |
+| A3 | Weak network at the moment you pay (basement shop, metro) | The SMS is written to the waiting queue before anything waits. In the background the account opens from the phone’s saved copy, with no server request. The SMS leaves the queue once the account holding it is saved. | Handled | Write the SMS to the queue first. Log from the phone's saved copy without waiting for the server. Remove it from the queue only after the save. |
+| A4 | The app crashes, or iOS kills it, between logging and saving | The SMS stays in the waiting queue until the account holding it is saved, so the next run logs it. If the first copy was saved after all, the duplicate check keeps it to one row. | Handled | Same fix as A3. |
+| A5 | SMS arrives after a restart, before the phone's first unlock | Built: before the first unlock the action reads and writes nothing, posts “A payment wasn’t logged”, and never logs out. The session is read again once the phone is unlocked. Not yet tried on a restarted phone. | Check on iPhone | If protected data isn't available, do nothing and exit. Read the session again once it is. Test on a restarted, locked phone. |
 | A6 | Phone locked, after its first unlock | Should run, since the automation is set to Run Immediately. | Check on iPhone | Confirm with the phone locked for an hour. |
-| A7 | The session needs renewing during a background run | The account load can renew it from the background. If iOS suspends the app after the server issues new tokens but before the app stores them, the next renewal looks like a stolen token and the server signs out every device. The capture counter already avoids this; the load doesn't. | Partly | In background runs never renew: log on the saved copy and sync when the app opens. On the server, accept the previous refresh token for a short grace period. |
-| A8 | The SMS has none of the three trigger words (Rs, INR, A/c) | No automation fires. Example: an alert written with the ₹ sign and "Acct". | Gap | Add a fourth ready-made automation for "₹". Check real SMS from each bank for other wordings. |
-| A9 | One SMS matches two or three trigger words | The action runs two or three times and the payment is logged once. The capture count sent to the server goes up each time, which inflates the Grafana baseline. | Partly | Count each SMS once, by its fingerprint, before reporting. |
-| A10 | A message from a person, not a bank (a friend's iMessage: "I paid Rs 450 for dinner") | The action receives only the text, never the sender. Anything with an amount and a payment word becomes a row in review. A text containing "salary credited" is logged as income without asking. | Gap | Pass the sender to the action as an optional second input. Trust only alphanumeric sender IDs (VM-HDFCBK, JD-SBIUPI-S). Ignore phone numbers, or flag them in review. |
-| A11 | Promotional SMS | Filtered by wording only. Since May 2025 Indian sender IDs end in a letter: P promotional, S service, T transactional, G government ([TRAI rule, as Zoho describes it](https://help.zoho.com/portal/en/community/topic/important-update-trai-mandates-new-sms-header-format)). The app can't see it. | Partly | With the sender (A10), drop every P message. |
+| A7 | The session needs renewing during a background run | A background run never renews the session: a 401 there waits for the app to open. The server takes the previous refresh token again for 5 minutes after a rotation and hands back the same new token. | Handled | In background runs never renew: log on the saved copy and sync when the app opens. On the server, accept the previous refresh token for a short grace period. |
+| A8 | The SMS has none of the three trigger words (Rs, INR, A/c) | A fourth ready-made automation, “SMS with ₹”, catches alerts written with the sign and "Acct". | Handled | Add a fourth ready-made automation for "₹". Check real SMS from each bank for other wordings. |
+| A9 | One SMS matches two or three trigger words | Logged once, and counted for the server once: an SMS seen again within ten minutes isn’t counted again. | Handled | Count each SMS once, by its fingerprint, before reporting. |
+| A10 | A message from a person, not a bank (a friend's iMessage: "I paid Rs 450 for dinner") | The action takes the automation’s Sender as an optional input. A phone number, email address or contact goes to review with the reason, and teaches nothing: no account, balance, bill tick, income or split. Automations made before this pass only the text and work as before. | Handled | Pass the sender to the action as an optional second input. Trust only alphanumeric sender IDs (VM-HDFCBK, JD-SBIUPI-S). Ignore phone numbers, or flag them in review. |
+| A11 | Promotional SMS | With the sender passed, a header ending in P (promotional, under the [TRAI header rule](https://help.zoho.com/portal/en/community/topic/important-update-trai-mandates-new-sms-header-format)) is dropped before anything loads. | Handled | With the sender (A10), drop every P message. |
 | A12 | The same SMS delivered twice | Logged once, by its fingerprint. | Handled |  |
 | A13 | Two real payments whose SMS are word-for-word identical (same shop, amount and date; no reference, time or balance in the text) | The second is taken for a repeat and dropped. | Partly | Use arrival time: identical text within two minutes is a repeat; later it is a new payment. |
 | A14 | A long alert split into two SMS | The first part logs; the second has no amount and is ignored. If the shop's name is in part two, it is lost. | Check on iPhone | Check whether iOS joins the parts before the automation sees them. |
@@ -62,9 +62,9 @@ Most messages that only mention money are filtered out. The misses are debits th
 | B7 | Shop and app messages (order placed, delivered, refund initiated) | Not logged. The bank's own credit is, when it comes. | Handled |  |
 | B8 | A card purchase converted to EMIs | The notice is ignored. The purchase was already logged. | Handled |  |
 | B9 | Card holds, pre-authorisations, UPI collect requests | Not logged. | Handled |  |
-| B10 | Balance-only message; Rs 0 or Re 1 verification debit | Not logged. The balance in a balance-only SMS is thrown away too. | Partly | Use it to refresh that account's balance. |
-| B11 | Scam SMS made to look like a bank alert | Ignored when it has a link, pressure words and no account. One that names an account and has no link ("A/c XX1234 debited Rs 9,999. Not you? Call 98...") goes to review as a payment. | Partly | Sender check (A10). Flag digits never seen before at a bank you already have. |
-| B12 | A debit that bounced: NACH, ECS or cheque "returned unpaid", "dishonoured", "bounced" | These words aren't in the failed list. "ACH debit of Rs 5,000 towards Bajaj Finance returned unpaid" reads as an EMI paid and ticks the EMI off in the plan. | Gap | Treat as not paid: log nothing, leave the EMI unpaid, say it bounced. Log the bounce charge when its SMS comes. |
+| B10 | Balance-only message; Rs 0 or Re 1 verification debit | Not logged as a payment. A balance-only SMS refreshes that account’s balance, and is checked like any other (N3). | Handled | Use it to refresh that account's balance. |
+| B11 | Scam SMS made to look like a bank alert | A message from a person waits in review. One that names no bank and digits that aren’t yours, when you already have accounts, waits in review and isn’t learnt. Keeping it vouches for the account. | Handled | Sender check (A10). Flag digits never seen before at a bank you already have. |
+| B12 | A debit that bounced: NACH, ECS or cheque "returned unpaid", "dishonoured", "bounced" | A returned, dishonoured or bounced NACH, ECS or cheque debit logs nothing, says it bounced (naming the EMI it matches) and leaves the EMI unticked. The bounce charge logs as a fee. A debit that comes back unpaid unticks what it ticked. | Handled | Treat as not paid: log nothing, leave the EMI unpaid, say it bounced. Log the bounce charge when its SMS comes. |
 | B13 | A cheque you deposited: "sent for clearing", then cleared or returned | The first SMS reads as money in. A later return isn't matched to it. | Partly | Wait for the cleared SMS. Match a return by cheque number. |
 | B14 | The bank asks: "Did you make a txn of Rs 25,000 at XYZ? Reply YES or NO" | Goes to review as a payment unless the text says hold or blocked. | Partly | A question with reply instructions isn't a payment. |
 | B15 | Tax deducted ("TDS of Rs 500 deducted") | Goes to review as spending. | Gap | Log it as tax deducted: not spending, and no review. |
@@ -104,8 +104,8 @@ Direction is read from the words. Two wordings are misread.
 | D4 | A credit card's "payment received" | A card bill payment, not income. | Handled |  |
 | D5 | Money put on a credit card | With a shop named it's a refund. With none it's you paying the bill. | Handled |  |
 | D6 | Dividends and savings interest "paid"; ATM cash not dispensed | Money in; the ATM withdrawal is cancelled. | Handled |  |
-| D7 | Short forms: "Rs 450 Dr. from A/C XX1234 and Cr. to shop@ybl" | "Dr" and "Cr" aren't in the word lists. With no other direction word the SMS is dropped. | Gap | Add Dr and Cr as whole words. |
-| D8 | A reversal worded from the debit side ("Transaction of Rs 450 at SWIGGY has been reversed") | The first direction word wins, so it reads as money going out again. A reversal that says "credited" first is fine. | Partly | "Reversed", "refunded" and "credited back" should settle the direction before word order does. |
+| D7 | Short forms: "Rs 450 Dr. from A/C XX1234 and Cr. to shop@ybl" | "Dr" and "Cr" set the direction when they follow a figure or account digits, or come before from, to or a/c. A balance’s own Dr/Cr and "Dr Mehta" don’t count. | Handled | Add Dr and Cr as whole words. |
+| D8 | A reversal worded from the debit side ("Transaction of Rs 450 at SWIGGY has been reversed") | “Reversed”, “refunded” and "credited back" settle it as money back before word order is read. "Reversal charges" stay money out. | Handled | "Reversed", "refunded" and "credited back" should settle the direction before word order does. |
 
 ## E. Date, time and month boundaries
 
@@ -132,7 +132,7 @@ Accounts are learnt from the digits in each SMS. The bank is read from the text,
 | --- | --- | --- | --- | --- |
 | F1 | The bank signs the SMS ("-HDFC Bank", "Dear ICICI Bank customer") | Read. A bank named inside the shop's name ("paid to HDFC Life" in an ICICI alert) doesn't win over the signature. | Handled |  |
 | F2 | Digits in any form: XX0937, three digits, five for Amex, a full number | Read. | Handled |  |
-| F3 | The SMS never names the bank (only the sender ID does) | Known digits find the bank. Unknown digits go under "Other bank" and move once a later SMS names the bank. | Partly | With the sender (A10), match the sender codes the code already lists. |
+| F3 | The SMS never names the bank (only the sender ID does) | Known digits find the bank. With the sender passed, a bank’s header (VM-HDFCBK) names the bank when the SMS doesn’t. | Handled | With the sender (A10), match the sender codes the code already lists. |
 | F4 | Two accounts at one bank; a card and an account at one bank | Kept apart by digits and kind. | Handled |  |
 | F5 | The other side's digits match one of yours (a friend's account ends 0937, like yours) | Read as a transfer between your own accounts: logged, not spending, never shown in review. Three matching digits are enough. Rare, about 1 in 10,000 per payee and account, and silent. | Partly | Require the bank to match too, or a second sign (your name, your UPI ID). Otherwise ask. |
 | F6 | A debit card at a bank where you hold two accounts | The spend can't be tied to either account, and the balance in that SMS is kept under the bank alone. | Partly | Learn which account a card draws on from an SMS that names both. |
@@ -149,11 +149,11 @@ A balance is whatever the last SMS for that account said.
 | --- | --- | --- | --- | --- |
 | G1 | A balance in the SMS | Kept for that account with its date. An older SMS arriving late can't overwrite a newer balance. | Handled |  |
 | G2 | A credit card's "Avl Bal" or "Avl Limit" | Kept as limit left, never as a balance. | Handled |  |
-| G3 | A FASTag, prepaid, forex or meal card balance in an SMS signed by your bank, with no card words or digits | Goes to that bank's only savings account and overwrites its balance ("Avl bal Rs 415" after a toll). | Gap | Never give a no-digits balance to a savings account when the SMS mentions FASTag, a tag, a wallet or a prepaid product. |
-| G4 | A negative or overdrawn balance ("Bal: -Rs 500", "Bal Rs 500 Dr") | With a minus sign it isn't read. With "Dr" it reads as plus 500. | Partly | Read the sign and Dr/Cr. |
-| G5 | Two balances in one SMS (ledger and available; with and without a linked deposit) | The first one written wins. | Partly | Prefer "available". |
+| G3 | A FASTag, prepaid, forex or meal card balance in an SMS signed by your bank, with no card words or digits | A balance in an SMS that mentions FASTag, a tag, a wallet or a prepaid, forex, gift, meal or transit card never goes to a savings account, with or without digits, and its digits aren’t learnt as savings. | Handled | Never give a no-digits balance to a savings account when the SMS mentions FASTag, a tag, a wallet or a prepaid product. |
+| G4 | A negative or overdrawn balance ("Bal: -Rs 500", "Bal Rs 500 Dr") | Read as negative: “Bal: -Rs 500”, “Bal -Rs 1,250”, “Rs 500 Dr”. A dash straight after the label (“Avl Bal-INR 12,000”) stays a separator. | Handled | Read the sign and Dr/Cr. |
+| G5 | Two balances in one SMS (ledger and available; with and without a linked deposit) | The available balance wins, wherever it’s written. | Handled | Prefer "available". |
 | G6 | You pay a card bill | The amount due stays as the last reminder gave it until the next statement SMS. | Partly | Take a paired bill payment off the due. |
-| G7 | An account whose SMS carry no balance | The balance stays as it was, with its date. | Gap | Roll the balance forward from logged payments, marked as an estimate, until the next SMS gives a figure. The balance check in N3 needs this. |
+| G7 | An account whose SMS carry no balance | Rolled forward from the rows logged on that account since the last SMS figure, as an estimate: the Pay screen says “about”. | Handled | Roll the balance forward from logged payments, marked as an estimate, until the next SMS gives a figure. The balance check in N3 needs this. |
 | G8 | Cash in hand | ATM withdrawals add to it, cash deposits and typed cash spends take from it, and a cancelled withdrawal is taken back out. | Handled |  |
 
 ## H. Who was paid: names and categories
@@ -197,8 +197,8 @@ This is the section your self-transfer question belongs to. Money that only move
 | I17 | Investments coming back (redemption, FD maturity, broker payout) | A transfer, not income. The gain inside it isn't income either. | Handled | Keep it as a transfer. Gains and tax stay out of the app. |
 | I18 | Investments the list doesn't know: IPO application, crypto exchanges, digital gold apps, brokers such as Angel One, 5paisa and ICICI Direct | Wait in review as spending. | Partly | Extend the list and make it updatable from the server. |
 | I19 | ATM cash, a card's cash advance, cash not dispensed, loans paid in, EMIs | Cash is cash in hand, not spending. A failed withdrawal is cancelled. A loan is not income. An EMI is a bill. | Handled |  |
-| I20 | Short codes that misfire: RD, FD, MF, NSE, BSE, SIP as a whole word anywhere in the SMS | Marked as an investment. "Spent at CAFE MG RD" is logged as saved, not spending, with no review. | Partly | Count these only next to deposit or fund words, or as the payee. |
-| I21 | A debit or a credit with the word "redeemed", "sweep" or "matur" in a shop or note | Same as I20. | Partly | Same fix. |
+| I20 | Short codes that misfire: RD, FD, MF, NSE, BSE, SIP as a whole word anywhere in the SMS | SIP, MF, FD, RD, NSE, BSE and similar count as investing only beside a deposit or fund word, or as the whole payee. "CAFE MG RD" is spending. | Handled | Count these only next to deposit or fund words, or as the payee. |
+| I21 | A debit or a credit with the word "redeemed", "sweep" or "matur" in a shop or note | Words like sweep, redeemed and matured need a deposit or fund word beside them. Names that only mean investing (Zerodha, Groww, CAMS) count anywhere. | Handled | Same fix. |
 | I22 | ATM cash you then spend | Never counted unless you type each cash spend. | Gap | Count ATM cash as spent when it is withdrawn, under Cash. A cash spend typed later relabels part of it and adds nothing. |
 | I23 | Card interest, late fees, bank charges, GST on them | Logged as fees. | Handled |  |
 | I24 | Money sent to family (parents, spouse) | Waits in review as spending, like any payment to a person. | Gap | Add a Family category. It counts as spending. |
@@ -212,11 +212,11 @@ Not every credit is income. The app separates salary, refunds, paybacks, loans a
 | --- | --- | --- | --- | --- |
 | J1 | Salary that says salary or payroll, or comes from the sender the plan remembers within 10% of the planned amount; a bonus from that sender | Logged as income. The plan's income is ticked off for the planned one. | Handled |  |
 | J2 | Salary by NEFT with only the company's name, the first time | Waits in review as money received. Confirming it should teach the sender, but that needs the SMS text, which is gone once the app reloads (see P2). | Partly | Keep the sender on the row itself. |
-| J3 | The word salary, sal, interest or cashback anywhere in a credit (a friend's UPI note saying "salary") | Logged as income with no review. | Partly | Trust these words only in a bank-format SMS from a bank sender. |
+| J3 | The word salary, sal, interest or cashback anywhere in a credit (a friend's UPI note saying "salary") | Salary, interest and cashback words don’t count from a person. Salary never counts in a UPI credit from someone’s VPA without NEFT, RTGS, IMPS or ACH: that goes to review. | Handled | Trust these words only in a bank-format SMS from a bank sender. |
 | J4 | A refund that says refund or reversal | A refund row in review. It takes the category of the purchase (same shop, or same amount, in the last 120 days) and comes off spending once confirmed. | Handled |  |
 | J5 | A refund with no such word, paid to a bank account ("credited from FLIPKART") | Waits as money received; you can pick "It's a refund". On a credit card it is a refund without asking. | Partly | A credit from a shop you paid in the last 120 days should default to refund. |
 | J6 | A refund that arrives in a later month than the purchase | Comes off the month it arrives in. | Handled | Keep counting it in the month it arrives. |
-| J7 | A temporary dispute credit the bank later takes back ("temporary credit of Rs 4,999 reversed") | Only credit words are found, so it is logged as a second refund. | Gap | "Temporary credit reversed" is money out and should cancel the first refund. |
+| J7 | A temporary dispute credit the bank later takes back ("temporary credit of Rs 4,999 reversed") | Money out: it cancels the dispute credit it takes back (that refund stops coming off spending). With more than one candidate it waits in review. | Handled | "Temporary credit reversed" is money out and should cancel the first refund. |
 | J8 | Chargeback; cashback (to a bank account it's income, on a credit card it comes off spending); interest; dividends; income tax refund; money from abroad | Each logged as its own kind. | Handled |  |
 | J9 | Money from a person | Waits in review. "Paid me back" is offered when they owe you in a group. A Lent item of the same amount from that person is marked returned without asking. | Handled |  |
 | J10 | A friend pays back a different amount from the Lent item (part of it, or rounded) | No match. Waits as money received. | Partly | Match by person and offer "part paid back". |
@@ -233,10 +233,10 @@ Self-transfers and card bills are in section I. This section is one payment told
 | --- | --- | --- | --- | --- |
 | K1 | The bank and a UPI app, or the bank and the biller's thank-you, both send an SMS for one payment | One row. Settled by the 12-digit reference when both have it; else different wording within five minutes with names that fit; a biller's thank-you within two days. | Handled |  |
 | K2 | Two real payments of the same amount at one shop, minutes apart | Both kept, when the references differ or the wording is the same. | Handled |  |
-| K3 | Two SMS for one payment, more than five minutes apart, with no shared reference | Logged twice. | Partly | Widen the window when the names match and the two come from different senders (needs A10). |
-| K4 | A reference that isn't 12 digits (a NEFT UTR with letters, a 6-digit card approval code) | Not read as a reference. | Partly | Read what follows Ref, RRN, UTR or Txn ID, whatever its shape. |
-| K5 | A 12-digit number that isn't a reference (a loan account, a consumer number) on a fixed monthly payment | Any 12-digit number counts as the reference, and a matching reference means the same payment however far apart the two SMS are. Next month's SMS, same amount and same number, can be dropped as already logged while this phone still remembers the first one (its last 60 SMS payments). | Partly | Use a reference only when it is labelled, and only within three days. |
-| K6 | NEFT in two steps ("initiated", then "credited to beneficiary" hours later) | Different words, far apart, no 12-digit reference: logged twice. | Partly | Treat "initiated" as a notice and wait for the debit, or pair by UTR. |
+| K3 | Two SMS for one payment, more than five minutes apart, with no shared reference | With senders passed, two SMS from different senders whose names fit count as one payment up to three hours apart. | Handled | Widen the window when the names match and the two come from different senders (needs A10). |
+| K4 | A reference that isn't 12 digits (a NEFT UTR with letters, a 6-digit card approval code) | A reference is whatever follows Ref, RRN, UTR, Txn ID, approval code or UPI/, whatever its shape. | Handled | Read what follows Ref, RRN, UTR or Txn ID, whatever its shape. |
+| K5 | A 12-digit number that isn't a reference (a loan account, a consumer number) on a fixed monthly payment | Only a labelled number is a reference, and a shared one means one payment only within three days: next month's bill with the same consumer number logs. | Handled | Use a reference only when it is labelled, and only within three days. |
+| K6 | NEFT in two steps ("initiated", then "credited to beneficiary" hours later) | An “initiated” transfer with no debit is a notice and logs nothing. The later “credited to beneficiary” pairs with the debit by UTR, or by name within two days. | Handled | Treat "initiated" as a notice and wait for the debit, or pair by UTR. |
 | K7 | A card payment whose final amount differs from the first SMS (a tip, fuel, a hotel) | Two rows if a second SMS comes; the first amount if not. | Partly | Same card, same shop, within three days: replace the first amount. |
 | K8 | You typed the payment in first, then the SMS comes | Linked to your row, which takes the bank's amount. But any typed row of the same amount within a day absorbs the SMS, whatever its name, so a different payment of that amount is swallowed. | Partly | Need the names to fit, or ask. |
 | K9 | You deleted a row, and a later real payment has word-for-word the same SMS | Blocked for 120 days as "you deleted this before". | Partly | Same fix as A13: use arrival time. |
@@ -282,11 +282,11 @@ This is the largest risk to the product. The app reads SMS only; the email actio
 
 | ID | Scenario | What happens today | Status | What to do |
 | --- | --- | --- | --- | --- |
-| N1 | Small payments from January 2027. HDFC stops SMS for UPI payments of ₹500 or less on 1 January. ICICI stops SMS for all electronic transactions of ₹500 or less on 7 January. Canara will SMS only above ₹200 out and ₹500 in. All three keep emailing every transaction ([Gizbot, December 2026](https://www.gizbot.com/news/hdfc-icici-canara-bank-stop-sms-alerts-upi-payments-rs-500-january-2027-130341.html)). HDFC has skipped UPI debits up to ₹100 since June 2024 ([Business Standard](https://www.business-standard.com/finance/personal-finance/hdfc-bank-to-stop-sms-alerts-for-upi-payments-up-to-rs-100-check-details-124052901252_1.html)). | Never seen. For most people that is most of their daily payments: chai, autos, groceries, food orders. | Gap | Bring the email action back before launch and make it part of setup. Add a one-tap way to log a small spend (widget, Action button). Longer term: statement import or Account Aggregator. |
+| N1 | Small payments from January 2027. HDFC stops SMS for UPI payments of ₹500 or less on 1 January. ICICI stops SMS for all electronic transactions of ₹500 or less on 7 January. Canara will SMS only above ₹200 out and ₹500 in. All three keep emailing every transaction ([Gizbot, December 2026](https://www.gizbot.com/news/hdfc-icici-canara-bank-stop-sms-alerts-upi-payments-rs-500-january-2027-130341.html)). HDFC has skipped UPI debits up to ₹100 since June 2024 ([Business Standard](https://www.business-standard.com/finance/personal-finance/hdfc-bank-to-stop-sms-alerts-for-upi-payments-up-to-rs-100-check-details-124052901252_1.html)). | Never seen. For most people that is most of their daily payments: chai, autos, groceries, food orders. | Partly | Decided 17 December 2026: bank SMS stays the only automatic capture; alert emails are not coming back. Built: a “Log a payment” control (Control Center, Lock Screen, Action button) that opens Add in one tap, beside the Home Screen widget. Longer term: statement import or Account Aggregator. |
 | N2 | SMS that never reach this iPhone: the bank's number is on another phone, SMS alerts are off or email-only, roaming without SMS, a full inbox, a SIM or number change | Never seen. | Gap | Same as N1, plus import for back-filling (A24). |
-| N3 | The app can't tell that some payments are missing | "Quiet" only shows after seven days with no SMS at all. A person who gets large-payment SMS and no small ones looks healthy. | Gap | Check balances: when an SMS gives a balance, compare it with the last balance plus and minus what was logged since. A difference is money the app didn't see. Say so and offer to add it. |
+| N3 | The app can't tell that some payments are missing | Each SMS balance is compared with the last one plus and minus what was logged since. A difference is offered in review as “Money out not logged” or “Money in not logged” on that account. It stands aside when a row can’t be tied to one account, and a late payment SMS dated in the window takes the offered row’s place. | Handled | Check balances: when an SMS gives a balance, compare it with the last balance plus and minus what was logged since. A difference is money the app didn't see. Say so and offer to add it. |
 | N4 | A card hold that is charged later with no second SMS (hotels, fuel, cabs) | The hold is ignored, which is right only if a debit SMS follows. If none does, the payment is missed. | Partly | Keep a hold as a pending row that a later debit confirms, or that asks after a few days. |
-| N5 | Charges and credits the bank doesn't always text: quarterly SMS charges, card annual fees, small interest, standing instructions | Missed. | Gap | The balance check in N3 catches them. |
+| N5 | Charges and credits the bank doesn't always text: quarterly SMS charges, card annual fees, small interest, standing instructions | Caught by the balance check (N3) at the next SMS with a balance, and offered in review. | Handled | The balance check in N3 catches them. |
 | N6 | Refunds as store credit; spends from a wallet or gift balance | No SMS, so not seen (see I12). | Gap | Quick add, and the wallet setting in I12. |
 
 ## O. Several phones, sync, offline and account changes
@@ -295,7 +295,7 @@ A logged payment is a new record with its own ID, so it rarely collides. The ris
 
 | ID | Scenario | What happens today | Status | What to do |
 | --- | --- | --- | --- | --- |
-| O1 | No network when the SMS arrives | Once the server call fails, the app logs on this phone's saved copy and sends it when you're back online. The wait before it fails is the risk in A3. | Partly | Fix A3. |
+| O1 | No network when the SMS arrives | The SMS is queued first and logged on this phone's saved copy without asking the server. It goes up when you're back online. | Handled | Fix A3. |
 | O2 | A save is interrupted or the server is down | Kept on the phone and sent with the next save. A retry reuses its key, so nothing is applied twice. | Handled |  |
 | O3 | Two devices change the same record | The first to save wins. The other reloads and loses its change, with a note. All balances, the account list and the deleted-SMS list are one record, and the plan's ticks are another, so unrelated changes collide. | Partly | Merge these two records field by field. |
 | O4 | The server refuses one record in a save | Every change in that save is dropped and the server's copy is put back (see C12). | Partly | Refuse only the bad record. |
@@ -322,7 +322,7 @@ Review is where the app asks instead of guessing. Two things weaken it: nothing 
 | P8 | You review late | A settle-up made from a payment is dated the day you review it, not the day it was paid. Bills only tick for this month (E5). A budget warning never fires for a row you confirm in review (S15). | Partly | Use the payment's own date for the first two. |
 | P9 | A bank changes how it words its SMS | The word lists are compiled into the app, so a fix needs an App Store release. Only the setup guide can be changed from the server. | Partly | Deliver the word lists from the server with a version number. |
 | P10 | A format stops being read | An SMS with an amount that reads as nothing is ignored without being counted, so nobody finds out. | Gap | Count unread SMS by bank and reason, never the text. Alert on a jump. |
-| P11 | A user wants to report an SMS that was read wrong | No route, because the text never leaves the phone. | Won't build | Decided 18 Dec 2026: no SMS leaves the iPhone, not even one the user chooses to send. The opt-in report was built and then removed, with its table. Unread SMS are still counted by bank and reason (P10). |
+| P11 | A user wants to report an SMS that was read wrong | No route, because the text never leaves the phone. | Handled | Won’t build. Decided 18 Dec 2026: no SMS leaves the iPhone, not even one the user chooses to send. The opt-in report was built, then removed with its server table. Unread SMS are still counted by bank and reason (P10). |
 
 ## Q. Trust, privacy and abuse
 
@@ -330,7 +330,7 @@ Review is where the app asks instead of guessing. Two things weaken it: nothing 
 | --- | --- | --- | --- | --- |
 | Q1 | Where the SMS text goes | It stays on the phone. Only a fingerprint of it is synced. The capture logs don't contain it. | Handled |  |
 | Q2 | What the app says about privacy | The READMEs say transaction details never leave the device. Amounts, names and dates do sync; only the SMS text stays. The privacy policy is still dated 3 December. | Partly | Say "your SMS never leave your iPhone" and nothing wider. |
-| Q3 | Someone texts you a made-up bank alert | With no sender check (A10) it is treated as real. It can add a fake payment, teach the app an account that isn't yours, overwrite a balance, tick a bill or EMI as paid, or log a "salary" as income. | Gap | The sender check closes all of these. |
+| Q3 | Someone texts you a made-up bank alert | With the sender passed, a made-up alert from a person waits in review flagged, and can’t add an account, overwrite a balance, tick a bill or log income. | Handled | The sender check closes all of these. |
 | Q4 | OTP messages | Any SMS with Rs, INR or A/c is handed to the app, OTPs included. They are dropped and nothing is stored. | Handled |  |
 | Q5 | Review notifications on the lock screen | They show the shop and the amount. Settings has "Hide amounts"; whether it also covers notifications needs a look. | Check on iPhone |  |
 | Q6 | Server logs for pushes | They include notification titles and bodies. | Partly | Log IDs only. |
@@ -342,7 +342,7 @@ The core is already at Splitwise’s level (R26). These rows are what a Splitwis
 
 | ID | Scenario | What happens today | Status | What to do |
 | --- | --- | --- | --- | --- |
-| R1 | A friend on Android, or with no app at all | The app is iPhone only. That friend can only be a name in your group: they can’t see balances, add an expense or confirm a settle-up. The invite link shows them a page with the group’s name and a button to open the app. Splitwise works on phones and the web. | Gap | First, a read-only web page of the group behind the invite link (balances, expenses, a pay-by-UPI button). Then Android. |
+| R1 | A friend on Android, or with no app at all | The app is iPhone only. That friend can only be typed in as “Someone else” on one expense at a time: they can’t see balances, add an expense or confirm a settle-up. The invite link shows them a page with the group’s name and a button to open the app. Splitwise works on phones and the web. | Gap | First, a read-only web page of the group behind the invite link (balances, expenses, a pay-by-UPI button). Then Android. |
 | R2 | An expense with one friend, outside any group | Not possible; you need a two-person group. The Lent list is separate and the friend never sees it. | Gap | A one-to-one ledger per person, made the first time you split with them. |
 | R3 | Comments on an expense; a group chat | Neither. An expense has one note, written by whoever added it. | Gap | Comments on an expense, with a push. Skip chat unless people ask. |
 | R4 | A group expense that repeats (rent, Wi-Fi, the maid) | Not possible. A rule can split a bank SMS with a group, which covers it only for the person who pays by UPI. | Gap | “Repeat monthly” on an expense, added on its day with the same split. |
@@ -356,7 +356,7 @@ The core is already at Splitwise’s level (R26). These rows are what a Splitwis
 | R12 | Reminding people who owe you | A reminder is a message you send yourself through WhatsApp or the share sheet. The server’s scheduled reminders cover bills and EMIs, not debts. | Partly | A weekly push to members with the app who owe, with a per-group off switch. |
 | R13 | A default split that isn’t equal (a couple at 60/40) | A group remembers the kind of split, not the numbers. | Partly | Remember the percentages or shares per group. |
 | R14 | Expenses in another currency | You type the amount and the rate. It is stored in rupees, and balances are always in rupees. | Partly | Fill the day’s rate. Rupee-only balances are fine for now. |
-| R15 | Adding people | By name, or from people you have shared a group with. No contacts picker, and no match by phone number when a friend joins later. | Partly | Pick from contacts, and link by phone number when they sign up. |
+| R15 | Adding people | Only people you have already shared a group with can be added directly. Anyone else joins by the invite link, or is typed in as “Someone else” on a single expense. No contacts picker, and no match by phone number when a friend joins later. | Partly | Pick from contacts, and link by phone number when they sign up. |
 | R16 | The same person in a group twice | A friend who opens the invite and joins as someone new, without claiming their name, becomes a second member. The two can’t be merged. | Gap | “These are the same person”, moving expenses and balances to one. |
 | R17 | The owner deletes a group that still has balances | Allowed. It disappears for everyone, with a push, and can’t be brought back. | Partly | Show the open balances and ask. Keep it restorable (R5). |
 | R18 | An invite link that travels | Anyone who gets the link within 14 days can join and claim any unclaimed name, with that person’s balance. No approval by the owner. | Partly | Keep joining open. Push the owner each time a name is claimed, and let the owner undo the claim. |
@@ -367,7 +367,7 @@ The core is already at Splitwise’s level (R26). These rows are what a Splitwis
 | R23 | An expense added offline | Saved on the phone with its own ID and sent later. A retry can’t add it twice. | Handled |  |
 | R24 | Leaving or removing someone; a deleted account; the owner leaving | Nobody leaves until settled. A deleted account stays as a name so balances hold. Ownership passes to the longest-standing member with the app. | Handled |  |
 | R25 | Rounding | Whole rupees. ₹100 among three is 34, 33, 33, and the server checks every split adds up. | Handled |  |
-| R26 | What already matches | Shared groups by link or QR; people without the app who claim their name later; equal, exact, percent, shares and item splits; several payers; simplify debts; settle by UPI app or cash for any amount; balances per group and per person, with “settle everything”; receipts; CSV export; pushes; trip mode, budget and kitty. | Handled |  |
+| R26 | What already matches | Shared groups by link or QR; guests on an expense who can claim their name later; equal, exact, percent, shares and item splits; several payers; simplify debts; settle by UPI app or cash for any amount; balances per group and per person, with “settle everything”; receipts; CSV export; pushes; trip mode, budget and kitty. | Handled |  |
 
 ## S. Goals & plans tab: the money plan
 
@@ -418,39 +418,39 @@ A goal today is a number you add to. It isn’t tied to any real money, and it c
 | T3 | Taking money out, or fixing a wrong amount | Not possible. Saved only goes up. Editing changes the name, target and date. | Gap | Take out, and delete an entry. |
 | T4 | When each amount was added | Not stored. “This month” and “Earlier” are worked out from this month’s entries. | Partly | Date each entry. |
 | T5 | A SIP or RD meant for a goal | Its SMS is logged as saved. It isn’t added to any goal. | Gap | Let a bill, SIP or rule feed a goal. |
-| T6 | A goal with no date | No monthly figure, and the Invest tab lists it as undated. | Handled |  |
+| T6 | A goal with no date | No monthly figure. Grow lists it as undated and asks for a date. | Handled |  |
 | T7 | The date passes before the goal is reached | The whole remainder becomes “to add this month”. Nothing offers to move the date. | Partly | Say it is overdue and offer a new date. |
-| T8 | A goal years away | What’s left divided by the months. Money that grows while invested isn’t counted, and neither are rising prices. | Partly | For goals over three years, show both, with the assumptions stated. |
+| T8 | A goal years away | What’s left divided by the months, with no growth or inflation assumption. A plain reminder says to revisit the target. | Handled | Done. |
 | T9 | The emergency fund | Recognised only when a goal’s name contains “emergency”. | Partly | A switch on the goal. |
 | T10 | A group goal | It is stored in your account only. Other members don’t see it and can’t add to it. The screen can show other people’s amounts, but only yours are ever recorded. | Gap | Store it with the group on the server, like an expense. |
 | T11 | A goal falls behind | No alert (S27). | Gap | A monthly nudge when this month isn’t covered. |
 | T12 | A finished goal | It shows Reached and stays in the list. It can go past its target. There is no close, archive or “I spent it” step. | Gap | Offer two endings: “I spent it”, which archives the goal, and “Keep saving”, which raises the target. |
 | T13 | Deleting a goal | Asks first. The saved amount and history go for good. This month’s entries for it still count in saved this month. | Partly | Remove those entries too, or archive instead of delete. |
-| T14 | Several goals at once | No order of your own. The Invest tab decides who gets money first (U11). | Gap | Order goals by date to start with, and let the user drag to rank them. |
+| T14 | Several goals at once | Grow groups goals by when their money is needed. Goals due the same month keep the plan’s ranking order, and the ranking still orders the money plan. | Handled | Done. |
 
-## U. Goals & plans tab: the Invest plan
+## U. Goals & plans tab: Grow
 
-The Invest tab says where next month’s savings should go. It doesn’t know what you hold or what you actually invested.
+Grow shows where you stand: the basics, what you keep each month, goals by when their money is needed, and holdings by type. It never says where money should go.
 
 | ID | Scenario | What happens today | Status | What to do |
 | --- | --- | --- | --- | --- |
-| U1 | What the tab gives | A monthly split of the plan’s savings across equity, debt, gold, cash and loan payoff, from nine answers, your age, your EMIs and your goals. It never names a fund or a share and says it isn’t investment advice. | Handled |  |
-| U2 | No money plan yet | Nothing is shown until there is a money plan and all nine answers. | Gap | Allow it, from a typed monthly amount or the real saving rate (V). |
-| U3 | A month where you saved less than planned | The split uses the plan’s savings target, not what you saved. | Partly | After payday, use what is really left. |
-| U4 | What you actually invested | SIP and investment SMS are logged as saved, not sorted into equity, debt or gold. The tab never compares plan with reality. | Gap | Sort investment SMS by type (fund house and scheme words, FD, gold) and show plan against actual. |
-| U5 | What you already hold | Not asked. The mix is for new money only, so someone already 90% in equity gets the same answer. No rebalancing. | Gap | Ask for rough holdings by type, once. Point new money at whatever is short. |
-| U6 | What it adds up to | No projection: no growth over time, no yearly step-up, no rising prices, no retirement figure. | Gap | A simple projection with stated assumptions and a low and high range. |
-| U7 | Tax | Nothing on 80C, NPS, the two tax regimes or tax on gains. | Partly | Stay out of tax. Say in the notice that tax isn’t considered. |
-| U8 | Age not set | The quiz asks for it when it is missing. If it is cleared afterwards, 30 is assumed without saying so. | Partly | Ask for it. |
-| U9 | The emergency fund figure | Taken from a quiz answer in bands, unless a goal is named “emergency”. The answer never moves as you save. | Partly | Use the emergency goal (T9), or ask again every few months. |
-| U10 | Costly debt | A one-time answer sends 25% or 50% of savings to loans. It isn’t linked to the card dues the app already learns from SMS. | Partly | When a card’s dues carry over between statements, raise it here. |
-| U11 | Several dated goals | Funded in the order they were created. The code’s own note says soonest first. A far goal can take money a near one needs. | Partly | Sort by date, or by the user’s ranking (T14). |
-| U12 | Goals need more than there is; a group goal | The shortfall is shown. A group goal counts only your share. | Handled |  |
-| U13 | Life changes | You can change your answers at any time, and age moves by itself. Nothing prompts you after a new EMI, a new dependant or a year. | Partly | Ask again yearly, and when a new EMI appears. |
-| U14 | Insurance | Health and life cover are yes-or-no checks from the answers. No policy, sum or renewal date. | Partly | Tie the check to a yearly bill for the premium (S10). |
-| U15 | Idle cash | Balances are known from SMS. Nothing notices money far above the emergency fund sitting in a savings account. | Gap | Mention it at most once a month, as an observation, without naming a product. |
+| U1 | What the tab gives | Grow shows three basics first: a cushion of six months of costs, costly interest (18% a year or more), and health and term cover. Then what you keep each month, each dated goal by when its money is needed, and holdings by type as you gave them, under a notice that this is general information, not advice. | Handled | Done. |
+| U2 | No money plan yet | Grow works without a money plan: it reads the financial picture. There is no typed monthly amount. | Handled | Done. |
+| U3 | A month where you saved less than planned | Grow shows what you actually keep each month, and how steady it has been across your logged months. | Handled | Done. |
+| U4 | What you actually invested | Dropped. Grow never splits money between asset types, so there is no planned mix to compare with what you invested. | Handled | Done. |
+| U5 | What you already hold | Holdings by type are shown as you gave them, as information. Nothing is worked out from them, and new money isn’t steered anywhere. | Handled | Done. |
+| U6 | What it adds up to | Dropped. Grow makes no projection and predicts no returns, and Wren’s server prompt forbids return predictions. | Handled | Done. |
+| U7 | Tax | Grow stays out of tax. Its notice says it is general information, not advice. | Handled | Done. |
+| U8 | Age not set | Grow doesn’t ask for age. Nothing on the screen depends on it. | Handled | Done. |
+| U9 | The emergency fund figure | The cushion is a basic: six months of costs, checked against your balances. When the data can’t tell, Grow asks, and the answer carries a “You said” label. | Handled | Done. |
+| U10 | Costly debt | Costly interest (18% a year or more) is a basic, worked out from loan rates and card dues that carry over. When the data can’t tell, Grow asks and labels the answer “You said”. | Handled | Done. |
+| U11 | Several dated goals | Each dated goal is listed by when its money is needed, with a band label: under 3 years “Keep it safe”, 3 to 7 years “Part safe, part growth”, 7 years or more “Room to grow”. Nothing is funded in rank order. | Handled | Done. |
+| U12 | Goals need more than there is; a group goal | “Your goals need…” totals your shares against what you keep, so a shortfall shows. A group goal shows the group’s monthly figure and your share: “₹X a month between N of you · your share ₹Y”. | Handled | Done. |
+| U13 | Life changes | The basics are rechecked yearly, or after a new EMI appears. | Handled | Done. |
+| U14 | Insurance | Health and term cover are a basic. Term cover is stored in the financial picture, and older app versions that save the picture without it no longer wipe it. | Handled | Done. |
+| U15 | Idle cash | Dropped. Grow gives no idle-cash note, because it doesn’t steer money. | Handled | Done. |
 | U16 | Acting on the plan | Nothing to tap. No SIP set-up and no partner links. | Handled | Not for now. Naming a product or setting up a SIP needs legal advice first. |
-| U17 | Guard rails | A short horizon or “I’d sell everything” caps the risk level, equity is capped by age, and a goal’s mix follows how soon it is due. | Handled |  |
+| U17 | Guard rails | Replaced by the three time bands on each dated goal. There is no risk level or age cap, and old Invest answers still load. | Handled | Done. |
 
 ## V. The financial picture: one source for both plans
 
@@ -496,37 +496,31 @@ Net worth is then cash, holdings and money owed to you, minus card debt, loans a
 | Sinking funds | A fixed list of ideas with fixed amounts | Yearly and quarterly bills, and what was really paid in those months last year (needs S10) |
 | Debt payoff | EMIs, with every rate assumed to be 14% | The amount outstanding and the rate of each loan, with carried card debt included |
 
-### The Invest questions, built on the picture
+### Grow’s questions, built on the picture
 
-| Question | Today | With the picture |
-| --- | --- | --- |
-| How steady is your income | Asked | Filled in from six months of credits; the user confirms |
-| Who depends on you | Asked | Asked |
-| How long would your savings last | Asked, in four bands | Worked out from balances and real monthly needs. Asked only when balances are missing |
-| Costly debt | Asked: none, a little, a lot | Filled in from carried card dues, finance charges and loan rates; the user confirms |
-| Health insurance | Asked | Asked, with a hint when premiums are seen |
-| Have you invested before | Asked | Filled in from investment payments seen |
-| A 20% fall | Asked | Asked |
-| Growth or safety | Asked | Asked, or merged with the question above |
-| When you need the money | Asked once for everything | Goals carry their own dates. Asked only for money with no goal |
+Grow asks about four basics. Each is worked out from the picture where it can be, and asked only when it can’t.
 
-Three questions to add:
+| Question | Where the answer comes from |
+| --- | --- |
+| Emergency cushion | Balances against six months of costs. Asked when balances are missing |
+| Costly debt | Loan rates and card dues that carry over; costly means 18% a year or more. Asked when the data can’t tell |
+| Health cover | Asked |
+| Term cover | Asked, and stored in the picture. Older app versions that save the picture without it no longer wipe it |
 
-1. **What do you already hold?** Rough amounts by type, including PF and NPS through work. The mix is then worked out for the whole portfolio, and new money goes to whatever is short.
-2. **How much do you invest each month already?** Filled in from SIPs seen; the user confirms.
-3. **When do you want to stop working?** It sets the horizon for long-term money.
+An asked answer carries a “You said” label. The basics are rechecked yearly, or after a new EMI.
 
-### What changes in the Invest plan
+### The Grow screen
 
-- The amount to invest is what is really left after spending, not the plan’s target (U3).
-- The emergency fund and costly debt are known figures, not quiz answers (U9, U10).
-- The mix is compared with what you hold and with what you actually invested (U4, U5).
-- It still works by type of asset only. Naming a fund or a share would change the regulatory position and needs legal advice first.
+- The three basics come first: the cushion, costly interest, and health and term cover. Unfinished ones lead the screen but don’t hide the rest.
+- Then what you keep each month, and how steady it has been across logged months.
+- Then each dated goal by when its money is needed: under 3 years “Keep it safe”, 3 to 7 years “Part safe, part growth”, 7 years or more “Room to grow”. A group goal shows the group’s monthly figure and your share.
+- Then holdings by type, as you gave them. Nothing is worked out from them.
+- It never splits money between asset types, names a fund or product, predicts returns or projects growth. It works without a money plan, and old Invest answers still load.
 
 ### Order to build it
 
 1. Work the picture out from data the app already has, and show it on one screen.
-2. Add the three asks: holdings by type, each loan’s amount outstanding and rate, and monthly investing to confirm.
+2. Ask only Grow’s four basics questions (cushion, costly debt, health cover, term cover). Holdings by type are an optional card.
 3. Switch both plans to read from the picture.
 4. Later: a statement import for holdings.
 
@@ -551,4 +545,4 @@ For the Groups tab and the Goals & plans tab, in this order:
 4. **Goals tied to real money that can also go down (T2, T3, T5).**
 5. **Choices that are saved and do nothing (S18, S19, S20).** Act on them or remove the questions.
 6. **The rest of Splitwise (R2, R4 to R7, R10).** One-to-one expenses, repeating expenses, restore, history, search and import.
-7. **Invest: plan against what really happened (U4, U5).**
+7. **Grow: done on 18 December 2026 (U4 dropped; U5 shows holdings as information).**
