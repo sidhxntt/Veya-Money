@@ -149,6 +149,8 @@ struct GroupsHomeView: View {
             TabHeading(title: "Groups", font: Almanac.font(35, .bold))
             // Drawn like the back button: the same outlined circle.
             HStack(spacing: 8) {
+                // Joining someone else's group: the code from their invite, or the link pasted.
+                if AppConfig.shared.invites { InviteCodeEntry(compact: true) }
                 IconCircleButton(systemName: "person.2", label: "People") {
                     store.push(.people)
                 }

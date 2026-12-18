@@ -93,16 +93,41 @@ struct AddByNameField: View {
 }
 
 /// "Have an invite code?": for when the link someone sent is hard to find again. Type the code, or paste the whole
-/// link, and the join sheet opens as if the link had been tapped.
+/// link, and the join sheet opens as if the link had been tapped. A row with its words (New group, People), or
+/// `compact`: the round ticket button in the Groups tab's header.
 struct InviteCodeEntry: View {
     @Environment(AppStore.self) private var store
+    var compact = false
     @State private var asking = false
     @State private var text = ""
 
     var body: some View {
+        Group {
+            if compact {
+                IconCircleButton(systemName: "ticket", label: "Join a group with an invite code") { ask() }
+            } else {
+                row
+            }
+        }
+        .alert("Join with a code", isPresented: $asking) {
+            TextField("Code or link", text: $text)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Button("Join") { join() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The 8 characters at the end of an invite link, or the whole link.")
+        }
+    }
+
+    private func ask() {
+        text = ""
+        asking = true
+    }
+
+    private var row: some View {
         Button {
-            text = ""
-            asking = true
+            ask()
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "ticket")
@@ -130,15 +155,6 @@ struct InviteCodeEntry: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .alert("Join with a code", isPresented: $asking) {
-            TextField("Code or link", text: $text)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-            Button("Join") { join() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The 8 characters at the end of an invite link, or the whole link.")
-        }
     }
 
     private func join() {
