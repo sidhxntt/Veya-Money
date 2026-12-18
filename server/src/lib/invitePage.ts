@@ -1,7 +1,8 @@
 /**
- * The page someone sees when they open an invite link without the app. It follows the Groups tab in the app:
- * black dotted ground, the group's own cover paint, white type, the white pill, near-black panels with a hairline.
- * Nothing here needs a database or a login: what it shows is the group's name and the invite's code.
+ * The page someone sees when they open an invite link without the app. It follows the app: the poured-chrome
+ * ground of its question screens (Your investing, the money plan set-up), the group's own cover paint, white type,
+ * the white button, near-black panels with a hairline. Nothing here needs a database or a login: what it shows is
+ * the group's name and the invite's code.
  */
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -15,8 +16,9 @@ const PAINTS = [
 ] as const;
 
 const STYLE = `
-  html,body{margin:0;background:#000}
-  .vm{box-sizing:border-box;min-height:100vh;padding:28px 20px 36px;background:#000 radial-gradient(circle at 4px 4px,#303034 .8px,transparent 1px) 0 0/8px 8px;font:500 15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#F5F5F7;-webkit-font-smoothing:antialiased}
+  html,body{margin:0;background:radial-gradient(120% 55% at 85% 0,rgba(230,235,242,.07),transparent 60%),radial-gradient(90% 50% at 0 62%,rgba(230,235,242,.05),transparent 60%),#060607;background-attachment:fixed}
+  #vm-bg{position:fixed;top:0;left:0;width:100%;height:100%;opacity:0;transition:opacity .6s}
+  .vm{position:relative;box-sizing:border-box;min-height:100vh;padding:28px 20px 36px;font:500 15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#F5F5F7;-webkit-font-smoothing:antialiased}
   .vm *{box-sizing:border-box}
   .vm-in{max-width:400px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
   .vm-brand{margin:0 4px 4px;font-size:15px;font-weight:600;color:#9A9AA2}
@@ -27,9 +29,9 @@ const STYLE = `
   .vm-name{margin:0;font-size:30px;line-height:1.12;font-weight:700;letter-spacing:-.01em;color:#fff;overflow-wrap:anywhere}
   .vm-line{margin:8px 0 0;font-size:14px;color:rgba(255,255,255,.82)}
   .vm-btn{display:flex;align-items:center;justify-content:center;min-height:54px;padding:10px 20px;border-radius:999px;font-size:16px;font-weight:600;text-align:center;text-decoration:none}
-  .vm-pill{color:#0A0A0C;background:radial-gradient(80px 80px at 50% 0,#fff 0,#fff 55%,#DBDBDB 100%);box-shadow:0 0 13px rgba(255,255,255,.42),0 10px 11px rgba(0,0,20,.7),inset 0 0 0 1px rgba(255,255,255,.55)}
-  .vm-ghost{color:#F5F5F7;background:#141416;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
-  .vm-panel{padding:20px;border-radius:26px;background:#141416;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+  .vm-pill{color:#0A0A0C;background:#F5F5F7}
+  .vm-ghost{color:#F5F5F7;background:#141416;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+  .vm-panel{padding:20px;border-radius:26px;background:#141416;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
   .vm-h{margin:0 0 12px;font-size:15px;font-weight:600;color:#F5F5F7}
   .vm-steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
   .vm-steps li{display:flex;align-items:flex-start;gap:12px;font-size:14px;color:#F5F5F7}
@@ -45,6 +47,51 @@ const STYLE = `
   .vm-gone .vm-line{color:#9A9AA2}
 `;
 
+/**
+ * The ground: the app's poured chrome (`Design/Shaders/PouredChrome.metal`) in WebGL, under the same 86% shade its
+ * question screens lay over it. Same noise, same studio, same clock; a finger dents it as in the app. Drawn small
+ * and at 30 frames a second, still for someone who asked for less motion, and left to the page's plain dark ground
+ * where WebGL isn't there.
+ */
+const GROUND = `(function(){
+var c=document.getElementById('vm-bg');if(!c)return;
+var g=c.getContext('webgl',{antialias:false,alpha:false});if(!g)return;
+var F='precision highp float;uniform vec2 s;uniform float t;uniform vec3 q;'
++'float ha(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}'
++'float no(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(ha(i),ha(i+vec2(1.,0.)),f.x),mix(ha(i+vec2(0.,1.)),ha(i+vec2(1.,1.)),f.x),f.y);}'
++'float fb(vec2 p){return .6*no(p)+.3*no(p*2.03+vec2(13.1,7.7))+.1*no(p*4.1+vec2(3.3,9.1));}'
++'float st(float a,float b,float x){float k=clamp((x-a)/(b-a),0.,1.);return k*k*(3.-2.*k);}'
++'float hi(vec2 p,vec2 m,float tt){vec2 w=p+1.1*vec2(fb(p*.8+vec2(0.,tt)),fb(p*.8+vec2(5.2,-tt*.8)));float h=fb(w*1.15+vec2(tt*.35,0.));float d=length(p-m);h-=q.z*.30*exp(-d*d/.05);h+=q.z*.03*sin(d*26.-t*6.)*exp(-d*2.6);return h;}'
++'float ro(vec3 r){float y=r.y;float v=.10+.40*st(-.9,.9,y);v+=1.25*st(.22,.40,y)*st(.88,.62,y);v*=1.-.22*st(.12,0.,abs(y+.03));v+=.6*st(.10,0.,abs(y+.46));v+=.22*st(.45,.95,abs(r.x));return v;}'
++'void main(){float asp=s.x/s.y;vec2 uv=gl_FragCoord.xy/s-.5;vec2 p=uv*vec2(asp,1.)*1.15;vec2 m=(q.xy-.5)*vec2(asp,1.)*1.15;float tt=t*.09;float e=.012;'
++'float h=hi(p,m,tt);vec3 n=normalize(vec3(h-hi(p+vec2(e,0.),m,tt),h-hi(p+vec2(0.,e),m,tt),e*.85));vec3 r=reflect(vec3(0.,0.,-1.),n);float v=ro(r);'
++'vec3 col=vec3(.902,.922,.949)*v;col*=mix(vec3(.80,.88,1.),vec3(1.),st(.1,.8,v));col=1.-exp(-col*1.35);col*=1.-.35*dot(uv,uv);col+=(ha(gl_FragCoord.xy)-.5)*.015;'
++'gl_FragColor=vec4(col*.14,1.);}';
+function sh(k,src){var o=g.createShader(k);g.shaderSource(o,src);g.compileShader(o);return o}
+var p=g.createProgram();g.attachShader(p,sh(g.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));g.attachShader(p,sh(g.FRAGMENT_SHADER,F));g.linkProgram(p);
+if(!g.getProgramParameter(p,g.LINK_STATUS))return;
+g.useProgram(p);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);
+var a=g.getAttribLocation(p,'a');g.enableVertexAttribArray(a);g.vertexAttribPointer(a,2,g.FLOAT,false,0,0);
+var uS=g.getUniformLocation(p,'s'),uT=g.getUniformLocation(p,'t'),uQ=g.getUniformLocation(p,'q');
+var still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+var clock=20,last=0,x=.5,y=.5,tx=.5,ty=.5,on=0,onT=0,going=false;
+function fit(){var k=Math.min(1,window.devicePixelRatio||1)*.6;var w=Math.max(2,Math.round(c.clientWidth*k)),h=Math.max(2,Math.round(c.clientHeight*k));if(c.width!==w||c.height!==h){c.width=w;c.height=h}g.viewport(0,0,w,h)}
+function draw(now){
+if(last&&now-last<30&&!still){requestAnimationFrame(draw);return}
+var dt=last?Math.min(.1,(now-last)/1000):1/30;last=now;
+if(!still)clock+=dt;
+var e=1-Math.exp(-dt*7);x+=(tx-x)*e;y+=(ty-y)*e;on+=(onT-on)*(1-Math.exp(-dt*(onT>on?6:2.2)));
+fit();g.uniform2f(uS,c.width,c.height);g.uniform1f(uT,clock);g.uniform3f(uQ,x,y,still?0:on);g.drawArrays(g.TRIANGLES,0,3);c.style.opacity='1';
+if(!still&&!document.hidden){requestAnimationFrame(draw)}else{going=false}}
+function go(){if(going)return;going=true;last=0;requestAnimationFrame(draw)}
+function aim(ev){var r=c.getBoundingClientRect();tx=(ev.clientX-r.left)/Math.max(1,r.width);ty=1-(ev.clientY-r.top)/Math.max(1,r.height);if(on<.02){x=tx;y=ty}onT=1}
+function away(){onT=0}
+window.addEventListener('pointerdown',aim,{passive:true});window.addEventListener('pointermove',aim,{passive:true});
+window.addEventListener('pointerup',away,{passive:true});window.addEventListener('pointercancel',away,{passive:true});document.addEventListener('pointerleave',away);
+window.addEventListener('resize',function(){if(still)go()});document.addEventListener('visibilitychange',function(){if(!document.hidden)go()});
+go();
+})();`;
+
 export interface InvitePage {
   /** False for a link that has expired, been used, been reset, or never existed. */
   live: boolean;
@@ -53,6 +100,8 @@ export interface InvitePage {
   colorIndex?: number;
   /** The App Store page, once the app is listed. Without it the page has no download button. */
   storeUrl?: string | null;
+  /** The page's script runs under this nonce; the route sends the same one in its Content-Security-Policy. */
+  nonce?: string;
 }
 
 /** The cover's paint: the group's four colours poured over each other. */
@@ -61,7 +110,7 @@ const cover = (index: number) => {
   return `background:radial-gradient(70% 60% at 92% 4%,${bright} 0,transparent 62%),radial-gradient(75% 65% at 6% 12%,${light} 0,transparent 60%),radial-gradient(120% 95% at 50% 108%,${deep} 0,transparent 68%),${main}`;
 };
 
-export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl }: InvitePage): string {
+export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl, nonce }: InvitePage): string {
   const title = live ? `Join ${groupName} on Veya Money` : 'This invite has expired';
   const body = live
     ? `<section class="vm-cover" style="${cover(colorIndex)}">
@@ -90,8 +139,9 @@ ${storeUrl ? `<a class="vm-btn vm-ghost" href="${escape(storeUrl)}">Get the app<
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#000000">
 <title>${escape(title)}</title>
 <style>${STYLE}</style></head>
-<body><main class="vm"><div class="vm-in">
+<body><canvas id="vm-bg" aria-hidden="true"></canvas><main class="vm"><div class="vm-in">
 <p class="vm-brand">Veya Money</p>
 ${body}
-</div></main></body></html>`;
+</div></main>
+<script${nonce ? ` nonce="${escape(nonce)}"` : ''}>${GROUND}</script></body></html>`;
 }

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { config } from '../config.js';
 import { prisma } from '../lib/db.js';
@@ -35,8 +36,12 @@ linksRouter.get('/invite/:code', async (req, res) => {
     ? (await prisma.groupMember.findFirst({ where: { id: invite.memberId, leftAt: null }, select: { userId: true } }))?.userId != null
     : false;
   const live = invite && !invite.group.deleted && invite.expiresAt > new Date() && !spent;
+  // The page carries its own styles and one script (its moving ground): allowed by nonce, and nothing else is.
+  const nonce = randomBytes(16).toString('base64');
+  res.set('Content-Security-Policy',
+    `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
   res.type('html').set('cache-control', 'no-store').send(invitePage({
-    live: Boolean(live), code, groupName: invite?.group.name, colorIndex: invite?.group.colorIndex,
+    live: Boolean(live), code, nonce, groupName: invite?.group.name, colorIndex: invite?.group.colorIndex,
     // TODO(app-store): set APP_STORE_URL once the app is listed.
     storeUrl: config.APP_STORE_URL,
   }));
