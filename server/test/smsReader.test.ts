@@ -53,38 +53,11 @@ describe('bank SMS the app couldn\'t read (P10)', () => {
   });
 });
 
-describe('sending an SMS that was read wrong (P11)', () => {
-  it('keeps the masked text apart from the account, refuses any digit, and is cleared after 90 days', async () => {
+describe('sending an SMS in (P11, removed)', () => {
+  it('is gone: nothing sent is read or kept', async () => {
     const s = await signIn();
-    const text = 'Rs.X,XXX.XX debited from A/c XXXXXX on XX-XX-XX to VPA kabir.r@okicici. Ref XXXXXXXXXXXX';
-    await api().post('/v1/captures/report').set(s.auth).set('X-App-Version', '1.0.2')
-      .send({ text, bank: 'hdfc', problem: 'amount', words: 3 }).expect(204);
-
-    // A digit the phone missed, in any script, is refused, not kept.
-    await api().post('/v1/captures/report').set(s.auth).send({ text: 'Rs.450 debited', bank: 'hdfc', problem: 'amount' }).expect(400);
-    await api().post('/v1/captures/report').set(s.auth).send({ text: 'रु ४५० डेबिट', bank: 'sbi', problem: 'missed' }).expect(400);
-    await api().post('/v1/captures/report').set(s.auth).send({ text: 'Rs.XXX debited', bank: 'hdfc', problem: 'everything' }).expect(400);
-    await api().post('/v1/captures/report').send({ text: 'Rs.XXX debited', problem: 'missed' }).expect(401);
-
-    const kept = await prisma.smsReport.findMany({ where: { text } });
-    expect(kept).toHaveLength(1);
-    expect(kept[0]).toMatchObject({ bank: 'hdfc', problem: 'amount', words: 3, appVersion: '1.0.2' });
-    // Nothing about who sent it.
-    expect(Object.keys(kept[0]!).sort()).toEqual(['appVersion', 'bank', 'createdAt', 'id', 'problem', 'text', 'words']);
-    expect(JSON.stringify(kept[0])).not.toContain(s.userId);
-    expect((await api().get('/metrics').expect(200)).text).toMatch(/veyamoney_sms_reports_total\{bank="hdfc",problem="amount"\} [1-9]/);
-
-    // Whoever runs Veya Money reads them in /admin.
-    config.ADMIN_TOKEN = 'a'.repeat(40);
-    const admin = { Authorization: `Bearer ${'a'.repeat(40)}` };
-    const listed = await api().get('/admin/sms-reports?bank=hdfc').set(admin).expect(200);
-    expect(listed.body.reports.map((r: { text: string }) => r.text)).toContain(text);
-    await api().get('/admin/sms-reports').expect(401);
-
-    const old = await prisma.smsReport.create({ data: { text: 'Rs.XXX old', bank: 'sbi', problem: 'missed', createdAt: new Date(Date.now() - 91 * 86_400_000) } });
-    const removed = await runCleanup();
-    expect(removed.smsReports).toBeGreaterThanOrEqual(1);
-    expect(await prisma.smsReport.findUnique({ where: { id: old.id } })).toBeNull();
-    expect(await prisma.smsReport.findUnique({ where: { id: kept[0]!.id } })).not.toBeNull();
+    const res = await api().post('/v1/captures/report').set(s.auth)
+      .send({ text: 'Rs.XXX debited', bank: 'hdfc', problem: 'amount' }).expect(410);
+    expect(res.body.error.code).toBe('gone');
   });
 });

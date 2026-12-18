@@ -322,7 +322,7 @@ Review is where the app asks instead of guessing. Two things weaken it: nothing 
 | P8 | You review late | A settle-up made from a payment is dated the day you review it, not the day it was paid. Bills only tick for this month (E5). A budget warning never fires for a row you confirm in review (S15). | Partly | Use the payment's own date for the first two. |
 | P9 | A bank changes how it words its SMS | The word lists are compiled into the app, so a fix needs an App Store release. Only the setup guide can be changed from the server. | Partly | Deliver the word lists from the server with a version number. |
 | P10 | A format stops being read | An SMS with an amount that reads as nothing is ignored without being counted, so nobody finds out. | Gap | Count unread SMS by bank and reason, never the text. Alert on a jump. |
-| P11 | A user wants to report an SMS that was read wrong | No route, because the text never leaves the phone. | Gap | Add an opt-in "send this SMS": one message, digits masked, shown to the user before it goes. |
+| P11 | A user wants to report an SMS that was read wrong | No route, because the text never leaves the phone. | Won't build | Decided 18 Dec 2026: no SMS leaves the iPhone, not even one the user chooses to send. The opt-in report was built and then removed, with its table. Unread SMS are still counted by bank and reason (P10). |
 
 ## Q. Trust, privacy and abuse
 

@@ -65,17 +65,6 @@ adminRouter.post('/jobs/:queue/:id/retry', async (req, res) => {
   res.json({ retried: true });
 });
 
-/** SMS people sent in because one was read wrong, newest first, optionally for one bank: to fix the reader
- *  (and PARSER_WORDS). Digits are already X; none is linked to an account. */
-adminRouter.get('/sms-reports', async (req, res) => {
-  const { bank, limit } = query(req, z.object({
-    bank: z.string().max(32).optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(50),
-  }));
-  const reports = await prisma.smsReport.findMany({ where: bank ? { bank } : {}, orderBy: { createdAt: 'desc' }, take: limit });
-  res.json({ reports });
-});
-
 /** One account at a glance: sign-ins, sessions, devices, what it has synced, and its groups with balances. */
 adminRouter.get('/users/:id', async (req, res) => {
   const id = z.string().uuid().safeParse(req.params.id);

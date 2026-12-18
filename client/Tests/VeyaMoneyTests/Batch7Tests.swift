@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import VeyaMoney
 
-/// Seeing breakage early (edge cases P9, P10, P11): word lists the server can change, counts of SMS the app
-/// couldn't read, and one SMS someone chooses to send, digits masked.
+/// Seeing breakage early (edge cases P9, P10): word lists the server can change, counts of SMS the app
+/// couldn't read. Never the text.
 struct Batch7Tests {
     /// A bank rewords its debit alerts to "drawn from", which the app's own lists don't know.
     private let reworded = "Rs 450.00 drawn from A/c XX1234 at SWIGGY on 02-12-26. Avl Bal Rs 12,000.00 -HDFC Bank"
@@ -127,29 +127,5 @@ struct Batch7Tests {
         let sent = String(data: (try? JSONSerialization.data(withJSONObject: body)) ?? Data(), encoding: .utf8) ?? ""
         for piece in ["SWIGGY", "Swiggy", "450", "1234", "5678", "rent", "drawn"] { #expect(!sent.contains(piece)) }
         #expect(CaptureLog.unreadBody([:], words: 0) == nil)
-    }
-
-    // MARK: P11 sending one SMS, by choice
-
-    @Test func p11EveryDigitIsMaskedBeforeItCanGo() {
-        let sms = "Rs.1,450.50 debited from A/c XX0937 on 02-12-26 to VPA kabir.9812@okicici. Ref 334455667788 -HDFC Bank"
-        let masked = SMSReport.masked(sms)
-        #expect(masked == "Rs.X,XXX.XX debited from A/c XXXXXX on XX-XX-XX to VPA kabir.XXXX@okicici. Ref XXXXXXXXXXXX -HDFC Bank")
-        #expect(SMSReport.masked("रु ४५० डेबिट, खाता १२३४") == "रु XXX डेबिट, खाता XXXX")
-        let digits = masked.filter(\.isNumber)
-        #expect(digits.isEmpty)
-    }
-
-    @Test func p11OnlyTheMaskedTextBankProblemAndWordsGo() {
-        let sms = "Rs.1,450.50 debited from A/c XX0937 on 02-12-26 to VPA swiggy@icici. -HDFC Bank"
-        let payload = SMSReport.payload(sms, problem: .amount, words: 2)
-        #expect(Set(payload.keys) == ["text", "bank", "problem", "words"])
-        #expect(payload["text"] as? String == SMSReport.masked(sms))
-        #expect(payload["bank"] as? String == "hdfc")
-        #expect(payload["problem"] as? String == "amount")
-        #expect(payload["words"] as? Int == 2)
-        let sentDigits = (payload["text"] as? String ?? "").filter(\.isNumber)
-        #expect(sentDigits.isEmpty)
-        #expect(SMSReport.payload("debited from your account", problem: .missed, words: 0)["bank"] as? String == "unknown")
     }
 }
