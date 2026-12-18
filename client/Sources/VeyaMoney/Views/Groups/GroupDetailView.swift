@@ -1878,24 +1878,113 @@ struct GroupSettingsView: View {
     @Environment(AppStore.self) private var store
     let groupID: String
 
+    @State private var page: GroupSettingsPage = .details
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                if let group = store.groups[groupID] {
-                    GroupSettingsTab(group: group)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 12) {
+                    if let group = store.groups[groupID] {
+                        GroupSettingsTab(group: group, page: page)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                // Room for the bar floating over the foot of the screen.
+                .padding(.bottom, 120)
+                .id("top")
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 40)
+            // Each part starts from its top. What's typed stays: the parts share one set of fields.
+            .onChange(of: page) { _, _ in proxy.scrollTo("top", anchor: .top) }
+        }
+        // The screen's own bar, floating at the foot like Add's and Your money's: there's a lot here, so it's
+        // split four ways. It stays put under the keyboard instead of riding up over the field being typed in.
+        .overlay(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                LinearGradient(colors: [Color.black.opacity(0), Color.black], startPoint: .top, endPoint: .center)
+                    .frame(height: 110)
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                GroupSettingsBar(page: $page)
+                    .padding(.bottom, 8)
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .almanacScreen("Group settings")
+        .sensoryFeedback(.selection, trigger: page)
+    }
+}
+
+/// The four parts of a group's settings.
+private enum GroupSettingsPage: String, CaseIterable, Hashable {
+    /// Its name, subtitle and cover, and deleting it.
+    case details = "Details"
+    /// How it splits, the trip, the kitty and notifications.
+    case splitting = "Splitting"
+    /// Who's in it: their invite links, and adding people.
+    case members = "Members"
+    /// The group link, the balance card, the export and the history.
+    case share = "Share"
+
+    var symbol: String {
+        switch self {
+        case .details: return "pencil"
+        case .splitting: return "divide"
+        case .members: return "person.2"
+        case .share: return "square.and.arrow.up"
+        }
+    }
+}
+
+/// The floating bar that switches the part of the settings, as on Your money: every part is an icon, and the one
+/// you're on grows into a white pill with its name.
+private struct GroupSettingsBar: View {
+    @Binding var page: GroupSettingsPage
+    /// One thumb shared by every option, so a switch slides it across instead of fading.
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(GroupSettingsPage.allCases, id: \.self) { item($0) }
+        }
+        .padding(6)
+        .background(Capsule().fill(Color(hex: 0x1C1C21).opacity(0.94)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+    }
+
+    private func item(_ option: GroupSettingsPage) -> some View {
+        let selected = page == option
+        return Button {
+            withAnimation(.snappy) { page = option }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: option.symbol).font(.system(size: 17, weight: .semibold))
+                if selected {
+                    Text(option.rawValue)
+                        .font(Almanac.font(14, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
+                }
+            }
+            .foregroundStyle(selected ? Theme.onInk : Theme.subtle)
+            .padding(.horizontal, selected ? 18 : 0)
+            .frame(minWidth: 56, minHeight: 52)
+            .background { if selected { Capsule().fill(Theme.ink).matchedGeometryEffect(id: "thumb", in: thumb) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 private struct GroupSettingsTab: View {
     @Environment(AppStore.self) private var store
     let group: FinGroup
+    /// The part of the settings that's showing.
+    let page: GroupSettingsPage
     @State private var name = ""
     @State private var meta = ""
     @State private var budgetText = ""
@@ -1914,225 +2003,234 @@ private struct GroupSettingsTab: View {
 
     var body: some View {
         let nets = store.nets(group.id)
-        preview
+        // One part at a time, picked on the bar at the foot of the screen (`GroupSettingsBar`).
+        if page == .details {
+            preview
 
-        FormCard(title: "Details") {
-            InputRow(label: "Group name", text: $name)
-            RowDivider()
-            InputRow(label: "Subtitle", text: $meta,
-                     placeholder: group.tripMode ? "Trip dates, e.g. Nov 2–6" : "What it's for, e.g. Rent, Wi-Fi")
-            RowDivider()
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Card background").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                ColorSwatchPicker(selection: group.colorIndex) { index in
-                    store.updateGroup(group.id) { $0.colorIndex = index }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 14)
-        }
-        .onAppear {
-            guard !loaded else { return }
-            name = group.name
-            meta = group.meta
-            budgetText = group.budget.map(String.init) ?? ""
-            loaded = true
-        }
-        .onChange(of: name) { _, value in
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
-            guard loaded, !trimmed.isEmpty, trimmed != group.name else { return }
-            store.updateGroup(group.id) { $0.name = trimmed }
-        }
-        .onChange(of: meta) { _, value in
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
-            guard loaded, trimmed != group.meta else { return }
-            store.updateGroup(group.id) { $0.meta = trimmed }
-        }
-
-        FormCard(title: "Splitting") {
-            ToggleRow(label: "Simplify debts", subtitle: simplifySubtitle, isOn: Binding(
-                get: { group.simplifyDebts },
-                set: { on in
-                    store.updateGroup(group.id) { $0.simplifyDebts = on }
-                    store.showToast("Simplify debts \(on ? "on" : "off")")
-                }))
-            RowDivider()
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Default split").font(Almanac.font(15, .medium)).foregroundStyle(Theme.ink)
-                    Text("How new expenses are split, unless you change it").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                }
-                SegmentedPills(options: SplitDefault.allCases.map { ($0, $0.rawValue) },
-                               selection: Binding(get: { group.defaultSplit },
-                                                  set: { value in store.updateGroup(group.id) { $0.defaultSplit = value } }),
-                               height: 32, fontSize: 12)
-            }
-            .padding(.vertical, 14)
-            RowDivider()
-            ToggleRow(label: "Count in my spending",
-                      subtitle: "Your share shows in Home totals and budgets. Turn off for costs that get paid back to you.",
-                      isOn: Binding(
-                        get: { group.countInSpending },
-                        set: { on in
-                            store.updateGroup(group.id) { $0.countInSpending = on }
-                            store.showToast(on ? "Counted in your spending" : "Left out of your spending")
-                        }))
-            RowDivider()
-            ToggleRow(label: "Group kitty",
-                      subtitle: "A shared pot people put money into and pay from",
-                      isOn: Binding(get: { group.hasKitty }, set: { on in store.setKitty(on, for: group.id) }))
-            RowDivider()
-            ToggleRow(label: "Notifications",
-                      subtitle: store.settings.notifyGroups ? "Expenses and settle-ups in this group, from everyone else"
-                                                            : "Group notifications are off for every group in Settings",
-                      isOn: Binding(get: { !store.isMuted(group.id) }, set: { on in store.setMuted(group.id, !on) }))
-        }
-
-        FormCard(title: "Trip") {
-            ToggleRow(label: "Trip mode", subtitle: "Trip pace, budget and a shareable trip wrap in Insights", isOn: Binding(
-                get: { group.tripMode },
-                set: { on in
-                    store.updateGroup(group.id) { $0.tripMode = on }
-                    store.showToast("Trip mode \(on ? "on" : "off")")
-                }))
-            if group.tripMode {
+            FormCard(title: "Details") {
+                InputRow(label: "Group name", text: $name)
                 RowDivider()
-                InputRow(label: "Trip budget (₹)", text: $budgetText, placeholder: "Optional, e.g. 40000", keyboard: .numberPad)
+                InputRow(label: "Subtitle", text: $meta,
+                         placeholder: group.tripMode ? "Trip dates, e.g. Nov 2–6" : "What it's for, e.g. Rent, Wi-Fi")
                 RowDivider()
-                presenceList
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Card background").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    ColorSwatchPicker(selection: group.colorIndex) { index in
+                        store.updateGroup(group.id) { $0.colorIndex = index }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 14)
             }
-        }
-        .drawer(item: $presenceEdit) { edit in
-            DatePickerSheet(date: presenceBinding(edit), range: presenceRange)
-        }
-        .animation(.snappy, value: group.tripMode)
-        .onChange(of: budgetText) { _, value in
-            guard loaded else { return }
-            let amount = rupees(value)
-            store.updateGroup(group.id) { $0.budget = amount > 0 ? amount : nil }
+            .onAppear {
+                guard !loaded else { return }
+                name = group.name
+                meta = group.meta
+                budgetText = group.budget.map(String.init) ?? ""
+                loaded = true
+            }
+            .onChange(of: name) { _, value in
+                let trimmed = value.trimmingCharacters(in: .whitespaces)
+                guard loaded, !trimmed.isEmpty, trimmed != group.name else { return }
+                store.updateGroup(group.id) { $0.name = trimmed }
+            }
+            .onChange(of: meta) { _, value in
+                let trimmed = value.trimmingCharacters(in: .whitespaces)
+                guard loaded, trimmed != group.meta else { return }
+                store.updateGroup(group.id) { $0.meta = trimmed }
+            }
+
+            VStack(spacing: 8) {
+                Button {
+                    store.askDeleteGroup(group.id)
+                } label: {
+                    Label("Delete group", systemImage: "trash")
+                        .font(Almanac.font(15, .semibold))
+                        .foregroundStyle(Theme.red)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(Capsule().fill(Theme.card))
+                        .sticker(Capsule())
+                }
+                .buttonStyle(.plain)
+                Text("Your share of its expenses stays on Home as personal spending.")
+                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 12)
         }
 
-        FormCard(title: "Members · \(group.members.count)") {
-            ForEach(group.members, id: \.self) { member in
-                memberRow(member, net: nets[member] ?? 0)
+        if page == .splitting {
+            FormCard(title: "Splitting") {
+                ToggleRow(label: "Simplify debts", subtitle: simplifySubtitle, isOn: Binding(
+                    get: { group.simplifyDebts },
+                    set: { on in
+                        store.updateGroup(group.id) { $0.simplifyDebts = on }
+                        store.showToast("Simplify debts \(on ? "on" : "off")")
+                    }))
                 RowDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default split").font(Almanac.font(15, .medium)).foregroundStyle(Theme.ink)
+                        Text("How new expenses are split, unless you change it").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    }
+                    SegmentedPills(options: SplitDefault.allCases.map { ($0, $0.rawValue) },
+                                   selection: Binding(get: { group.defaultSplit },
+                                                      set: { value in store.updateGroup(group.id) { $0.defaultSplit = value } }),
+                                   height: 32, fontSize: 12)
+                }
+                .padding(.vertical, 14)
+                RowDivider()
+                ToggleRow(label: "Count in my spending",
+                          subtitle: "Your share shows in Home totals and budgets. Turn off for costs that get paid back to you.",
+                          isOn: Binding(
+                            get: { group.countInSpending },
+                            set: { on in
+                                store.updateGroup(group.id) { $0.countInSpending = on }
+                                store.showToast(on ? "Counted in your spending" : "Left out of your spending")
+                            }))
+                RowDivider()
+                ToggleRow(label: "Group kitty",
+                          subtitle: "A shared pot people put money into and pay from",
+                          isOn: Binding(get: { group.hasKitty }, set: { on in store.setKitty(on, for: group.id) }))
+                RowDivider()
+                ToggleRow(label: "Notifications",
+                          subtitle: store.settings.notifyGroups ? "Expenses and settle-ups in this group, from everyone else"
+                                                                : "Group notifications are off for every group in Settings",
+                          isOn: Binding(get: { !store.isMuted(group.id) }, set: { on in store.setMuted(group.id, !on) }))
             }
-            let addable = store.contacts.filter { !group.members.contains($0.id) }
-            VStack(alignment: .leading, spacing: 10) {
-                // Anyone can be added by name: they're a full member at once and join later from their own link.
-                Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
-                    store.addByName(name, as: existing, to: group.id)
+
+            FormCard(title: "Trip") {
+                ToggleRow(label: "Trip mode", subtitle: "Trip pace, budget and a shareable trip wrap in Insights", isOn: Binding(
+                    get: { group.tripMode },
+                    set: { on in
+                        store.updateGroup(group.id) { $0.tripMode = on }
+                        store.showToast("Trip mode \(on ? "on" : "off")")
+                    }))
+                if group.tripMode {
+                    RowDivider()
+                    InputRow(label: "Trip budget (₹)", text: $budgetText, placeholder: "Optional, e.g. 40000", keyboard: .numberPad)
+                    RowDivider()
+                    presenceList
                 }
-                Text("They don\u{2019}t need the app. They\u{2019}re in every split from now on, and their share becomes theirs if they join from the link you send them.")
-                    .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !addable.isEmpty {
-                    Text("Or add people you know").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                        .padding(.top, 4)
+            }
+            .drawer(item: $presenceEdit) { edit in
+                DatePickerSheet(date: presenceBinding(edit), range: presenceRange)
+            }
+            .animation(.snappy, value: group.tripMode)
+            .onChange(of: budgetText) { _, value in
+                guard loaded else { return }
+                let amount = rupees(value)
+                store.updateGroup(group.id) { $0.budget = amount > 0 ? amount : nil }
+            }
+        }
+
+        if page == .members {
+            FormCard(title: "Members · \(group.members.count)") {
+                ForEach(group.members, id: \.self) { member in
+                    memberRow(member, net: nets[member] ?? 0)
+                    RowDivider()
                 }
-                if addable.isEmpty {
-                    EmptyView()
-                } else {
-                    FlowLayout {
-                        ForEach(addable) { person in
-                            Button {
-                                store.addMember(person.id, to: group.id)
-                            } label: {
-                                Text("+ \(person.name)")
-                                    .font(Almanac.font(13, .semibold))
-                                    .foregroundStyle(Theme.ink)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 34)
-                                    .background(Capsule().strokeBorder(Theme.tabIdle, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
+                let addable = store.contacts.filter { !group.members.contains($0.id) }
+                VStack(alignment: .leading, spacing: 10) {
+                    // Anyone can be added by name: they're a full member at once and join later from their own link.
+                    Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
+                        store.addByName(name, as: existing, to: group.id)
+                    }
+                    Text("They don\u{2019}t need the app. They\u{2019}re in every split from now on, and their share becomes theirs if they join from the link you send them.")
+                        .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !addable.isEmpty {
+                        Text("Or add people you know").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                            .padding(.top, 4)
+                    }
+                    if addable.isEmpty {
+                        EmptyView()
+                    } else {
+                        FlowLayout {
+                            ForEach(addable) { person in
+                                Button {
+                                    store.addMember(person.id, to: group.id)
+                                } label: {
+                                    Text("+ \(person.name)")
+                                        .font(Almanac.font(13, .semibold))
+                                        .foregroundStyle(Theme.ink)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 34)
+                                        .background(Capsule().strokeBorder(Theme.tabIdle, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 14)
-        }
-        .alert("UPI ID for \(upiFor.map { store.name($0) } ?? "them")", isPresented: Binding(get: { upiFor != nil }, set: { if !$0 { upiFor = nil } })) {
-            TextField("name@bank", text: $upiText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Save") {
-                if let person = upiFor { store.setUPI(upiText, for: person) }
-                upiFor = nil
+            .alert("UPI ID for \(upiFor.map { store.name($0) } ?? "them")", isPresented: Binding(get: { upiFor != nil }, set: { if !$0 { upiFor = nil } })) {
+                TextField("name@bank", text: $upiText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Save") {
+                    if let person = upiFor { store.setUPI(upiText, for: person) }
+                    upiFor = nil
+                }
+                Button("Cancel", role: .cancel) { upiFor = nil }
+            } message: {
+                Text("So you can pay them from your UPI app. Leave it empty to remove it.")
             }
-            Button("Cancel", role: .cancel) { upiFor = nil }
-        } message: {
-            Text("So you can pay them from your UPI app. Leave it empty to remove it.")
-        }
 
-        // People typed in for a single expense: as members they're offered every time and have one balance.
-        let oneOffs = store.guestsToMerge(group.id)
-        if !oneOffs.isEmpty {
-            FormCard(title: "Added for one expense") {
-                ForEach(Array(oneOffs.enumerated()), id: \.offset) { index, guest in
-                    if index > 0 { RowDivider() }
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(guest.name).font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(guest.ids.count > 1 ? "Typed on \(guest.ids.count) expenses. Make them one member, with one balance."
-                                 : "Not in the group yet. As a member they\u{2019}re offered on every expense.")
-                                .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                                .fixedSize(horizontal: false, vertical: true)
+            // People typed in for a single expense: as members they're offered every time and have one balance.
+            let oneOffs = store.guestsToMerge(group.id)
+            if !oneOffs.isEmpty {
+                FormCard(title: "Added for one expense") {
+                    ForEach(Array(oneOffs.enumerated()), id: \.offset) { index, guest in
+                        if index > 0 { RowDivider() }
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(guest.name).font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(guest.ids.count > 1 ? "Typed on \(guest.ids.count) expenses. Make them one member, with one balance."
+                                     : "Not in the group yet. As a member they\u{2019}re offered on every expense.")
+                                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            SmallButton(title: guest.ids.count > 1 ? "Merge" : "Add", style: .dark, height: 34) {
+                                store.makeMember(guests: guest.ids, in: group.id)
+                            }
                         }
-                        Spacer(minLength: 8)
-                        SmallButton(title: guest.ids.count > 1 ? "Merge" : "Add", style: .dark, height: 34) {
-                            store.makeMember(guests: guest.ids, in: group.id)
-                        }
+                        .frame(minHeight: 62)
                     }
-                    .frame(minHeight: 62)
                 }
             }
         }
 
-        FormCard(title: "Invite & share") {
-            if AppConfig.shared.invites {
-                Button { store.sheet = .inviteQR(group.id) } label: {
-                    shareRow("person.badge.plus", "Group link", "A link or a code to scan. Anyone who has it can join")
+        if page == .share {
+            FormCard(title: "Invite & share") {
+                if AppConfig.shared.invites {
+                    Button { store.sheet = .inviteQR(group.id) } label: {
+                        shareRow("person.badge.plus", "Group link", "A link or a code to scan. Anyone who has it can join")
+                    }
+                    .buttonStyle(.plain)
+                    RowDivider()
+                }
+                Button { store.sheet = .balanceCard(group.id) } label: {
+                    shareRow("photo.on.rectangle", "Share a balance card", "Who owes whom as a card, with the text for the group chat")
                 }
                 .buttonStyle(.plain)
                 RowDivider()
+                ShareLink(item: expensesCSV, preview: SharePreview("\(group.name) expenses.csv")) {
+                    shareRow("tablecells", "Export expenses", "Every expense as a spreadsheet file (CSV)")
+                }
+                .buttonStyle(.plain)
+                RowDivider()
+                Button { store.sheet = .groupHistory(group.id) } label: {
+                    shareRow("clock.arrow.circlepath", "History and recently deleted", "Who added, changed or deleted what. Bring back a deleted expense for 30 days")
+                }
+                .buttonStyle(.plain)
             }
-            Button { store.sheet = .balanceCard(group.id) } label: {
-                shareRow("photo.on.rectangle", "Share a balance card", "Who owes whom as a card, with the text for the group chat")
-            }
-            .buttonStyle(.plain)
-            RowDivider()
-            ShareLink(item: expensesCSV, preview: SharePreview("\(group.name) expenses.csv")) {
-                shareRow("tablecells", "Export expenses", "Every expense as a spreadsheet file (CSV)")
-            }
-            .buttonStyle(.plain)
-            RowDivider()
-            Button { store.sheet = .groupHistory(group.id) } label: {
-                shareRow("clock.arrow.circlepath", "History and recently deleted", "Who added, changed or deleted what. Bring back a deleted expense for 30 days")
-            }
-            .buttonStyle(.plain)
         }
-
-        VStack(spacing: 8) {
-            Button {
-                store.askDeleteGroup(group.id)
-            } label: {
-                Label("Delete group", systemImage: "trash")
-                    .font(Almanac.font(15, .semibold))
-                    .foregroundStyle(Theme.red)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Capsule().fill(Theme.card))
-                    .sticker(Capsule())
-            }
-            .buttonStyle(.plain)
-            Text("Your share of its expenses stays on Home as personal spending.")
-                .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.top, 12)
     }
 
     // MARK: Pieces
