@@ -790,10 +790,6 @@ struct ProfilePictureTile: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.white)
-                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 20)
