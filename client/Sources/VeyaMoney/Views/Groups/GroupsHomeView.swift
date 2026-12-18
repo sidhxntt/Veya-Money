@@ -161,6 +161,12 @@ struct GroupsHomeView: View {
                 IconCircleButton(systemName: "clock.arrow.circlepath", label: "Recently deleted groups") {
                     store.sheet = .deletedGroups
                 }
+                // Expenses a group turned down, waiting to be saved again (SV4).
+                if !store.groupDrafts.isEmpty {
+                    IconCircleButton(systemName: "exclamationmark.circle", label: "\(store.groupDrafts.count) not saved", foreground: Theme.warn) {
+                        store.push(.groupDrafts)
+                    }
+                }
             }
             .environment(\.till, false)
             .padding(.trailing, 20)

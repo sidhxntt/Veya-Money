@@ -11,11 +11,21 @@ struct APIError: LocalizedError {
     var message: String
     /// The request's id (`X-Request-Id`), the same one the backend logs and tags its Sentry events with.
     var requestID: String? = nil
-    /// The error's `details`, when the server sent any (what a merge would move, for one).
-    var details: JSON? = nil
+    /// The error's `details`, when the server sent any: what a merge would move (AC6), the server's copy for a
+    /// conflict (SY7). Kept as bytes: an error has to be Sendable.
+    var detailsData: Data? = nil
+    var details: JSON? { detailsData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? JSON } }
 
     var errorDescription: String? { message }
     var isUnauthorized: Bool { status == 401 }
+}
+
+extension APIError {
+    /// With the server's `details` as JSON (kept as bytes, `detailsData`).
+    init(status: Int, code: String, message: String, requestID: String? = nil, details: JSON?) {
+        self.init(status: status, code: code, message: message, requestID: requestID,
+                  detailsData: details.flatMap { try? JSONSerialization.data(withJSONObject: $0) })
+    }
 }
 
 /// Talks to the Veya Money backend (see server/README.md). Holds the signed-in session.
@@ -177,7 +187,8 @@ final class APIClient {
             if status >= 500 {
                 message += " (ref \(requestID.prefix(8)))"
             }
-            throw APIError(status: status, code: code, message: message, requestID: requestID, details: error?["details"] as? JSON)
+            throw APIError(status: status, code: code, message: message, requestID: requestID,
+                           detailsData: (error?["details"] as? JSON).flatMap { try? JSONSerialization.data(withJSONObject: $0) })
         }
         Log.network.debug("\(method, privacy: .public) \(route, privacy: .public) → \(status, privacy: .public) in \(Log.ms(since: started), privacy: .public) ms, request \(requestID, privacy: .public)")
         return object

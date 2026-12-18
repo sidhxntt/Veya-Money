@@ -366,6 +366,7 @@ async function groupDetail(groupId: string, userId: string) {
       id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts,
       defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty,
       budget: group.budget === null ? null : Number(group.budget), extra: group.extra, createdBy: group.createdBy, createdAt: group.createdAt, updatedAt: group.updatedAt,
+      version: group.version,
     },
     myMemberId: member.id,
     members: members.map(memberShape),
@@ -381,10 +382,18 @@ groupsRouter.patch('/:groupId', async (req, res) => {
   const userId = me(req);
   const groupId = req.params.groupId!;
   await memberOf(groupId, userId);
-  const input = body(req, z.object(settings).partial());
+  const { baseVersion, ...input } = body(req, z.object(settings).partial().extend({
+    /** SY7: the version the phone last saw. If someone changed the settings since, a conflict holds the server's copy. */
+    baseVersion: z.number().int().min(1).optional(),
+  }));
   await groupTransaction(async (tx) => {
     await lockGroup(tx, groupId);
-    await tx.group.update({ where: { id: groupId }, data: { ...input, extra: input.extra as object | undefined } });
+    // Under the lock, so two changes sent together can't both pass the check.
+    if (baseVersion !== undefined) {
+      const now = await tx.group.findUniqueOrThrow({ where: { id: groupId } });
+      if (now.version !== baseVersion) throw conflict("Someone else changed this group's settings", { server: groupRow(now) });
+    }
+    await tx.group.update({ where: { id: groupId }, data: { ...input, extra: input.extra as object | undefined, version: { increment: 1 } } });
     await bump(tx, 'groups', groupId);
     await groupEvent(tx, groupId, userId, 'group.updated', input);
   });
@@ -1011,7 +1020,44 @@ groupsRouter.post('/changes', async (req, res) => {
   });
   const out: Record<string, unknown> = {};
   await Promise.all(mine.map(async (m) => { out[m.groupId] = await groupChanges(m.group, since[m.groupId] ?? 0, limit); }));
-  res.json({ groups: out });
+  res.json({ groups: out, gone: await gone(me(req), Object.keys(since).filter((id) => !out[id])) });
+});
+
+/**
+ * SY8: groups the phone asked about that you're no longer in, and why, so the app can say so: `deleted` (the group
+ * is gone), `removed` (someone took you out) or `left` (you left, maybe on another phone). Only groups you were in.
+ */
+async function gone(userId: string, ids: string[]) {
+  const out: Record<string, { name: string; reason: 'deleted' | 'removed' | 'left' }> = {};
+  if (ids.length === 0) return out;
+  const rows = await prisma.groupMember.findMany({
+    where: { userId, groupId: { in: ids } },
+    include: { group: { select: { name: true, deleted: true } } },
+    orderBy: { createdAt: 'desc' },
+  });
+  // Your latest place in each (you may have left and joined again).
+  const byGroup = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) if (!byGroup.has(r.groupId)) byGroup.set(r.groupId, r);
+  const latest = [...byGroup.values()];
+  const left = latest.filter((r) => !r.group.deleted && r.leftAt);
+  const events = left.length === 0 ? [] : await prisma.groupEvent.findMany({
+    where: { groupId: { in: left.map((r) => r.groupId) }, kind: 'member.left' },
+    orderBy: { createdAt: 'desc' },
+  });
+  for (const r of latest) {
+    if (r.group.deleted) { out[r.groupId] = { name: r.group.name, reason: 'deleted' }; continue; }
+    if (!r.leftAt) continue;
+    const event = events.find((e) => e.groupId === r.groupId && (e.payload as { memberId?: string })?.memberId === r.id);
+    out[r.groupId] = { name: r.group.name, reason: event?.actorId === userId ? 'left' : 'removed' };
+  }
+  return out;
+}
+
+/** The group's own row as the change feed sends it (and a settings conflict, SY7). */
+const groupRow = (group: Awaited<ReturnType<typeof memberOf>>['group']) => ({
+  id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts,
+  defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty,
+  budget: group.budget === null ? null : Number(group.budget), extra: group.extra, deleted: group.deleted, version: group.version,
 });
 
 /**
@@ -1041,7 +1087,7 @@ async function groupChanges(group: Awaited<ReturnType<typeof memberOf>>['group']
   }
   const seqs = [group.seq, ...members.map((m) => m.seq), ...expenses.map((e) => e.seq), ...settles.map((s) => s.seq)].map(Number);
   return {
-    group: Number(group.seq) > since ? { id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts, defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty, budget: group.budget === null ? null : Number(group.budget), extra: group.extra, deleted: group.deleted } : null,
+    group: Number(group.seq) > since ? groupRow(group) : null,
     members: members.map(memberShape),
     expenses: expenses.map(expenseShape),
     settlements: settles.map((s) => ({ id: s.id, fromMember: s.fromMember, toMember: s.toMember, amount: Number(s.amount), method: s.method, note: s.note, extra: s.extra, deleted: s.deleted, createdAt: s.createdAt, createdByName: s.createdByName })),

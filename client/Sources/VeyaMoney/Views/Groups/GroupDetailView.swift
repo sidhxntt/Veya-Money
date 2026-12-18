@@ -564,6 +564,9 @@ private struct ActivityTab: View {
     var body: some View {
         let days = timeline
         let hasExpenses = store.groupExpenses.contains { $0.groupID == group.id }
+        // Expenses the server turned down, with why (SV4).
+        let drafts = store.drafts(in: group.id)
+        if !drafts.isEmpty { GroupDraftsCard(drafts: drafts) }
         if hasExpenses { searchBar }
         if days.isEmpty && searching {
             Text("Nothing matches. Try a name, a person or an amount.")

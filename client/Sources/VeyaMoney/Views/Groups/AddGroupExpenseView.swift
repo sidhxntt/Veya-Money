@@ -47,6 +47,8 @@ struct AddGroupExpenseView: View {
     let groupID: String
     /// Set when editing an existing expense.
     var expenseID: String? = nil
+    /// Set when saving again an expense the server turned down (SV4): it opens as it was typed.
+    var draftID: String? = nil
 
     @State private var title = ""
     @State private var amountText = ""
@@ -84,7 +86,10 @@ struct AddGroupExpenseView: View {
     @FocusState private var focus: Field?
 
     private var group: FinGroup? { store.groups[groupID] }
-    private var editing: GroupExpense? { expenseID.flatMap { id in store.groupExpenses.first { $0.id == id } } }
+    private var editing: GroupExpense? {
+        expenseID.flatMap { id in store.groupExpenses.first { $0.id == id } }
+            ?? draftID.flatMap { id in store.groupDrafts.first { $0.id == id }?.expense }
+    }
 
     /// Members plus any guests on this expense.
     private var members: [String] {
@@ -227,7 +232,7 @@ struct AddGroupExpenseView: View {
     private var cleanTitle: String { title.trimmingCharacters(in: .whitespaces) }
 
     private var duplicate: GroupExpense? {
-        store.possibleDuplicate(groupID: groupID, amount: amount, ordinal: dateOrdinal, excluding: expenseID)
+        store.possibleDuplicate(groupID: groupID, amount: amount, ordinal: dateOrdinal, excluding: expenseID ?? draftID)
     }
 
     var body: some View {
@@ -255,7 +260,7 @@ struct AddGroupExpenseView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(computed) }
-        .almanacScreen(expenseID == nil ? "Add to \(group?.name ?? "group")" : "Edit expense")
+        .almanacScreen(draftID != nil ? "Not saved" : expenseID == nil ? "Add to \(group?.name ?? "group")" : "Edit expense")
         .alert("Add someone to the group", isPresented: $showGuestPrompt) {
             TextField("Their name", text: $guestName)
                 .textInputAutocapitalization(.words)
@@ -304,7 +309,7 @@ struct AddGroupExpenseView: View {
         }
         .onChange(of: date) { _, _ in
             // On trips, leave out whoever wasn't there that day.
-            guard expenseID == nil, group?.tripMode == true else { return }
+            guard expenseID == nil, draftID == nil, group?.tripMode == true else { return }
             included = Set(members.filter(present))
         }
         .onChange(of: amountText) { _, text in
@@ -1201,7 +1206,7 @@ struct AddGroupExpenseView: View {
                     .foregroundStyle(Theme.ink)
             }
             .frame(width: 124, alignment: .leading)
-            PrimaryButton(title: expenseID == nil ? "Save expense" : "Save changes", enabled: missing == nil) { save(computed.splits) }
+            PrimaryButton(title: expenseID == nil && draftID == nil ? "Save expense" : "Save changes", enabled: missing == nil) { save(computed.splits) }
             }
             if missing != nil { FormHint() }
         }
@@ -1270,7 +1275,9 @@ struct AddGroupExpenseView: View {
         if let kind = SplitDefault(rawValue: mode.rawValue) {
             store.rememberDefaultSplit(group.id, kind: kind, values: values.compactMapValues { Int($0) })
         }
-        if let expenseID {
+        if let draftID {
+            store.saveDraft(draftID, draft: draft)
+        } else if let expenseID {
             store.updateGroupExpense(expenseID, draft: draft)
         } else {
             store.addGroupExpense(groupID: group.id, draft: draft, source: "Manual")
