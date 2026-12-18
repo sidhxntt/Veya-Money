@@ -246,7 +246,7 @@ struct SettingsView: View {
 
 /// How payments log themselves: the bank SMS switch first, then, while it's on, a flow that runs a payment from
 /// alert to your log (Construct's flow-canvas), the Shortcuts automations to set up, and a way to try it. With the
-/// switch off only the switch shows.
+/// switch off nothing shows but the switch.
 struct AutoLoggingSettingsView: View {
     @Environment(AppStore.self) private var store
     /// The step-by-step Shortcuts guide on screen, if any.
@@ -327,13 +327,6 @@ struct AutoLoggingSettingsView: View {
                     }
                 }
                 .transition(.opacity)
-            } else {
-                Text("Bank SMS is off, so payments don\u{2019}t log themselves. Turn it on to set up the Shortcuts automations. Payments you add by hand still count.")
-                    .font(.ember(14)).foregroundStyle(Ember.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.25), value: on)
