@@ -14,7 +14,13 @@ struct JoinGroupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if let preview {
+            if let preview, let mine = preview.forMember, !preview.alreadyMember {
+                // A personal invite: made for one person, so there's nothing to pick.
+                SheetHeader(title: "Join \(preview.groupName)",
+                            subtitle: "\(preview.invitedBy ?? "Someone") added you as \u{201C}\(mine.name)\u{201D}. Is this you?")
+                personalCard(preview, mine)
+                PrimaryButton(title: joining ? "Joining\u{2026}" : "Yes, that\u{2019}s me", enabled: !joining) { join(preview) }
+            } else if let preview {
                 SheetHeader(title: "Join \(preview.groupName)",
                             subtitle: preview.alreadyMember ? "You\u{2019}re already in this group." : "Pick who you are, so your share of what\u{2019}s been added comes with you.")
                 card(preview)
@@ -67,6 +73,32 @@ struct JoinGroupSheet: View {
         .sticker(outer)
     }
 
+    /// The place a personal invite is for: what joining does, and what to do if it reached the wrong person.
+    private func personalCard(_ preview: SyncEngine.InvitePreview, _ mine: SyncEngine.InvitePreview.Member) -> some View {
+        let outer = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("You\u{2019}ll join as")
+                .font(Almanac.font(13, .medium))
+                .foregroundStyle(Theme.ink.opacity(0.75))
+            Text(mine.name)
+                .font(Almanac.font(22, .bold))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Your share of what\u{2019}s been added comes with you, and everyone sees your own name from then on. This link works once.")
+                .font(Almanac.font(13, .medium))
+                .foregroundStyle(Theme.ink.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Not you? Cancel, and let \(preview.invitedBy ?? "whoever sent it") know.")
+                .font(Almanac.font(13, .semibold))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AlmanacTintFill(group: preview.colorIndex).clipShape(outer))
+        .sticker(outer)
+    }
+
     private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
@@ -85,7 +117,12 @@ struct JoinGroupSheet: View {
 
     private func load() async {
         failed = nil
-        do { preview = try await SyncEngine.shared.invite(code) } catch { failed = SyncEngine.describe(error) }
+        do {
+            let loaded = try await SyncEngine.shared.invite(code)
+            // A personal invite joins as the person it was made for.
+            if let mine = loaded.forMember { pick = mine.id }
+            preview = loaded
+        } catch { failed = SyncEngine.describe(error) }
     }
 
     private func join(_ preview: SyncEngine.InvitePreview) {

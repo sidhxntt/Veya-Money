@@ -9,6 +9,8 @@ struct NewGroupView: View {
     @State private var name = ""
     @State private var colorIndex = 3
     @State private var members: Set<String>
+    /// People typed by name who aren't on the app. They're made when the group is, so nothing is left behind if it isn't.
+    @State private var typed: [String] = []
     @State private var tripMode = false
     @State private var simplify = true
     @State private var defaultSplit: SplitDefault = .equal
@@ -29,7 +31,10 @@ struct NewGroupView: View {
     private var cleanName: String { name.trimmingCharacters(in: .whitespaces) }
 
     /// Picked people in a steady order.
-    private var picked: [String] { store.knownPeople.map(\.id).filter { members.contains($0) } }
+    private var picked: [String] { store.contacts.map(\.id).filter { members.contains($0) } }
+
+    /// Everyone going in besides you: picked people, and those typed by name.
+    private var count: Int { members.count + typed.count }
 
     private var missing: String? { cleanName.isEmpty ? "Name the group" : nil }
 
@@ -38,9 +43,16 @@ struct NewGroupView: View {
             VStack(alignment: .leading, spacing: 22) {
                 preview
                 section("Name & look") { detailsCard }
-                section("People", trailing: members.isEmpty ? "" : "\(members.count) picked") { peopleCard }
+                section("People", trailing: count == 0 ? "" : "\(count) picked") { peopleCard }
                 section("How it works") { optionsCard }
                 splitwiseImport
+                if AppConfig.shared.invites {
+                    InviteCodeEntry()
+                        .padding(20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(card.fill(Theme.card))
+                        .sticker(card)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -123,7 +135,7 @@ struct NewGroupView: View {
                     Text(cleanName.isEmpty ? "Your new group" : cleanName)
                         .font(Almanac.font(15, .bold)).tracking(-0.2)
                         .foregroundStyle(cleanName.isEmpty ? Theme.subtle : Theme.ink)
-                    Text(members.isEmpty ? "Just you so far" : "You + \(members.count) \(members.count == 1 ? "person" : "people")")
+                    Text(count == 0 ? "Just you so far" : "You + \(count) \(count == 1 ? "person" : "people")")
                         .font(Almanac.font(12, .semibold))
                         .foregroundStyle(Theme.subtle)
                 }
@@ -144,8 +156,8 @@ struct NewGroupView: View {
                     PersonAvatar(personID: person, size: 32)
                         .transition(.scale.combined(with: .opacity))
                 }
-                if members.count + 1 > shown.count {
-                    Text("+\(members.count + 1 - shown.count)")
+                if count + 1 > shown.count {
+                    Text("+\(count + 1 - shown.count)")
                         .font(Almanac.font(11, .bold))
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Theme.card))
@@ -153,6 +165,7 @@ struct NewGroupView: View {
                 }
             }
             .animation(.snappy, value: members)
+            .animation(.snappy, value: typed)
         }
         .padding(.leading, 12)
         .padding(.trailing, 14)
@@ -226,11 +239,14 @@ struct NewGroupView: View {
                     ForEach(shown) { person in personChip(person.id) }
                 }
                 if shown.isEmpty {
-                    Text("Nobody called \u{201C}\(wanted)\u{201D}. Send them the invite link instead.")
+                    Text("Nobody called \u{201C}\(wanted)\u{201D} in your People. Add them by name below, or send the link.")
                         .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 RowDivider()
             }
+            byNameBlock
+            RowDivider()
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "link")
                     .font(.system(size: 14, weight: .semibold))
@@ -238,9 +254,10 @@ struct NewGroupView: View {
                     .frame(width: 34, height: 34)
                     .overlay(Circle().strokeBorder(Theme.softLine, lineWidth: 1.5))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(known.isEmpty ? "Invite people with a link" : "Everyone else joins with a link")
+                    Text("Or let people join with the group\u{2019}s link")
                         .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
-                    Text("You\u{2019}ll get it as soon as the group is made. Send it to anyone, or let them scan the code.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("You\u{2019}ll get it as soon as the group is made. Anyone with the link can join.")
                         .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -250,6 +267,54 @@ struct NewGroupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(card.fill(Theme.card))
         .sticker(card)
+    }
+
+    /// People who aren't on the app: add them by name and they're full members from the start. The ones you've
+    /// added by name before are offered again, so the same person isn't made twice.
+    private var byNameBlock: some View {
+        let before = store.contacts.filter { $0.accountID == nil }
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Not on Veya Money? Add them by name").font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("They\u{2019}re in every split from the start. Send them their own link whenever you like, and their share becomes theirs when they join.")
+                    .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            AddByNameField(taken: members, typed: typed) { name, existing in
+                withAnimation(.snappy) {
+                    if let existing { members.insert(existing) } else { typed.append(name) }
+                }
+            }
+            if !before.isEmpty || !typed.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(before) { person in personChip(person.id) }
+                    ForEach(typed, id: \.self) { name in typedChip(name) }
+                }
+            }
+        }
+    }
+
+    /// A name typed just now: tap to take it off.
+    private func typedChip(_ name: String) -> some View {
+        Button {
+            withAnimation(.snappy) { typed.removeAll { $0 == name } }
+        } label: {
+            HStack(spacing: 7) {
+                Text(name).font(Almanac.font(14, .bold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(Theme.onHighlight)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 40)
+            .background(Capsule().fill(Theme.highlight))
+            .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name), added by name")
+        .accessibilityHint("Takes them off")
     }
 
     /// Avatar and name; picked people go lime with a tick.
@@ -323,7 +388,7 @@ struct NewGroupView: View {
                     .foregroundStyle(missing == nil ? Theme.subtle : Theme.red)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Text(members.isEmpty ? "Just you" : "You + \(members.count)")
+                Text(count == 0 ? "Just you" : "You + \(count)")
                     .font(Almanac.font(18, .bold)).tracking(-0.3)
                     .foregroundStyle(Theme.ink)
             }
@@ -363,7 +428,9 @@ struct NewGroupView: View {
 
     private func create() {
         guard missing == nil else { return }
-        let id = store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked, tripMode: tripMode,
+        // People typed by name are made now, as full members who haven't joined yet.
+        let named: [String] = typed.map { store.addPerson(named: $0) }
+        let id = store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked + named, tripMode: tripMode,
                           budget: tripMode && rupees(budgetText) > 0 ? rupees(budgetText) : nil,
                           simplify: simplify, defaultSplit: defaultSplit)
         store.pop()

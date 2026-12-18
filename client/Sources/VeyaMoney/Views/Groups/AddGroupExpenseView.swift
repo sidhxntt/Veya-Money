@@ -76,6 +76,9 @@ struct AddGroupExpenseView: View {
     @State private var showGuestPrompt = false
     @State private var guestName = ""
     @State private var guestPays = false
+    /// "Same Rahul?": the typed name is someone you already know, and the name as typed.
+    @State private var sameAs: Person?
+    @State private var sameName = ""
     @State private var skipModeReset = false
     @FocusState private var focus: Field?
 
@@ -225,13 +228,25 @@ struct AddGroupExpenseView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(computed) }
         .almanacScreen(expenseID == nil ? "Add to \(group?.name ?? "group")" : "Edit expense")
-        .alert("Someone outside the group", isPresented: $showGuestPrompt) {
+        .alert("Add someone to the group", isPresented: $showGuestPrompt) {
             TextField("Their name", text: $guestName)
+                .textInputAutocapitalization(.words)
             Button("Add") { addGuest() }
             Button("Cancel", role: .cancel) { guestName = "" }
         } message: {
-            Text(guestPays ? "They paid for this. They'll show up in the group's balances."
-                 : "They'll share this expense and show up in the group's balances.")
+            Text("They join \(group?.name ?? "the group") as a member, for this expense and the ones after. They don\u{2019}t need the app.")
+        }
+        .confirmationDialog("Same \(sameName)?", isPresented: Binding(get: { sameAs != nil }, set: { if !$0 { sameAs = nil } }),
+                            titleVisibility: .visible) {
+            if let person = sameAs {
+                Button("Yes, the same \(person.name)") { addToExpense(store.addByName(sameName, as: person.id, to: groupID)) }
+                Button("No, someone else") { addToExpense(store.addByName(sameName, to: groupID)) }
+            }
+            Button("Cancel", role: .cancel) { sameAs = nil }
+        } message: {
+            if let person = sameAs {
+                Text("You know a \(person.name) \(store.whereKnown(person)). Is this the same person, or someone else with the same name?")
+            }
         }
         .onAppear {
             guard !loaded else { return }
@@ -586,17 +601,31 @@ struct AddGroupExpenseView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Add someone outside the group")
+        .accessibilityLabel("Add someone to the group")
     }
 
+    /// A typed name joins the group as a member (not a one-off guest), so they're offered on the next expense too
+    /// and have one balance. Someone of that name already here is that person; someone you know elsewhere is asked about.
     private func addGuest() {
-        let name = guestName.trimmingCharacters(in: .whitespaces)
+        let name = AppStore.tidyName(guestName)
         guestName = ""
         guard !name.isEmpty else { return }
-        let id = store.addGuest(named: name)
+        let key = AppStore.nameKey(name)
+        if let here = members.first(where: { $0 != "me" && !store.isKitty($0) && AppStore.nameKey(store.name($0)) == key }) {
+            addToExpense(here)
+        } else if let known = store.contact(named: name, excluding: Set(members)) {
+            sameName = name
+            sameAs = known
+        } else {
+            addToExpense(store.addByName(name, to: groupID))
+        }
+    }
+
+    private func addToExpense(_ id: String) {
+        sameAs = nil
         withAnimation(.snappy) {
-            guests.append(id)
-            values[id] = mode == .shares ? "1" : ""
+            if !guests.contains(id) { guests.append(id) }
+            if values[id] == nil { values[id] = mode == .shares ? "1" : "" }
             if guestPays {
                 if multiPay { payments.append(PaymentRow(id: UUID().uuidString, person: id)) } else { paidBy = id }
             } else {
@@ -884,7 +913,7 @@ struct AddGroupExpenseView: View {
                     guestPays = false
                     showGuestPrompt = true
                 } label: {
-                    smallChip("Guest", symbol: "plus")
+                    smallChip("Add person", symbol: "plus")
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)

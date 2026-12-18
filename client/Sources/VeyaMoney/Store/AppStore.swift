@@ -1268,9 +1268,26 @@ final class AppStore {
             lines += owed.map { "\u{2022} \(groupName($0.groupID)): \(inrShown($0.amount))" }
         }
         if !settings.upi.isEmpty { lines.append("Pay me on UPI: \(settings.upi)") }
-        ShareOut.text(lines.joined(separator: "\n")) { [weak self] sent in
+        let message: [String] = lines
+        let groupIDs: [String] = owed.map(\.groupID)
+        // Someone who hasn't joined gets their own invite link with it. Without one (offline, invites paused) the
+        // reminder still goes.
+        if !hasJoined(personID), people[personID]?.isGuest != true, AppConfig.shared.invites {
+            Task { @MainActor in
+                let link = try? await SyncEngine.shared.personalInviteLink(group: groupIDs[0], person: personID)
+                self.sendReminder(message, link: link, to: personID, for: groupIDs)
+            }
+        } else {
+            sendReminder(message, link: nil, to: personID, for: groupIDs)
+        }
+    }
+
+    private func sendReminder(_ lines: [String], link: String?, to personID: String, for groupIDs: [String]) {
+        var out = lines
+        if let link { out.append("See what it\u{2019}s for in Veya Money (this link is just for you): \(link)") }
+        ShareOut.text(out.joined(separator: "\n")) { [weak self] sent in
             guard let self, sent else { return }
-            for item in owed { self.reminded.insert(item.groupID + personID) }
+            for groupID in groupIDs { self.reminded.insert(groupID + personID) }
         }
     }
 

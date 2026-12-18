@@ -276,21 +276,73 @@ final class SyncEngine {
         var colorIndex: Int
         var members: [Member]
         var alreadyMember: Bool
+        /// A personal invite: the one person it was made for ("Is this you?"). Nil for the group's own link.
+        var forMember: Member? = nil
+        /// Who made the invite, by their name in the group.
+        var invitedBy: String? = nil
     }
 
     /// Links made this session, by group. Each lasts 14 days on the server.
-    @ObservationIgnored private var inviteLinks: [String: (link: String, made: Date)] = [:]
+    @ObservationIgnored private var inviteLinks: [String: (link: String, made: Date, expires: Date?)] = [:]
+    /// Personal links made this session, by group and person.
+    @ObservationIgnored private var personalLinks: [String: (link: String, made: Date)] = [:]
+
+    private static func link(in reply: JSON) throws -> String {
+        guard let link = reply["url"] as? String ?? reply["link"] as? String else {
+            throw APIError(status: 0, code: "bad_invite", message: "Couldn't make an invite link. Try again.")
+        }
+        return link
+    }
 
     /// A link that joins the group: https once the backend has a domain for them, veyamoney:// until then.
+    /// Anyone holding it can join until it ends.
     func inviteLink(group groupID: String) async throws -> String {
         if let saved = inviteLinks[groupID], saved.made.timeIntervalSinceNow > -7 * 86_400 { return saved.link }
         await save()  // a group made a moment ago has to be on the server first
         let reply = try await api.send("POST", "/v1/groups/\(groupID)/invites")
-        guard let link = reply["url"] as? String ?? reply["link"] as? String else {
-            throw APIError(status: 0, code: "bad_invite", message: "Couldn't make an invite link. Try again.")
-        }
-        inviteLinks[groupID] = (link, Date())
+        let link = try Self.link(in: reply)
+        inviteLinks[groupID] = (link, Date(), (reply["expiresAt"] as? String).flatMap(Self.serverDate))
         return link
+    }
+
+    /// When the group's link (made this session) stops working.
+    func inviteExpiry(group groupID: String) -> Date? { inviteLinks[groupID]?.expires }
+
+    /// Ends every link to the group that anyone could join with, at once, and makes a new one.
+    func resetInviteLink(group groupID: String) async throws -> String {
+        await save()
+        let reply = try await api.send("POST", "/v1/groups/\(groupID)/invites/reset")
+        let link = try Self.link(in: reply)
+        inviteLinks[groupID] = (link, Date(), (reply["expiresAt"] as? String).flatMap(Self.serverDate))
+        return link
+    }
+
+    /// A link for one person who was added by name and hasn't joined: it works once, for them. Asking again within
+    /// the day gives the same link; after that a new one, which ends the one before.
+    func personalInviteLink(group groupID: String, person personID: String) async throws -> String {
+        let key = groupID + "|" + personID
+        if let saved = personalLinks[key], saved.made.timeIntervalSinceNow > -86_400 { return saved.link }
+        await save()  // someone added a moment ago has to be on the server first
+        guard let memberID = memberIDs[groupID]?[personID] else {
+            throw APIError(status: 0, code: "not_saved", message: "This person hasn\u{2019}t been saved yet. Check your connection, then try again.")
+        }
+        let reply = try await api.send("POST", "/v1/groups/\(groupID)/invites", ["memberId": memberID])
+        let link = try Self.link(in: reply)
+        personalLinks[key] = (link, Date())
+        return link
+    }
+
+    /// The group's owner undoes a join that reached the wrong person: the place goes back to "not joined yet", with
+    /// its name, expenses and balance as they were.
+    func undoJoin(group groupID: String, person personID: String) async throws {
+        guard let memberID = memberIDs[groupID]?[personID] else {
+            throw APIError(status: 0, code: "not_saved", message: "Couldn\u{2019}t find this person in the group. Try again in a moment.")
+        }
+        _ = try await api.send("POST", "/v1/groups/\(groupID)/members/\(memberID)/unclaim")
+        // Their account comes off here too, so they read as not joined until the next load says otherwise.
+        store.people[personID]?.accountID = nil
+        personalLinks[groupID + "|" + personID] = nil
+        await refresh()
     }
 
     func invite(_ code: String) async throws -> InvitePreview {
@@ -303,7 +355,11 @@ final class SyncEngine {
                 guard let id = m["id"] as? String else { return nil }
                 return .init(id: id, name: m["name"] as? String ?? "Someone", claimed: m["claimed"] as? Bool ?? false)
             },
-            alreadyMember: reply["alreadyMember"] as? Bool ?? false)
+            alreadyMember: reply["alreadyMember"] as? Bool ?? false,
+            forMember: (reply["for"] as? JSON).flatMap { m in
+                (m["id"] as? String).map { InvitePreview.Member(id: $0, name: m["name"] as? String ?? "Someone", claimed: false) }
+            },
+            invitedBy: reply["invitedBy"] as? String)
     }
 
     /// Joins the group as one of its people (`memberID`) or as someone new, then loads it.
@@ -351,6 +407,8 @@ final class SyncEngine {
         sentMe = nil
         sentGroups = [:]
         memberIDs = [:]
+        inviteLinks = [:]
+        personalLinks = [:]
         receiptCache = [:]
         receiptsRefused = []
         recordVersions = [:]
@@ -609,6 +667,11 @@ final class SyncEngine {
                 if let user = member["userId"] as? String, personID != "me", role != "kitty" {
                     people[personID]?.accountID = user
                     people[personID]?.isGuest = false
+                    // Someone with the app goes by their own name, not the one they were added by ("Arnavv").
+                    if let own = member["name"] as? String, !own.isEmpty, own != "Someone", people[personID]?.name != own {
+                        people[personID]?.name = own
+                        people[personID]?.initials = Self.initials(own)
+                    }
                 }
                 if member["leftAt"] is NSNull, role != "guest", role != "kitty" { current.append(personID) }
             }
@@ -1523,7 +1586,8 @@ final class SyncEngine {
                     guard sent.members[personID] != fingerprint else { continue }
                     do {
                         var patch = row
-                        patch["role"] = nil
+                        // A role is only sent to make a one-off guest a member; the server ignores it otherwise.
+                        if (row["role"] as? String) != "member" { patch["role"] = nil }
                         try await write("PATCH", "/v1/groups/\(groupID)/members/\(memberID)", patch)
                     } catch let error as APIError where error.status == 403 {
                         // People with the app edit their own details.

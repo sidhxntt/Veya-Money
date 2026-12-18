@@ -52,6 +52,13 @@ struct PeopleView: View {
                         }
                     }
                 }
+                if AppConfig.shared.invites {
+                    InviteCodeEntry()
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(card.fill(Theme.card))
+                        .sticker(card)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -152,7 +159,8 @@ struct PeopleView: View {
             .lineLimit(1)
             Spacer(minLength: 8)
             if AppConfig.shared.invites {
-                chip("Invite", symbol: "link", filled: true) { store.sheet = .inviteQR(item.group.id) }
+                // Their own link: it works once, for them.
+                chip("Invite", symbol: "link", filled: true) { store.invite(item.person.id, to: item.group.id) }
             }
         }
         .frame(minHeight: 66)

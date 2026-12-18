@@ -1901,6 +1901,9 @@ private struct GroupSettingsTab: View {
     @State private var budgetText = ""
     @State private var loaded = false
     @State private var presenceEdit: PresenceEdit?
+    /// Whose UPI ID is being typed (someone who hasn't joined), and the text.
+    @State private var upiFor: String?
+    @State private var upiText = ""
 
     /// Which end of someone's trip dates is being picked.
     private struct PresenceEdit: Identifiable {
@@ -2016,13 +2019,22 @@ private struct GroupSettingsTab: View {
                 memberRow(member, net: nets[member] ?? 0)
                 RowDivider()
             }
-            let addable = store.knownPeople.filter { !group.members.contains($0.id) }
+            let addable = store.contacts.filter { !group.members.contains($0.id) }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Add people you know").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                // Anyone can be added by name: they're a full member at once and join later from their own link.
+                Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
+                    store.addByName(name, as: existing, to: group.id)
+                }
+                Text("They don\u{2019}t need the app. They\u{2019}re in every split from now on, and their share becomes theirs if they join from the link you send them.")
+                    .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !addable.isEmpty {
+                    Text("Or add people you know").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                        .padding(.top, 4)
+                }
                 if addable.isEmpty {
-                    Text("Send the invite link below and they\u{2019}ll join here. Next time, you can add them from this list.")
-                        .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                        .fixedSize(horizontal: false, vertical: true)
+                    EmptyView()
                 } else {
                     FlowLayout {
                         ForEach(addable) { person in
@@ -2044,11 +2056,48 @@ private struct GroupSettingsTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 14)
         }
+        .alert("UPI ID for \(upiFor.map { store.name($0) } ?? "them")", isPresented: Binding(get: { upiFor != nil }, set: { if !$0 { upiFor = nil } })) {
+            TextField("name@bank", text: $upiText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Save") {
+                if let person = upiFor { store.setUPI(upiText, for: person) }
+                upiFor = nil
+            }
+            Button("Cancel", role: .cancel) { upiFor = nil }
+        } message: {
+            Text("So you can pay them from your UPI app. Leave it empty to remove it.")
+        }
+
+        // People typed in for a single expense: as members they're offered every time and have one balance.
+        let oneOffs = store.guestsToMerge(group.id)
+        if !oneOffs.isEmpty {
+            FormCard(title: "Added for one expense") {
+                ForEach(Array(oneOffs.enumerated()), id: \.offset) { index, guest in
+                    if index > 0 { RowDivider() }
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(guest.name).font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(guest.ids.count > 1 ? "Typed on \(guest.ids.count) expenses. Make them one member, with one balance."
+                                 : "Not in the group yet. As a member they\u{2019}re offered on every expense.")
+                                .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        SmallButton(title: guest.ids.count > 1 ? "Merge" : "Add", style: .dark, height: 34) {
+                            store.makeMember(guests: guest.ids, in: group.id)
+                        }
+                    }
+                    .frame(minHeight: 62)
+                }
+            }
+        }
 
         FormCard(title: "Invite & share") {
             if AppConfig.shared.invites {
                 Button { store.sheet = .inviteQR(group.id) } label: {
-                    shareRow("person.badge.plus", "Invite people", "Send a link or show a code to scan. They pick who they are and join")
+                    shareRow("person.badge.plus", "Group link", "A link or a code to scan. Anyone who has it can join")
                 }
                 .buttonStyle(.plain)
                 RowDivider()
@@ -2232,28 +2281,60 @@ private struct GroupSettingsTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(member == "me" ? "\(store.settings.name) (you)" : store.name(member))
                     .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
-                Text(store.upi(member)).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(memberNote(member)).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Text(abs(net) < 1 ? "settled" : net > 0 ? "gets \(store.inr(net))" : "owes \(store.inr(-net))")
                 .font(Almanac.font(12, .semibold))
                 .foregroundStyle(abs(net) < 1 ? Theme.subtle : net > 0 ? Theme.green : Theme.red)
             if member != "me" {
-                Button {
-                    remove(member, net: net)
+                // Everything you can do with someone: invite them, give them a UPI ID, undo a wrong join, remove them.
+                Menu {
+                    if !store.hasJoined(member) {
+                        if AppConfig.shared.invites {
+                            Button { store.invite(member, to: group.id) } label: { Label("Send their invite link", systemImage: "link") }
+                        }
+                        Button {
+                            upiText = store.people[member]?.upi ?? ""
+                            upiFor = member
+                        } label: {
+                            Label(store.upi(member).isEmpty ? "Add their UPI ID" : "Change their UPI ID", systemImage: "indianrupeesign.circle")
+                        }
+                    } else {
+                        Button {
+                            store.ask("Not \(store.name(member))?",
+                                      "They\u{2019}ll lose access to \(group.name), and this place goes back to not joined, with its expenses and balance as they are. Only the group\u{2019}s owner can do this.",
+                                      action: "Undo their join") {
+                                store.undoJoin(member, in: group.id)
+                            }
+                        } label: {
+                            Label("The wrong person joined", systemImage: "person.fill.xmark")
+                        }
+                    }
+                    Button(role: .destructive) { remove(member, net: net) } label: { Label("Remove from group", systemImage: "minus.circle") }
                 } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 12, weight: .bold))
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(Theme.ink)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 32, height: 32)
                         .background(Circle().fill(Theme.card))
                         .overlay(Circle().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(store.name(member))")
+                .accessibilityLabel("Options for \(store.name(member))")
             }
         }
         .frame(minHeight: 62)
+    }
+
+    /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one.
+    private func memberNote(_ member: String) -> String {
+        let upi = store.upi(member)
+        if member == "me" || store.isKitty(member) || store.hasJoined(member) { return upi }
+        return upi.isEmpty ? "Not joined yet" : "Not joined yet \u{00B7} \(upi)"
     }
 
     /// Only people who are settled can leave, so nobody's money goes missing.
@@ -2489,12 +2570,14 @@ struct InviteQRSheet: View {
     let groupID: String
     @State private var link: String?
     @State private var failed: String?
+    @State private var askReset = false
 
     var body: some View {
         let name = store.groups[groupID]?.name ?? "the group"
         let outer = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        let ends: Date? = link == nil ? nil : SyncEngine.shared.inviteExpiry(group: groupID)
         ShareSheetLayout(title: "Join \(name)",
-                         subtitle: "Anyone can scan this or open the link to join, then pick who they are",
+                         subtitle: "Anyone with this link or code can join and see this group\u{2019}s expenses. Share it only with people who belong here.",
                          secondary: (label: "Copy link", symbol: "doc.on.doc", action: {
                              guard let link else { return }
                              UIPasteboard.general.string = link
@@ -2521,6 +2604,14 @@ struct InviteQRSheet: View {
                         .frame(minHeight: 28)
                         .background(Capsule().fill(Theme.card))
                         .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+                    if let ends {
+                        Text("Works until \(ends.formatted(.dateTime.day().month(.abbreviated)))")
+                            .font(Almanac.font(12, .semibold))
+                            .foregroundStyle(Theme.ink.opacity(0.75))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Sent to the wrong place? A new link, and the old one stops working at once.
+                    SmallButton(title: "Reset link", style: .outline, height: 34) { askReset = true }
                 } else if let failed {
                     VStack(spacing: 10) {
                         Text(failed)
@@ -2550,11 +2641,28 @@ struct InviteQRSheet: View {
             }
         }
         .task { await makeLink() }
+        .confirmationDialog("Reset the group link?", isPresented: $askReset, titleVisibility: .visible) {
+            Button("Reset link", role: .destructive) { Task { await resetLink() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The link and code you\u{2019}ve shared stop working at once. People who\u{2019}ve already joined stay, and links made for one person aren\u{2019}t affected.")
+        }
     }
 
     private func makeLink() async {
         failed = nil
         do { link = try await SyncEngine.shared.inviteLink(group: groupID) } catch {
+            failed = SyncEngine.describe(error)
+        }
+    }
+
+    private func resetLink() async {
+        failed = nil
+        link = nil
+        do {
+            link = try await SyncEngine.shared.resetInviteLink(group: groupID)
+            store.showToast("New link made. The old one no longer works.")
+        } catch {
             failed = SyncEngine.describe(error)
         }
     }
