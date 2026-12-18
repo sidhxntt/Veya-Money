@@ -94,8 +94,11 @@ enum Capture {
         }
         // Whose it is, so it's never logged into another account that signs in on this iPhone later.
         item.account = APIClient.shared.userID
-        // On disk first: if iOS stops the action while the account loads or saves, the next run logs it.
-        host.queue.add(item)
+        // On disk first: if iOS stops the action while the account loads or saves, the next run logs it. When the file
+        // can't be written (the iPhone is full, SV9), it's held in memory and logged straight away below.
+        if !host.queue.add(item) {
+            Log.capture.notice("Couldn't write item \(item.id, privacy: .public) to the queue: logging it straight away")
+        }
         Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public), queued")
         let readiness = await host.prepare()
         if readiness == .ready {

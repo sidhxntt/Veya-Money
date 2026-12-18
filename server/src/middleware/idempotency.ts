@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../lib/db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
@@ -5,6 +6,10 @@ import { badRequest, HttpError } from '../lib/errors.js';
 /** How long a key may sit at "still running" before a retry takes it over (the server was restarted mid-request). */
 const STUCK_MS = 60_000;
 const stillSaving = () => new HttpError(409, 'still_saving', 'That change is still being saved. Try again in a moment.');
+const otherRequest = () => new HttpError(422, 'idempotency_mismatch', 'This Idempotency-Key was used for a different request');
+
+/** OP5: what the request carried, so the same key with a different body isn't answered with the first one's reply. */
+export const bodyHash = (body: unknown) => createHash('sha256').update(JSON.stringify(body ?? null)).digest('hex');
 
 /**
  * With an `Idempotency-Key` header, the first response for that key is stored and replayed for
@@ -15,11 +20,12 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
   if (!key || !req.userId || req.method === 'GET') return next();
   if (key.length > 200) return next(badRequest('Idempotency-Key is too long'));
   const userId = req.userId;
+  const hash = bodyHash(req.body);
 
   // Claim the key first (status 0 = still running), so two copies arriving together can't both run.
   const claim = () => prisma.$queryRaw<{ key: string }[]>`
-    INSERT INTO idempotency_keys (user_id, key, method, path, status, body)
-    VALUES (${userId}::uuid, ${key}, ${req.method}, ${req.originalUrl}, 0, 'null'::jsonb)
+    INSERT INTO idempotency_keys (user_id, key, method, path, status, body, body_hash)
+    VALUES (${userId}::uuid, ${key}, ${req.method}, ${req.originalUrl}, 0, 'null'::jsonb, ${hash})
     ON CONFLICT (user_id, key) DO NOTHING RETURNING key`;
   if ((await claim()).length === 0) {
     const saved = await prisma.idempotencyKey.findUnique({ where: { userId_key: { userId, key } } });
@@ -32,6 +38,9 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
       if (saved.method !== req.method || saved.path !== req.originalUrl) {
         return next(badRequest('This Idempotency-Key was used for a different request'));
       }
+      // The same key with another body: a client bug, never a retry. Replaying the first answer would say the
+      // second write was saved when it wasn't. (Keys stored before the hash have none, and replay as before.)
+      if (saved.bodyHash && saved.bodyHash !== hash) return next(otherRequest());
       if (saved.status === 0) return next(stillSaving());
       res.setHeader('Idempotent-Replay', 'true');
       return res.status(saved.status).json(saved.body);

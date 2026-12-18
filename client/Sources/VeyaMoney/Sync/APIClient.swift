@@ -11,6 +11,10 @@ struct APIError: LocalizedError {
     var message: String
     /// The request's id (`X-Request-Id`), the same one the backend logs and tags its Sentry events with.
     var requestID: String? = nil
+    /// What the server sent with the error (`error.details`): the server's copy for a conflict (SY7). Kept as
+    /// bytes: an error has to be Sendable.
+    var detailsData: Data? = nil
+    var details: JSON? { detailsData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? JSON } }
 
     var errorDescription: String? { message }
     var isUnauthorized: Bool { status == 401 }
@@ -158,7 +162,8 @@ final class APIClient {
             if status >= 500 {
                 message += " (ref \(requestID.prefix(8)))"
             }
-            throw APIError(status: status, code: code, message: message, requestID: requestID)
+            throw APIError(status: status, code: code, message: message, requestID: requestID,
+                           detailsData: (error?["details"] as? JSON).flatMap { try? JSONSerialization.data(withJSONObject: $0) })
         }
         Log.network.debug("\(method, privacy: .public) \(route, privacy: .public) → \(status, privacy: .public) in \(Log.ms(since: started), privacy: .public) ms, request \(requestID, privacy: .public)")
         return object

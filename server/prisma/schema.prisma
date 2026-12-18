@@ -136,6 +136,8 @@ model Group {
   extra           Json     @default("{}")
   createdBy       String?  @map("created_by") @db.Uuid
   deleted         Boolean  @default(false)
+  /// Goes up with each change to the settings, so two members changing them at once can be told apart (SY7).
+  version         Int      @default(1)
   seq             BigInt   @default(dbgenerated("nextval('group_seq'::regclass)"))
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz
@@ -304,6 +306,8 @@ model IdempotencyKey {
   path      String
   status    Int
   body      Json
+  /// SHA-256 of the request body, so the same key with a different body is refused (OP5). Null on older keys.
+  bodyHash  String?  @map("body_hash")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

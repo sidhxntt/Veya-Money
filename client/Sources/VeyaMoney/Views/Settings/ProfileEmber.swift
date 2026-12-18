@@ -700,9 +700,8 @@ struct EmberProfileScreen: View {
             }
             group("Account") {
                 EmberRow(title: "Log out", symbol: "rectangle.portrait.and.arrow.right") {
-                    store.ask("Log out?", "Everything you've logged stays in your account. Sign in again to see it.", action: "Log out") {
-                        store.logOutHere()
-                    }
+                    // Says first how many changes haven't been saved, if any (SV6).
+                    store.askToLogOut()
                 }
                 // Asks by dividing in two, Keep or Delete, and says what goes before you press it. Can't be undone.
                 VStack(alignment: .leading, spacing: 10) {

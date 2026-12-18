@@ -84,10 +84,21 @@ final class SyncEngine {
     /// The server's copy as last pulled, so a reload only asks for what changed since. In memory only: a
     /// launch pulls everything, and so does a load a day after the last full pull (a cursor can, rarely,
     /// step past a write that committed late).
-    @ObservationIgnored private var recordCache: [String: JSON] = [:]
-    @ObservationIgnored private var recordCursor = 0
-    @ObservationIgnored private var groupCache: [String: GroupCache] = [:]
-    @ObservationIgnored private var fullPullAt: Date?
+    @ObservationIgnored private var recordCache: [String: JSON] = [:] { didSet { recordsRevision &+= 1 } }
+    @ObservationIgnored private var recordCursor = 0 { didSet { recordsRevision &+= 1 } }
+    @ObservationIgnored private var groupCache: [String: GroupCache] = [:] { didSet { groupsRevision &+= 1 } }
+    @ObservationIgnored private var fullPullAt: Date? { didSet { recordsRevision &+= 1 } }
+    /// SV10: bumped with every change to the pulled records and groups, so the offline copy rewrites their files
+    /// only when they changed (`keepOfflineCopy`), not with every save.
+    @ObservationIgnored private var recordsRevision = 0
+    @ObservationIgnored private var groupsRevision = 0
+    @ObservationIgnored private var writtenParts: (userID: String, records: Int, groups: Int)?
+    /// SY5: groups loaded again in full this session because the server's balance for you didn't match this iPhone's.
+    @ObservationIgnored private var reloadedInFull: Set<String> = []
+    /// SV4: drafts read from this iPhone's copy, put in the store by the next load.
+    @ObservationIgnored private var savedDrafts: [GroupDraft]?
+    /// SV3: the groups as the last save worked them out, to tell when an expense's receipt key has gone up.
+    @ObservationIgnored private var lastWires: [String: GroupWire] = [:]
     /// The rest of the last load, kept with the caches for the offline copy (`OfflineCache`).
     @ObservationIgnored private var meCache: JSON?
     @ObservationIgnored private var groupSummaries: [JSON] = []
@@ -151,6 +162,7 @@ final class SyncEngine {
             watch()
             await logQueued()
             sayDropped()
+            await checkBalances()
             // Started in the background for a Shortcut: nobody's there to answer a permission prompt. It asks at
             // the end of onboarding; here it only registers if allowed (and asks someone who finished onboarding
             // on an older version, before it asked there).
@@ -468,8 +480,14 @@ final class SyncEngine {
             OfflineCache.clear(keeping: userID)
         } else {
             OfflineCache.clear()
+            ReceiptFiles.clear()
         }
         keepCopyOnSignOut = false
+        writtenParts = nil
+        reloadedInFull = []
+        savedDrafts = nil
+        lastWires = [:]
+        receiptFilesKept = nil
         endLeaving()
         sentRecords = [:]
         refused = [:]
@@ -529,6 +547,9 @@ final class SyncEngine {
         var meReply: JSON = [:]
         var records: [JSON] = []
         var groupRows: [(summary: JSON, changes: JSON)] = []
+        /// SY8: groups this iPhone showed that you're no longer in, and why.
+        var gone: [String: JSON] = [:]
+        let shownBefore = Set(store.groups.keys)
         do {
             if copyOnly { throw URLError(.notConnectedToInternet) }
             meReply = try await api.send("GET", "/v1/me")
@@ -558,9 +579,13 @@ final class SyncEngine {
             let ids = groupSummaries.compactMap { $0["id"] as? String }
             var since: JSON = [:]
             for id in ids { since[id] = groupCache[id]?.cursor ?? 0 }
+            // SY8: a group the server had that isn't listed any more: the reply says why (taken out, deleted).
+            for id in store.groups.keys where since[id] == nil && sentGroups[id] != nil { since[id] = 0 }
             // Only for suggestions: a server without it, or a miss, keeps what was there.
             if let reply = try? await api.send("GET", "/v1/people") { peopleCache = reply["people"] as? [JSON] ?? peopleCache }
-            let changes = ids.isEmpty ? [:] : try await api.send("POST", "/v1/groups/changes", ["since": since])["groups"] as? [String: JSON] ?? [:]
+            let reply: JSON = since.isEmpty ? [:] : try await api.send("POST", "/v1/groups/changes", ["since": since])
+            let changes = reply["groups"] as? [String: JSON] ?? [:]
+            gone = reply["gone"] as? [String: JSON] ?? [:]
             for summary in groupSummaries {
                 guard let id = summary["id"] as? String, let reply = changes[id] else { continue }
                 groupRows.append((summary, mergeGroup(id, reply)))
@@ -842,11 +867,20 @@ final class SyncEngine {
             // The same for groups: `sentGroups` is the server's copy, so putting the changes back leaves them unsent.
             applyPendingGroups()
         } else {
-            keepOfflineCopy()
+            // In the background: a full pull of thousands of rows would hold up the screen as JSON (SV10).
+            keepOfflineCopy(wait: false)
             // Loaded from the server as this account: nobody else's copy stays on this iPhone. (The app's own
             // engine only: tests run several accounts side by side.)
-            if ownStore == nil, let userID = api.userID { OfflineCache.clear(keeping: userID) }
+            if ownStore == nil, let userID = api.userID { OfflineCache.clear(keeping: userID, wait: false) }
         }
+        // SV4: drafts kept on this iPhone from last time.
+        if let drafts = savedDrafts {
+            if store.groupDrafts.isEmpty { store.groupDrafts = drafts }
+            savedDrafts = nil
+        }
+        // SV3: photos still waiting to go up, which only this iPhone has.
+        restoreReceipts(fromServer: !fromCopy)
+        if !fromCopy { sayGone(gone, shown: shownBefore) }
         if store.chat.isEmpty { store.resetChat() }  // a reload keeps the conversation
         // Not on the copy: another phone may have logged this month's already.
         if !fromCopy {
@@ -862,8 +896,10 @@ final class SyncEngine {
     // MARK: - Offline copy
 
     /// Writes the server's copy as last pulled, plus the personal changes it hasn't got yet. True once it's on disk.
+    /// The pulled records and groups are written only when they changed since they were last written (SV10).
+    /// `wait: false` writes in the background (after a save); otherwise it's on disk when this returns.
     @discardableResult
-    private func keepOfflineCopy() -> Bool {
+    func keepOfflineCopy(wait: Bool = true) -> Bool {
         guard loaded, let userID = api.userID, meCache != nil else { return false }
         var pending: JSON = [:]
         // The save just before worked every record out; reuse that unless anything has changed since.
@@ -878,16 +914,35 @@ final class SyncEngine {
             let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
             if parts.count == 2 { pending[key] = ["entity": parts[0], "id": parts[1], "op": "delete"] }
         }
-        var groups: JSON = [:]
-        for (id, cache) in groupCache {
-            groups[id] = ["group": cache.group ?? NSNull(), "members": cache.members, "expenses": cache.expenses,
-                          "settlements": cache.settlements, "cursor": cache.cursor]
+        var parts: [String: JSON] = [:]
+        if OfflineCache.takeFailure() { writtenParts = nil }
+        let written = writtenParts?.userID == userID ? writtenParts : nil
+        if written?.records != recordsRevision {
+            parts["records"] = ["records": recordCache, "cursor": recordCursor, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0]
         }
-        return OfflineCache.write([
-            "me": meCache ?? [:], "records": recordCache, "cursor": recordCursor, "groupSummaries": groupSummaries,
-            "people": peopleCache, "groups": groups, "fullPullAt": fullPullAt?.timeIntervalSince1970 ?? 0, "pending": pending,
-            "pendingGroups": unsentGroups(),
-        ], userID: userID)
+        if written?.groups != groupsRevision {
+            var groups: JSON = [:]
+            for (id, cache) in groupCache {
+                groups[id] = ["group": cache.group ?? NSNull(), "members": cache.members, "expenses": cache.expenses,
+                              "settlements": cache.settlements, "cursor": cache.cursor]
+            }
+            parts["groups"] = ["groups": groups]
+        }
+        // Photos stay out of the copy (they have files of their own until uploaded, `ReceiptFiles`).
+        let drafts: [GroupDraft] = store.groupDrafts.map { draft in
+            var draft = draft
+            draft.expense.receipt = nil
+            return draft
+        }
+        let main: JSON = [
+            "me": meCache ?? [:], "groupSummaries": groupSummaries, "people": peopleCache, "pending": pending,
+            "pendingGroups": unsentGroups(), "drafts": Wire.object(drafts),
+        ]
+        let ok = OfflineCache.write(main, parts: parts, userID: userID, wait: wait)
+        // A part that didn't get to disk is written again next time.
+        if ok { writtenParts = (userID, recordsRevision, groupsRevision) } else { writtenParts = nil }
+        keepReceiptFiles()
+        return ok
     }
 
     /// Every group that differs from what the server has, as this iPhone has it now: the group, its expenses and
@@ -970,6 +1025,7 @@ final class SyncEngine {
     }
 
     private func restoreOfflineCopy(_ saved: JSON) {
+        savedDrafts = (saved["drafts"]).flatMap { try? Wire.decode([GroupDraft].self, from: $0) }
         meCache = saved["me"] as? JSON
         recordCache = saved["records"] as? [String: JSON] ?? [:]
         recordCursor = saved["cursor"] as? Int ?? 0
@@ -1167,6 +1223,74 @@ final class SyncEngine {
         store.tell("Some bank SMS weren\u{2019}t logged", dropped.message)
     }
 
+    /// SY8: groups this iPhone was showing that you're no longer in, said once as the load takes them away: taken
+    /// out by someone, or deleted. One you left (here, or on another iPhone of yours) says nothing.
+    private func sayGone(_ gone: [String: JSON], shown: Set<String>) {
+        let lines: [String] = gone.compactMap { id, info -> String? in
+            guard shown.contains(id), store.groups[id] == nil, let name = info["name"] as? String else { return nil }
+            switch info["reason"] as? String {
+            case "removed": return "You were taken out of \(name)."
+            case "deleted": return "\(name) was deleted."
+            default: return nil
+            }
+        }.sorted()
+        guard !lines.isEmpty else { return }
+        Log.sync.notice("No longer in \(lines.count, privacy: .public) groups")
+        store.tell(lines.count == 1 ? "No longer in a group" : "No longer in \(lines.count) groups",
+                   lines.joined(separator: " ") + " Your own payments from it stay in the Logger.")
+    }
+
+    /// SY5: the server keeps your balance in each group. When this iPhone's copy works it out differently (it's
+    /// missing a row, or has one too many), it says so and loads that group again in full, once per group while the
+    /// app runs.
+    private func checkBalances() async {
+        var stale: [String] = []
+        for summary in groupSummaries {
+            guard let id = summary["id"] as? String, let net = summary["myNet"] as? NSNumber, store.groups[id] != nil,
+                  !reloadedInFull.contains(id), Paise.rupees(net) != store.myNet(id) else { continue }
+            stale.append(id)
+        }
+        guard !stale.isEmpty else { return }
+        Log.sync.notice("\(stale.count, privacy: .public) groups' balances differ from the server's: loading them again in full")
+        for id in stale {
+            reloadedInFull.insert(id)
+            groupCache[id] = nil
+        }
+        let names = stale.compactMap { store.groups[$0]?.name }.sorted()
+        store.showToast(names.count == 1 ? "Your balance in \(names[0]) didn\u{2019}t match, so it\u{2019}s loading again"
+                                         : "Your balances in \(names.count) groups didn\u{2019}t match, so they\u{2019}re loading again")
+        // Anything changed here a moment ago goes up first, as with any load.
+        await start()
+    }
+
+    /// SV6: how many changes this iPhone has that your account hasn't (records, your profile, group changes,
+    /// photos waiting, and expenses the server turned down), for logging out without a connection.
+    func unsentCount() -> Int {
+        guard loaded else { return 0 }
+        var count = 0
+        let current = personalRecords()
+        for (key, record) in current where !unreadable.contains(key) && sentRecords[key] != Wire.fingerprint(record.data) { count += 1 }
+        count += sentRecords.keys.filter { current[$0] == nil }.count
+        if Wire.fingerprint(meDoc()) != sentMe { count += 1 }
+        let wires = groupWires()
+        for (id, wire) in wires {
+            guard let sent = sentGroups[id] else {
+                count += 1 + wire.expenses.count + wire.settlements.count
+                continue
+            }
+            if Wire.fingerprint(wire.group) != sent.group { count += 1 }
+            for (key, row) in wire.members where sent.members[key] != Wire.fingerprint(row) { count += 1 }
+            for (key, row) in wire.expenses where sent.expenses[key] != Wire.fingerprint(row) { count += 1 }
+            for (key, row) in wire.settlements where sent.settlements[key] != Wire.fingerprint(row) { count += 1 }
+            count += sent.expenses.keys.filter { wire.expenses[$0] == nil }.count
+            count += sent.settlements.keys.filter { wire.settlements[$0] == nil }.count
+        }
+        count += sentGroups.keys.filter { wires[$0] == nil }.count
+        count += store.txns.filter { $0.receipt != nil && $0.receiptKey == nil }.count
+        count += store.groupExpenses.filter { $0.receipt != nil && $0.receiptKey == nil }.count
+        return count + store.groupDrafts.count
+    }
+
     /// The line logging this capture gave, once it's been logged from the queue.
     func takeQueuedResult(_ id: UUID) -> String? {
         queuedResults.removeValue(forKey: id)
@@ -1210,12 +1334,16 @@ final class SyncEngine {
         failedRequestID = nil
         let started = ContinuousClock.now
         var failures = 0
-        failures += await uploadReceipts()
         failures += await saveMe()
         failures += await saveRecords()
         failures += await saveGroups()
+        // SV3: photos last. On a slow network a photo can take a minute; the records and groups don't wait for it.
+        // A key it gets goes up with the next save (the store changed), and the photo's file stays until then.
+        failures += await uploadReceipts()
+        releaseReceiptFiles()
         saving = false
-        keepOfflineCopy()
+        // In the background: with thousands of rows, turning the copy into JSON would hold up the screen (SV10).
+        keepOfflineCopy(wait: false)
         if failures > 0 || rejected {
             Log.sync.notice("Saved with \(failures, privacy: .public) failures in \(Log.ms(since: started), privacy: .public) ms (offline: \(self.offline, privacy: .public), turned down: \(self.rejected, privacy: .public))")
         } else {
@@ -1289,16 +1417,25 @@ final class SyncEngine {
     // MARK: - Personal records
 
     /// Every personal record as the server stores it, keyed "entity/id". Money in paise.
+    /// SY1, SY2: laid over the server's copy, so what a newer version saved that this one doesn't know (a field, a
+    /// category) is sent back as it was. `known`: the fields this version has for the record.
     private func personalRecords() -> [String: (entity: String, id: String, data: Any)] {
         var out: [String: (entity: String, id: String, data: Any)] = [:]
-        func put(_ entity: String, _ id: String, _ object: Any, order: Int? = nil) {
+        func put(_ entity: String, _ id: String, _ object: Any, order: Int? = nil, known: Set<String>) {
             var data = MonthRoll.stamp(MonthStamp.stamp(Paise.toServer(object)), entity: entity)
             if let order, var dict = data as? JSON { dict["_order"] = order; data = dict }
-            out["\(entity)/\(id)"] = (entity, id, data)
+            let key = "\(entity)/\(id)"
+            if let server = recordCache[key], (server["deleted"] as? Bool) != true {
+                data = Carry.over(data, server: server["data"], known: known, fallbacks: Carry.fallbacks[entity] ?? [:])
+            }
+            out[key] = (entity, id, data)
         }
         func putAll<T: Encodable & Identifiable>(_ entity: String, _ items: [T]) where T.ID == String {
-            for (index, item) in items.enumerated() { put(entity, item.id, Wire.object(item), order: index) }
+            guard let first = items.first else { return }
+            let known = Carry.fields(entity, first)
+            for (index, item) in items.enumerated() { put(entity, item.id, Wire.object(item), order: index, known: known) }
         }
+        let txnFields = store.txns.first.map { Carry.fields("txn", $0) } ?? []
         for txn in store.txns {
             var copy = txn
             copy.receipt = nil  // Photos go through /v1/uploads, not the record.
@@ -1306,7 +1443,7 @@ final class SyncEngine {
             // A row given its own fingerprint (a second payment with the same words, A13) keeps it.
             copy.rawHash = copy.rawHash ?? copy.rawText.map { hashOf($0) }
             copy.rawText = nil
-            put("txn", txn.id, Wire.object(copy))
+            put("txn", txn.id, Wire.object(copy), known: txnFields)
         }
         putAll("bill", store.bills)
         putAll("subscription", store.subscriptions)
@@ -1318,22 +1455,23 @@ final class SyncEngine {
         putAll("emi", store.planner.emis)
         putAll("savings", store.planner.savings)
         for (index, kept) in store.aiKept.enumerated() {
-            put("kept", kept.id.uuidString, Wire.object(KeptAnswer(kept)), order: index)
+            put("kept", kept.id.uuidString, Wire.object(KeptAnswer(kept)), order: index, known: Carry.fields("kept", KeptAnswer(kept)))
         }
         for person in store.people.values where person.id != "me" && !person.isGuest {
-            put("person", person.id, Wire.object(person))
+            put("person", person.id, Wire.object(person), known: Carry.fields("person", person))
         }
         for (category, limit) in store.budgets {
-            put("budget", category.rawValue, ["category": category.rawValue, "limit": limit])
+            put("budget", category.rawValue, ["category": category.rawValue, "limit": limit], known: Carry.syncKeys.union(["category", "limit"]))
         }
-        put("plan", "me", Wire.object(PlanDoc(store.planner)))
+        let plan = PlanDoc(store.planner)
+        put("plan", "me", Wire.object(plan), known: Carry.fields("plan", plan))
         // Holdings, loan details and corrections: the user's own, sent only once there's something in it.
         if !store.planner.picture.isEmpty {
             // Term cover is always sent, null when not answered: the server keeps the saved answer only when an older
             // app (which doesn't know the field) leaves it out.
             var picture = Wire.object(store.planner.picture) as? [String: Any] ?? [:]
             if picture["termCover"] == nil { picture["termCover"] = NSNull() }
-            put("picture", "me", picture)
+            put("picture", "me", picture, known: Carry.fields("picture", store.planner.picture))
         }
 
         var extras = SettingsExtras()
@@ -1349,7 +1487,7 @@ final class SyncEngine {
         // One flat object: the server's push worker reads notifyBills / notifyGroups straight off it.
         var settings = Wire.object(store.settings) as? JSON ?? [:]
         for (key, value) in Wire.object(extras) as? JSON ?? [:] { settings[key] = value }
-        put("settings", "me", settings)
+        put("settings", "me", settings, known: Carry.fields("settings", store.settings, plus: [extras]))
         return out
     }
 
@@ -1379,23 +1517,25 @@ final class SyncEngine {
         Log.sync.debug("Pushing \(changes.count, privacy: .public) record changes")
         var failures = 0
         for start in stride(from: 0, to: changes.count, by: 500) {
-            let batch = Array(changes[start..<min(start + 500, changes.count)])
-            do {
-                let reply = try await write("POST", "/v1/sync/push", ["changes": batch.map(\.body)])
-                failures += await pushed(batch, reply)
-            } catch where Self.turnedDown(error) && batch.count > 1 {
-                // One record the server won't take turns down its whole batch: send them one by one.
-                for change in batch {
-                    do {
-                        let reply = try await write("POST", "/v1/sync/push", ["changes": [change.body]])
-                        failures += await pushed([change], reply)
-                    } catch { failures += fail("record \(change.key)", error) }
-                }
-            } catch {
-                failures += fail("push", error)
-            }
+            failures += await push(Array(changes[start..<min(start + 500, changes.count)]))
         }
         return failures
+    }
+
+    /// Sends one batch. SV7: one the server turns down whole (too large for it, 413, or one record it won't take)
+    /// goes again in two halves, and so on down, rather than one record at a time: a few requests, not hundreds.
+    private func push(_ batch: [(key: String, body: JSON, fingerprint: Data?)]) async -> Int {
+        do {
+            let reply = try await write("POST", "/v1/sync/push", ["changes": batch.map(\.body)])
+            return await pushed(batch, reply)
+        } catch where Self.turnedDown(error) && batch.count > 1 {
+            Log.sync.notice("A push of \(batch.count, privacy: .public) was turned down (\(Self.summary(error), privacy: .public)): halving it")
+            let half = batch.count / 2
+            let first = await push(Array(batch[..<half]))
+            return await first + push(Array(batch[half...]))
+        } catch {
+            return fail(batch.count == 1 ? "record \(batch[0].key)" : "push", error)
+        }
     }
 
     /// What a push did: the new version of each record it applied, and the ones changed meanwhile on
@@ -1551,6 +1691,65 @@ final class SyncEngine {
         return failures
     }
 
+    /// SV3: the photos waiting to go up, each kept in a file until the key its upload gave is saved with the record.
+    /// Ids already in a file (with the photo's size), so a photo is written once.
+    @ObservationIgnored private var receiptFilesKept: [String: Int]?
+
+    private func keepReceiptFiles() {
+        var kept = receiptFilesKept ?? Dictionary(uniqueKeysWithValues: ReceiptFiles.ids.map { ($0, -1) })
+        func keep(_ id: String, _ photo: Data?) {
+            guard let photo, kept[id] != photo.count else { return }
+            if ReceiptFiles.keep(photo, for: id) { kept[id] = photo.count }
+        }
+        for txn in store.txns where txn.receiptKey == nil { keep(txn.id, txn.receipt) }
+        for expense in store.groupExpenses where expense.receiptKey == nil { keep(expense.id, expense.receipt) }
+        for draft in store.groupDrafts where draft.expense.receiptKey == nil { keep(draft.id, draft.expense.receipt) }
+        receiptFilesKept = kept
+    }
+
+    /// Lets go of the files whose key the server now has with the record (or whose payment or expense is gone).
+    private func releaseReceiptFiles() {
+        guard var kept = receiptFilesKept, !kept.isEmpty else { return }
+        let records = recordSnapshot.flatMap { $0.revision == storeRevision ? $0 : nil }
+        for id in Array(kept.keys) {
+            if store.groupDrafts.contains(where: { $0.id == id }) { continue }
+            let saved: Bool
+            if store.txn(id) != nil {
+                let key = "txn/\(id)"
+                let row = records?.records[key]?.data as? JSON
+                saved = row?["receiptKey"] is String && records?.prints[key] != nil && sentRecords[key] == records?.prints[key]
+            } else if let expense = store.groupExpenses.first(where: { $0.id == id }) {
+                let row = lastWires[expense.groupID]?.expenses[id]
+                saved = row?["receiptKey"] is String && row.map(Wire.fingerprint) == sentGroups[expense.groupID]?.expenses[id]
+            } else {
+                saved = true  // deleted
+            }
+            guard saved else { continue }
+            ReceiptFiles.remove(id)
+            kept[id] = nil
+        }
+        receiptFilesKept = kept
+    }
+
+    /// After a load, which fills the store from the server (photos aren't in it): puts back the photos still waiting
+    /// to go up. One whose key the server already has is let go.
+    private func restoreReceipts(fromServer: Bool) {
+        let waiting = Set(ReceiptFiles.ids)
+        guard !waiting.isEmpty else { return }
+        for i in store.txns.indices where waiting.contains(store.txns[i].id) && store.txns[i].receipt == nil {
+            if store.txns[i].receiptKey == nil { store.txns[i].receipt = ReceiptFiles.read(store.txns[i].id) }
+            else if fromServer { ReceiptFiles.remove(store.txns[i].id) }
+        }
+        for i in store.groupExpenses.indices where waiting.contains(store.groupExpenses[i].id) && store.groupExpenses[i].receipt == nil {
+            if store.groupExpenses[i].receiptKey == nil { store.groupExpenses[i].receipt = ReceiptFiles.read(store.groupExpenses[i].id) }
+            else if fromServer { ReceiptFiles.remove(store.groupExpenses[i].id) }
+        }
+        for i in store.groupDrafts.indices where waiting.contains(store.groupDrafts[i].id) && store.groupDrafts[i].expense.receipt == nil {
+            store.groupDrafts[i].expense.receipt = ReceiptFiles.read(store.groupDrafts[i].id)
+        }
+        receiptFilesKept = nil
+    }
+
     private func receiptFailed(_ id: String, _ error: Error) -> Int {
         Log.sync.error("Receipt for \(id, privacy: .public) failed: \(Self.summary(error), privacy: .public)")
         guard Self.turnedDown(error) else {
@@ -1674,9 +1873,14 @@ final class SyncEngine {
 
     private func groupWires() -> [String: GroupWire] {
         var out: [String: GroupWire] = [:]
+        // SY1: the extra details a newer version wrote that this one doesn't know are sent back as they were.
+        let groupFields = Carry.fields("groupExtra", GroupExtra())
+        let expenseFields = Carry.fields("expenseExtra", ExpenseExtra())
+        let settlementFields = Carry.fields("settlementExtra", SettlementExtra())
         for (groupID, group) in store.groups {
             let expenses = store.groupExpenses.filter { $0.groupID == groupID }
             let settlements = store.settlements.filter { $0.groupID == groupID }
+            let cache = groupCache[groupID]
 
             var extra = GroupExtra()
             extra.meta = group.meta
@@ -1686,7 +1890,8 @@ final class SyncEngine {
             let groupRow: JSON = [
                 "name": group.name, "colorIndex": group.colorIndex, "tripMode": group.tripMode, "simplifyDebts": group.simplifyDebts,
                 "defaultSplit": group.defaultSplit.rawValue, "countInSpending": group.countInSpending, "hasKitty": group.hasKitty,
-                "budget": group.budget.map { Paise.from(rupees: $0) } ?? NSNull(), "extra": Wire.object(extra),
+                "budget": group.budget.map { Paise.from(rupees: $0) } ?? NSNull(),
+                "extra": Carry.over(Wire.object(extra), server: (cache?.group?["extra"]), known: groupFields),
             ]
 
             // Everyone with money in the group needs a member row: members, guests, the kitty, people who left.
@@ -1731,10 +1936,14 @@ final class SyncEngine {
                     item["price"] = Paise.from(rupees: (item["price"] as? Int) ?? 0)
                     return item
                 }
+                let server = cache?.expenses[e.id]
+                // SY2: a category a newer version saved, read here as Other, goes back as it was unless it was changed.
+                let category = Carry.original(e.category.rawValue, server: server?["category"], Carry.category) ?? e.category.rawValue
                 expenseRows[e.id] = [
-                    "title": String(e.title.prefix(120)), "amount": Paise.from(rupees: e.amount), "category": e.category.rawValue,
+                    "title": String(e.title.prefix(120)), "amount": Paise.from(rupees: e.amount), "category": category,
                     "spentOn": DayCalendar.date(day: e.day, monthsAgo: e.monthsAgo), "method": e.method ?? NSNull(), "note": e.note,
-                    "items": items, "extra": Wire.object(extra), "receiptKey": e.receiptKey ?? NSNull(),
+                    "items": items, "extra": Carry.over(Wire.object(extra), server: server?["extra"], known: expenseFields),
+                    "receiptKey": e.receiptKey ?? NSNull(),
                     "payers": e.paidAmounts.sorted { $0.key < $1.key }.map { ["person": $0.key, "amount": Paise.from(rupees: $0.value)] },
                     "splits": e.splits.sorted { $0.key < $1.key }.filter { $0.value > 0 }
                         .map { ["person": $0.key, "amount": Paise.from(rupees: $0.value)] },
@@ -1745,7 +1954,9 @@ final class SyncEngine {
             for s in settlements {
                 let extra = SettlementExtra(kind: s.kind, day: s.day, monthsAgo: s.monthsAgo, bankConfirmed: s.bankConfirmed)
                 settlementRows[s.id] = [
-                    "from": s.from, "to": s.to, "amount": Paise.from(rupees: s.amount), "note": s.note, "extra": MonthStamp.stamp(Wire.object(extra)),
+                    "from": s.from, "to": s.to, "amount": Paise.from(rupees: s.amount), "note": s.note,
+                    "extra": Carry.over(MonthStamp.stamp(Wire.object(extra)), server: cache?.settlements[s.id]?["extra"], known: settlementFields,
+                                        fallbacks: ["kind": Carry.settlementKind]),
                 ]
             }
             out[groupID] = GroupWire(group: groupRow, members: members, expenses: expenseRows, settlements: settlementRows)
@@ -1756,16 +1967,17 @@ final class SyncEngine {
     private func saveGroups() async -> Int {
         var failures = 0
         let wires = groupWires()
+        lastWires = wires
         for (groupID, wire) in wires.sorted(by: { $0.key < $1.key }) {
             var sent: SentGroup
             if let existing = sentGroups[groupID] {
                 sent = existing
                 let fingerprint = Wire.fingerprint(wire.group)
                 if fingerprint != sent.group {
-                    do {
-                        try await write("PATCH", "/v1/groups/\(groupID)", SharedPeople.outgoing(group: wire.group, members: memberIDs[groupID] ?? [:]))
-                        sent.group = fingerprint
-                    } catch { failures += fail("group \(groupID)", error) }
+                    switch await saveSettings(groupID, wire.group) {
+                    case .sent: sent.group = fingerprint
+                    case .failed(let error): failures += fail("group \(groupID)", error)
+                    }
                 }
             } else {
                 // A new group, made with everyone already in it.
@@ -1788,6 +2000,12 @@ final class SyncEngine {
                     memberIDs[groupID] = ids
                     sent = SentGroup(group: Wire.fingerprint(wire.group), members: wire.members.mapValues(Wire.fingerprint))
                 } catch {
+                    // SV4: the reload that follows takes the group away; what was typed in it waits as drafts.
+                    if Self.turnedDown(error) {
+                        for expense in store.groupExpenses where expense.groupID == groupID {
+                            store.keepDraft(expense, reason: Self.describe(error), isEdit: false)
+                        }
+                    }
                     failures += fail("new group \(groupID)", error)
                     continue
                 }
@@ -1847,7 +2065,14 @@ final class SyncEngine {
                         continue
                     }
                     sent.expenses[id] = fingerprint
-                } catch { failures += fail("expense \(id)", error) }
+                } catch {
+                    // SV4: turned down (someone in it left, the group was deleted, the amount): the reload puts back the
+                    // server's copy, and what was typed waits as a draft with the reason, never thrown away.
+                    if Self.turnedDown(error), let expense = store.groupExpenses.first(where: { $0.id == id }) {
+                        store.keepDraft(expense, reason: Self.describe(error), isEdit: sent.expenses[id] != nil)
+                    }
+                    failures += fail("expense \(id)", error)
+                }
             }
             for id in sent.expenses.keys where wire.expenses[id] == nil {
                 do {
@@ -1933,6 +2158,65 @@ final class SyncEngine {
             memberIDs[groupID] = nil
         }
         return failures
+    }
+
+    private enum SettingsOutcome { case sent, failed(Error) }
+
+    /// SY7: a group's settings go with the version this iPhone last saw. Changed meanwhile by someone else, the two
+    /// changes are put together key by key (the extra details too: who was there which day, the order, the default
+    /// split) against the copy both started from (`RecordMerge`), and sent again on the server's version. The reload
+    /// after the save shows the result.
+    private func saveSettings(_ groupID: String, _ row: JSON) async -> SettingsOutcome {
+        let members = memberIDs[groupID] ?? [:]
+        var body = SharedPeople.outgoing(group: row, members: members)
+        if let version = groupCache[groupID]?.group?["version"] as? Int { body["baseVersion"] = version }
+        do {
+            keepSettings(groupID, try await write("PATCH", "/v1/groups/\(groupID)", body))
+            return .sent
+        } catch let error as APIError where error.status == 409 && error.code == "conflict" {
+            guard let server = error.details?["server"] as? JSON, let version = server["version"] as? Int,
+                  let merged = RecordMerge.merge(base: groupCache[groupID]?.group.map { localSettings(groupID, $0) },
+                                                 mine: row, theirs: localSettings(groupID, server)) as? JSON else { return .failed(error) }
+            var again = SharedPeople.outgoing(group: merged, members: members)
+            again["baseVersion"] = version
+            do {
+                keepSettings(groupID, try await write("PATCH", "/v1/groups/\(groupID)", again))
+                Log.sync.notice("Merged the settings of group \(groupID, privacy: .public) with someone else's change")
+                mergedFromElsewhere = true
+                return .sent
+            } catch {
+                return .failed(error)
+            }
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    /// The group's row as the server has it after a change to its settings: the copy (and version) the next change
+    /// starts from.
+    private func keepSettings(_ groupID: String, _ reply: JSON) {
+        guard let saved = reply["group"] as? JSON, groupCache[groupID] != nil else { return }
+        var row = groupCache[groupID]?.group ?? [:]
+        for (key, value) in saved { row[key] = value }
+        groupCache[groupID]?.group = row
+    }
+
+    /// A group's row from the server in the shape `groupWires` makes, with everyone as they're known here.
+    private func localSettings(_ groupID: String, _ row: JSON) -> JSON {
+        var known: [String: String] = [:]
+        for person in store.people.values.sorted(by: { $0.id < $1.id }) where person.id != "me" {
+            if let user = person.accountID, known[user] == nil { known[user] = person.id }
+        }
+        let shared = SharedPeople(members: Array((groupCache[groupID]?.members ?? [:]).values), myMemberID: memberIDs[groupID]?["me"],
+                                  myUserID: api.userID, kittyID: store.kittyID(groupID), known: known)
+        var extra = Wire.object(shared.groupExtra(row)) as? JSON ?? [:]
+        let fields = Carry.fields("groupExtra", GroupExtra())
+        for (key, value) in row["extra"] as? JSON ?? [:] where extra[key] == nil && !fields.contains(key) { extra[key] = value }
+        var out: JSON = ["extra": extra, "budget": row["budget"] ?? NSNull()]
+        for key in ["name", "colorIndex", "tripMode", "simplifyDebts", "defaultSplit", "countInSpending", "hasKitty"] {
+            out[key] = row[key] ?? NSNull()
+        }
+        return out
     }
 
     /// Counts a failed write. Lost on the way (offline, server down): it goes again with the next save.

@@ -33,6 +33,8 @@ final class AppStore {
     /// taken out by someone for that month, so it isn't added again (`runGroupRepeats`).
     @ObservationIgnored var deletedGroupExpenseIDs: Set<String> = []
     var settlements: [Settlement] = []
+    /// Group expenses the server turned down, kept on this iPhone with the reason until they're saved or let go (SV4).
+    var groupDrafts: [GroupDraft] = []
     var txns: [Txn] = []
     var bills: [Bill] = []
     var subscriptions: [Subscription] = []
@@ -110,6 +112,7 @@ final class AppStore {
         groupOrder = []
         groupExpenses = []
         settlements = []
+        groupDrafts = []
         selectedGroupID = nil
         txns = []
         bills = []
@@ -326,6 +329,27 @@ final class AppStore {
         Task { @MainActor in
             await SyncEngine.shared.endSession()
             logOut()
+        }
+    }
+
+    /// SV6: Log out in Profile. Tries to save first; anything still not saved (no connection) is counted, and the
+    /// question says how many changes logging out would lose.
+    func askToLogOut() {
+        Task { @MainActor in
+            let sync = SyncEngine.shared
+            if sync.unsentCount() > 0 { await sync.saveNow() }
+            let unsent = sync.unsentCount()
+            guard unsent > 0 else {
+                ask("Log out?", "Everything you've logged stays in your account. Sign in again to see it.", action: "Log out") {
+                    self.logOutHere()
+                }
+                return
+            }
+            let what = unsent == 1 ? "1 change hasn\u{2019}t" : "\(unsent) changes haven\u{2019}t"
+            ask("\(what) been saved", "They\u{2019}re only on this iPhone, and logging out deletes them. Connect to the internet and they\u{2019}ll be saved to your account on their own.",
+                action: "Log out anyway") {
+                self.logOutHere()
+            }
         }
     }
 

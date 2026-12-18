@@ -191,6 +191,9 @@ struct RouteView: View {
         case .addGroupExpense(let id): AddGroupExpenseView(groupID: id)
         case .editGroupExpense(let id):
             AddGroupExpenseView(groupID: store.groupExpenses.first { $0.id == id }?.groupID ?? "", expenseID: id)
+        case .groupDrafts: GroupDraftsView()
+        case .groupDraft(let id):
+            AddGroupExpenseView(groupID: store.groupDrafts.first { $0.id == id }?.expense.groupID ?? "", draftID: id)
         case .acrossGroups: AcrossGroupsView()
         case .settle(let target): SettleUpView(target: target)
         case .newGroup: NewGroupView()

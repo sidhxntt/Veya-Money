@@ -73,6 +73,10 @@ enum Route: Hashable, Sendable {
     case groupExpense(String)
     case addGroupExpense(String)
     case editGroupExpense(String)
+    /// Group expenses the server turned down, waiting to be saved again or let go (SV4).
+    case groupDrafts
+    /// One of them, in the expense editor.
+    case groupDraft(String)
     case acrossGroups
     case settle(SettleTarget)
     case newGroup
