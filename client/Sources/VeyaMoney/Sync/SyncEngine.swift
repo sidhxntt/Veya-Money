@@ -483,6 +483,7 @@ final class SyncEngine {
         recordVersions = [:]
         expenseVersions = [:]
         pendingKeys = [:]
+        unsentMemberIDs = [:]
         api.signOut()
     }
 
@@ -1203,7 +1204,9 @@ final class SyncEngine {
         saving = true
         // The last try didn't reach the server: this one may wait on it for a long time, so what changed goes
         // to this iPhone's copy first.
-        if offline || lostConnection { keepOfflineCopy() }
+        // So does a group made here that the server hasn't got yet (an import, say), so iOS stopping the app while it's on
+        // its way doesn't lose it (SW1).
+        if offline || lostConnection || store.groups.keys.contains(where: { sentGroups[$0] == nil }) { keepOfflineCopy() }
         offline = false
         rejected = false
         failedStatus = nil
@@ -1753,6 +1756,33 @@ final class SyncEngine {
         return out
     }
 
+    /// A new group's expenses and settle-ups as the server takes them with its create (SW1), people by their member ids.
+    /// One naming someone without an id is left for the row-by-row sends after it.
+    private static func history(_ wire: GroupWire, members ids: [String: String]) -> (expenses: [JSON], settlements: [JSON]) {
+        var expenses: [JSON] = []
+        for (id, row) in wire.expenses.sorted(by: { $0.key < $1.key }) {
+            guard var body = SharedPeople.outgoing(row, members: ids) else { continue }
+            body["id"] = id
+            expenses.append(body)
+        }
+        var settlements: [JSON] = []
+        for (id, row) in wire.settlements.sorted(by: { $0.key < $1.key }) {
+            guard let from = row["from"] as? String, let to = row["to"] as? String, let fromMember = ids[from], let toMember = ids[to] else { continue }
+            var body = row
+            body["from"] = nil
+            body["to"] = nil
+            body["id"] = id
+            body["fromMember"] = fromMember
+            body["toMember"] = toMember
+            settlements.append(body)
+        }
+        return (expenses, settlements)
+    }
+
+    /// The member ids a new group was last sent with, until the server has it: a retry after a lost reply is then the
+    /// same request.
+    @ObservationIgnored private var unsentMemberIDs: [String: [String: String]] = [:]
+
     private func saveGroups() async -> Int {
         var failures = 0
         let wires = groupWires()
@@ -1769,7 +1799,7 @@ final class SyncEngine {
                 }
             } else {
                 // A new group, made with everyone already in it.
-                let mine = memberIDs[groupID]?["me"] ?? UUID().uuidString.lowercased()
+                let mine = memberIDs[groupID]?["me"] ?? unsentMemberIDs[groupID]?["me"] ?? UUID().uuidString.lowercased()
                 var ids: [String: String] = ["me": mine]
                 var body = wire.group
                 body["id"] = groupID
@@ -1777,16 +1807,54 @@ final class SyncEngine {
                 body["myExtra"] = Wire.object(MemberExtra(creator: true))
                 body["members"] = wire.members.map { personID, row -> JSON in
                     var row = row
-                    let id = memberIDs[groupID]?[personID] ?? UUID().uuidString.lowercased()
+                    let id = memberIDs[groupID]?[personID] ?? unsentMemberIDs[groupID]?[personID] ?? UUID().uuidString.lowercased()
                     ids[personID] = id
                     row["id"] = id
                     return row
                 }
                 body = SharedPeople.outgoing(group: body, members: ids)
+                // Kept before sending, so a retry sends the same people (and the same request) after a lost reply.
+                unsentMemberIDs[groupID] = ids
+                // A group made with history in it (a Splitwise import, SW1) takes it in the same request, so a few hundred
+                // rows on mobile data go in whole or not at all, instead of one request each.
+                let history = Self.history(wire, members: ids)
+                if !history.expenses.isEmpty || !history.settlements.isEmpty {
+                    body["expenses"] = history.expenses
+                    body["settlements"] = history.settlements
+                }
                 do {
-                    try await write("POST", "/v1/groups", body)
+                    let reply: JSON
+                    do {
+                        reply = try await write("POST", "/v1/groups", body)
+                    } catch where Self.turnedDown(error) && body["expenses"] != nil {
+                        // One row in it was turned down (or the server is older): the group alone, and the rows one by
+                        // one below, so only the bad one is left out and said.
+                        Log.sync.notice("New group with its history turned down, sending it row by row: \(Self.summary(error), privacy: .public)")
+                        body["expenses"] = nil
+                        body["settlements"] = nil
+                        reply = try await write("POST", "/v1/groups", body)
+                    }
+                    // Already made by an earlier copy of this request: the people as the server has them.
+                    if let mine = reply["myMemberId"] as? String { ids["me"] = mine }
+                    for member in reply["members"] as? [JSON] ?? [] {
+                        if let id = member["id"] as? String, let person = (member["extra"] as? JSON)?["personId"] as? String, ids[person] != nil {
+                            ids[person] = id
+                        }
+                    }
                     memberIDs[groupID] = ids
+                    unsentMemberIDs[groupID] = nil
                     sent = SentGroup(group: Wire.fingerprint(wire.group), members: wire.members.mapValues(Wire.fingerprint))
+                    // What went in with it. A server that doesn't take history says nothing here, and the rows go one by one.
+                    let imported = reply["imported"] as? JSON
+                    for id in imported?["expenses"] as? [String] ?? [] {
+                        guard let row = wire.expenses[id] else { continue }
+                        sent.expenses[id] = Wire.fingerprint(row)
+                        expenseVersions[id] = 1
+                    }
+                    for id in imported?["settlements"] as? [String] ?? [] {
+                        guard let row = wire.settlements[id] else { continue }
+                        sent.settlements[id] = Wire.fingerprint(row)
+                    }
                 } catch {
                     failures += fail("new group \(groupID)", error)
                     continue

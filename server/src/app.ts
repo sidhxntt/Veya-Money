@@ -50,6 +50,9 @@ export function createApp() {
   }));
   // A sync push carries up to 500 records, so it gets more room than everything else.
   app.use('/v1/sync/push', express.json({ limit: '8mb' }));
+  // So is a new group brought in with its history (a Splitwise export, SW1).
+  const importBody = express.json({ limit: '8mb' });
+  app.use((req, res, next) => (req.method === 'POST' && req.path === '/v1/groups' ? importBody(req, res, next) : next()));
   app.use(express.json({ limit: '1mb' }));
   if (!isTest) {
     app.use(pinoHttp({

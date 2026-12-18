@@ -186,17 +186,24 @@ groupsRouter.post('/', async (req, res) => {
     /** App-owned details for your own member row. */
     myExtra: extra.default({}),
     members: z.array(memberInput).max(MAX_MEMBERS - 1).default([]),
+    /**
+     * A group brought in from elsewhere (a Splitwise export, SW1) comes with its history: every expense and
+     * settle-up goes in with the group, in one transaction, so a few hundred rows on mobile data can't land half-way.
+     */
+    expenses: z.array(expenseInput.extend({ id: uuid })).max(MAX_IMPORT).default([]),
+    settlements: z.array(settlementInput).max(MAX_IMPORT).default([]),
   }));
 
   const existing = await prisma.group.findUnique({ where: { id: input.id } });
   if (existing) {
-    // Same create sent twice: return what's there if it's yours.
+    // Same create sent twice: return what's there if it's yours, and which of the entries sent with it it holds.
     await memberOf(input.id, userId);
-    return res.status(200).json(await groupDetail(input.id, userId));
+    return res.status(200).json({ ...await groupDetail(input.id, userId), imported: await importedIds(input.id, input) });
   }
 
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
   const rows = await memberRows(input.id, userId, input.members);
+  await checkImport(input.myMemberId, input.members.map((m) => m.id), input.expenses, input.settlements, userId);
   await groupTransaction(async (tx) => {
     await tx.group.create({
       data: {
@@ -209,12 +216,90 @@ groupsRouter.post('/', async (req, res) => {
       data: { id: input.myMemberId, groupId: input.id, userId, name: user.name || 'Someone', phone: user.phone, upi: user.upi, role: 'owner', extra: input.myExtra as object },
     });
     for (const data of rows) await tx.groupMember.create({ data });
-    // Anyone added straight away hears about it.
-    await groupEvent(tx, input.id, userId, 'group.created', { name: input.name },
+    if (input.expenses.length > 0 || input.settlements.length > 0) await importHistory(tx, input.id, userId, input.expenses, input.settlements);
+    // Anyone added straight away hears about it (once, not once per imported row).
+    await groupEvent(tx, input.id, userId, 'group.created',
+      { name: input.name, ...(input.expenses.length || input.settlements.length ? { imported: { expenses: input.expenses.length, settlements: input.settlements.length } } : {}) },
       { title: input.name, body: `${user.name || 'Someone'} added you to the group` });
-  });
-  res.status(201).json(await groupDetail(input.id, userId));
+  }, { timeout: 30_000 });
+  const imported = { expenses: input.expenses.map((e) => e.id), settlements: input.settlements.map((s) => s.id) };
+  res.status(201).json({ ...await groupDetail(input.id, userId), imported });
 });
+
+// ---------------------------------------------------------------- a group's history, brought in with it (SW1)
+
+/** The most expenses, and settle-ups, one new group can bring in with it. */
+const MAX_IMPORT = 5_000;
+type ImportedExpense = z.infer<typeof expenseInput> & { id: string };
+type ImportedSettlement = z.infer<typeof settlementInput>;
+
+/**
+ * Checks the whole history before anything is written: each expense's payers and split add up and only name people
+ * in the new group, settle-ups are between two of them, and no id is in use already. One bad row turns the request
+ * down with its title, and the phone sends the group alone and the rows one by one.
+ */
+async function checkImport(myMemberId: string, memberIds: string[], expenses: ImportedExpense[], settlements: ImportedSettlement[], userId: string) {
+  if (expenses.length === 0 && settlements.length === 0) return;
+  const people = new Set([myMemberId, ...memberIds]);
+  const sum = (f: { amount: number }[]) => f.reduce((s, x) => s + x.amount, 0);
+  for (const e of expenses) {
+    if (sum(e.payers) !== e.amount) throw badRequest(`${e.title}: who paid adds up to ${inr(sum(e.payers))}, not ${inr(e.amount)}`);
+    if (sum(e.splits) !== e.amount) throw badRequest(`${e.title}: the split adds up to ${inr(sum(e.splits))}, not ${inr(e.amount)}`);
+    if ([...e.payers, ...e.splits].some((f) => !people.has(f.memberId))) throw badRequest(`${e.title}: someone in it is not in the group`);
+    if (new Set(e.payers.map((p) => p.memberId)).size !== e.payers.length) throw badRequest(`${e.title}: someone is listed twice in who paid`);
+    if (new Set(e.splits.map((p) => p.memberId)).size !== e.splits.length) throw badRequest(`${e.title}: someone is listed twice in the split`);
+    checkReceipt(e.receiptKey, userId);
+  }
+  for (const s of settlements) {
+    if (s.fromMember === s.toMember) throw badRequest("Can't settle with yourself");
+    if (!people.has(s.fromMember) || !people.has(s.toMember)) throw badRequest('Both people must be in the group');
+  }
+  const expenseIds = expenses.map((e) => e.id);
+  const settlementIds = settlements.map((s) => s.id);
+  if (new Set(expenseIds).size !== expenseIds.length || new Set(settlementIds).size !== settlementIds.length) throw badRequest('An entry is in the list twice');
+  const [takenExpenses, takenSettlements] = await Promise.all([
+    expenseIds.length ? prisma.expense.count({ where: { id: { in: expenseIds } } }) : 0,
+    settlementIds.length ? prisma.settlement.count({ where: { id: { in: settlementIds } } }) : 0,
+  ]);
+  if (takenExpenses + takenSettlements > 0) throw conflict('An entry with that id is already saved');
+}
+
+/** Writes the history in a few statements (not one per row), then adds up the balances once. */
+async function importHistory(tx: Tx, groupId: string, userId: string, expenses: ImportedExpense[], settlements: ImportedSettlement[]) {
+  const chunk = <T>(rows: T[], size = 1_000) => Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
+  for (const part of chunk(expenses)) {
+    await tx.expense.createMany({
+      data: part.map((e) => ({
+        id: e.id, groupId, title: e.title, amount: e.amount, category: e.category, spentOn: e.spentOn, method: e.method ?? null,
+        note: e.note, items: e.items as object[], extra: e.extra as object, receiptKey: e.receiptKey ?? null, createdBy: userId,
+      })),
+    });
+  }
+  for (const part of chunk(expenses.flatMap((e) => e.payers.map((p) => ({ expenseId: e.id, memberId: p.memberId, amount: p.amount }))))) {
+    await tx.expensePayer.createMany({ data: part });
+  }
+  for (const part of chunk(expenses.flatMap((e) => e.splits.map((p) => ({ expenseId: e.id, memberId: p.memberId, amount: p.amount }))))) {
+    await tx.expenseSplit.createMany({ data: part });
+  }
+  for (const part of chunk(settlements)) {
+    await tx.settlement.createMany({
+      data: part.map((s) => ({
+        id: s.id, groupId, fromMember: s.fromMember, toMember: s.toMember, amount: s.amount, method: s.method ?? null,
+        note: s.note, extra: s.extra as object, createdBy: userId,
+      })),
+    });
+  }
+  await recomputeBalances(tx, groupId);
+}
+
+/** Of the entries sent with a group, the ones it holds (a create sent again after the first went through). */
+async function importedIds(groupId: string, input: { expenses: { id: string }[]; settlements: { id: string }[] }) {
+  const [expenses, settlements] = await Promise.all([
+    input.expenses.length ? prisma.expense.findMany({ where: { groupId, id: { in: input.expenses.map((e) => e.id) } }, select: { id: true } }) : [],
+    input.settlements.length ? prisma.settlement.findMany({ where: { groupId, id: { in: input.settlements.map((s) => s.id) } }, select: { id: true } }) : [],
+  ]);
+  return { expenses: expenses.map((e) => e.id), settlements: settlements.map((s) => s.id) };
+}
 
 async function groupDetail(groupId: string, userId: string) {
   const { group, member } = await memberOf(groupId, userId);
@@ -619,17 +704,19 @@ groupsRouter.post('/:groupId/expenses/:expenseId/restore', async (req, res) => {
 
 // ---------------------------------------------------------------- settlements
 
+const settlementInput = z.object({
+  id: uuid, fromMember: uuid, toMember: uuid,
+  amount: paise.refine((v) => v > 0, 'Amount must be more than ₹0'),
+  method,
+  note: z.string().max(300).default(''),
+  extra: extra.default({}),
+});
+
 groupsRouter.post('/:groupId/settlements', async (req, res) => {
   const userId = me(req);
   const groupId = req.params.groupId!;
   const { group, member } = await memberOf(groupId, userId);
-  const input = body(req, z.object({
-    id: uuid, fromMember: uuid, toMember: uuid,
-    amount: paise.refine((v) => v > 0, 'Amount must be more than ₹0'),
-    method,
-    note: z.string().max(300).default(''),
-    extra: extra.default({}),
-  }));
+  const input = body(req, settlementInput);
   if (input.fromMember === input.toMember) throw badRequest("Can't settle with yourself");
   const existing = await prisma.settlement.findUnique({ where: { id: input.id } });
   if (existing) {

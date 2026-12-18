@@ -17,11 +17,17 @@ struct NewGroupView: View {
     @State private var budgetText = ""
     @State private var search = ""
     @FocusState private var nameFocused: Bool
-    /// Moving over from Splitwise (R10): its CSV export, then which column is you.
+    /// Moving over from Splitwise (R10): its CSV export, then the review before anything is made.
     @State private var importing = false
-    @State private var imported: SplitwiseExport?
-    @State private var importName = ""
+    @State private var review: ImportReview?
     @State private var importError: String?
+
+    /// A Splitwise export read and waiting for its review.
+    struct ImportReview: Identifiable {
+        let id = UUID()
+        var export: SplitwiseExport
+        var name: String
+    }
 
     /// `with`: someone already picked (from the People list).
     init(with person: String? = nil) {
@@ -55,17 +61,14 @@ struct NewGroupView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .almanacScreen("New group")
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .tabSeparatedText, .plainText]) { result in
             readExport(result)
         }
-        .confirmationDialog("Which one is you?", isPresented: Binding(get: { imported != nil }, set: { if !$0 { imported = nil } }),
-                            titleVisibility: .visible) {
-            ForEach(Array((imported?.names ?? []).enumerated()), id: \.offset) { index, who in
-                Button(who) { finishImport(me: index) }
+        .drawer(item: $review) { review in
+            SplitwiseReviewSheet(export: review.export, name: review.name, me: store.splitwiseMe(review.export)) { me, same, name in
+                finishImport(review.export, me: me, same: same, name: name)
             }
-            Button("Cancel", role: .cancel) { imported = nil }
-        } message: {
-            Text("The people, expenses and balances come in as they are in Splitwise. Everyone else can claim their name from the invite link.")
+            .environment(store)
         }
     }
 
@@ -93,26 +96,32 @@ struct NewGroupView: View {
         guard case .success(let url) = result else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+        // Saved again from Excel, Numbers or Sheets, it may not be UTF-8 any more (SW3).
+        guard let data = try? Data(contentsOf: url), let text = SplitwiseExport.text(data) else {
             importError = "Couldn't read that file."
             return
         }
         do {
-            imported = try SplitwiseExport.parse(text)
+            let export = try SplitwiseExport.parse(text)
             importError = nil
             let file = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
-            importName = cleanName.isEmpty ? (file.isEmpty ? "From Splitwise" : file) : cleanName
+            review = ImportReview(export: export, name: cleanName.isEmpty ? (file.isEmpty ? "From Splitwise" : file) : cleanName)
+        } catch SplitwiseExport.Failure.empty {
+            importError = "Nothing in that file to bring in: it has no rows in rupees with money owed."
         } catch {
             importError = "That doesn't look like a Splitwise export. Use Export as spreadsheet in the Splitwise group."
         }
     }
 
-    private func finishImport(me: Int) {
-        guard let export = imported else { return }
-        imported = nil
-        let id = store.importSplitwise(export, me: me, name: importName)
-        store.pop()
-        store.push(.group(id))
+    private func finishImport(_ export: SplitwiseExport, me: Int, same: [Int: SplitwiseExport.Same], name: String) {
+        review = nil
+        let id = store.importSplitwise(export, me: me, name: name, same: same)
+        Task { @MainActor in
+            // Once the drawer has slid away.
+            try? await Task.sleep(for: .milliseconds(400))
+            store.pop()
+            store.push(.group(id))
+        }
     }
 
     // MARK: Preview

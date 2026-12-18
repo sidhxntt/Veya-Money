@@ -98,12 +98,12 @@ const outbox = new WeakMap<object, PushJob[]>();
  * A transaction for group changes. Pushes its events queue are sent only after it commits, so the
  * transaction never waits on Redis and nobody hears about a change that was rolled back.
  */
-export async function groupTransaction<T>(run: (tx: Tx) => Promise<T>): Promise<T> {
+export async function groupTransaction<T>(run: (tx: Tx) => Promise<T>, options?: { timeout?: number }): Promise<T> {
   const jobs: PushJob[] = [];
   const result = await prisma.$transaction(async (tx) => {
     outbox.set(tx, jobs);
     return run(tx);
-  });
+  }, options);
   // The change is saved. A push that can't be queued (Redis down) must not turn it into an error the app retries.
   try {
     await enqueuePushes(jobs);
