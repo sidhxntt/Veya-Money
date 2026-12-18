@@ -731,7 +731,6 @@ private struct InsightsTab: View {
     let group: FinGroup
     let page: InsightsPage
     @State private var wrapImage: ShareImage?
-    @State private var paying = false
 
     private struct MemberValue: Identifiable {
         let member: String
@@ -756,7 +755,7 @@ private struct InsightsTab: View {
             cardTitle: "You'll see",
             steps: [
                 EmptyStep(symbol: "chart.pie.fill", title: "Where the money goes", detail: "Spending by category and by person"),
-                EmptyStep(symbol: "chart.xyaxis.line", title: "How it adds up", detail: "A running total, day by day"),
+                EmptyStep(symbol: "chart.bar.fill", title: "How it adds up", detail: "What the group spent each day"),
                 EmptyStep(symbol: "arrow.triangle.merge", title: "Fewer payments to settle", detail: "Debts simplified, so everyone pays less often"),
             ])
     }
@@ -770,71 +769,21 @@ private struct InsightsTab: View {
         } else {
             let total = expenses.reduce(0) { $0 + $1.amount }
             let myShare = expenses.reduce(0) { $0 + ($1.splits["me"] ?? 0) }
-            let members = max(1, group.members.count)
-            // Day charts: the whole trip, or just this month for ongoing groups.
-            let dayExpenses = group.tripMode ? expenses : expenses.filter { $0.monthsAgo == 0 }
-            Group {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    statTile("Group spend", store.inr(total), "\(expenses.count) expenses")
-                    statTile("Your share", store.inr(myShare), total > 0 ? "\(myShare * 100 / total)% of total" : "—")
-                    statTile("Per person", store.inr(total / members), "\(members) members, even split")
-                    statTile("Avg expense", store.inr(total / expenses.count), "per entry")
-                }
-                if !group.tripMode { monthCompareCard(expenses) }
+            // Only what answers a question here: how much, how it's moving, where it went, who paid, and whose turn
+            // it is. Who owes whom is the Balances tab; fewer payments is the Simplify page; the trip's own is Trip.
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                statTile("Group spend", store.inr(total), "\(expenses.count) expense\(expenses.count == 1 ? "" : "s")")
+                statTile("Your share", store.inr(myShare), total > 0 ? "\(myShare * 100 / total)% of total" : "—")
             }
-
-            Group {
-                sectionHeader("Where the money went")
-                spendByDayCard(expenses)
-                runningTotalCard(dayExpenses, showBudget: false)
-                HStack(alignment: .top, spacing: 12) {
-                    roundCard("Where it went", categorySlices(expenses))
-                    roundCard("Who paid", paidSlices(expenses))
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                topPlacesCard(expenses)
-                AskWrenCard(topic: whereTopic(expenses, total: total))
+            if !group.tripMode { monthCompareCard(expenses) }
+            spendByDayCard(expenses)
+            HStack(alignment: .top, spacing: 12) {
+                roundCard("Where it went", categorySlices(expenses))
+                roundCard("Who paid", paidSlices(expenses))
             }
-
-            Group {
-                sectionHeader("Fair share")
-                turnCard(expenses)
-                paidVsUsedCard(expenses)
-                shareRadarCard(expenses)
-                participationCard(expenses)
-                if let topic = fairTopic(expenses) { AskWrenCard(topic: topic) }
-            }
-
-            Group {
-                sectionHeader("Your side")
-                yourCategoriesCard(expenses)
-                HStack(alignment: .top, spacing: 12) {
-                    roundCard("Your share", shareSlices(myShare: myShare, total: total))
-                    monthGaugeCard()
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                biggestCard(expenses)
-                AskWrenCard(topic: mySideTopic(expenses, myShare: myShare, total: total))
-            }
-
-            Group {
-                sectionHeader("Settling up")
-                // Simplified payments live on their own page; only show these when they're what the group uses.
-                if !group.simplifyDebts { paymentPlanCard(simplified: false) }
-                netCard()
-                let settle = settleSlices()
-                HStack(alignment: .top, spacing: 12) {
-                    if settle.slices.isEmpty {
-                        roundCard("Settled so far", [Slice(label: "Nothing owed", amount: 1, color: ChartTone.up)])
-                    } else {
-                        roundCard("Settled so far", settle.slices)
-                    }
-                    yourBalanceCard()
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                debtAgeCard()
-                if let topic = settleTopic() { AskWrenCard(topic: topic) }
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            turnCard(expenses)
+            AskWrenCard(topic: whereTopic(expenses, total: total))
         }
     }
 
@@ -859,43 +808,6 @@ private struct InsightsTab: View {
         let names: [String] = big.map { "\($0.title) \(store.inrShown($0.amount))" }
         return WrenTopic(title: "where \(group.name)\u{2019}s money went", take: take, question: "What made this group\u{2019}s spending add up?",
                          facts: "\(groupFacts(expenses))\nBy category: \(kinds.joined(separator: ", "))\nBiggest: \(names.joined(separator: ", "))")
-    }
-
-    private func fairTopic(_ expenses: [GroupExpense]) -> WrenTopic? {
-        let paid = paidSlices(expenses)
-        let total = paid.reduce(0) { $0 + $1.amount }
-        guard let top = paid.first, total > 0 else { return nil }
-        let part = top.amount * 100 / total
-        let payers: [String] = paid.map { "\($0.label) \(store.inrShown($0.amount))" }
-        let take = paid.count == 1 ? "One person has paid for everything so far."
-            : "One person has covered \(part)% of the bills. An even turn would be \(100 / max(1, group.members.count))%."
-        return WrenTopic(title: "fair share in \(group.name)", take: take, question: "Whose turn is it to pay, and is it fair so far?",
-                         facts: "\(groupFacts(expenses))\nPaid so far: \(payers.joined(separator: ", "))")
-    }
-
-    private func mySideTopic(_ expenses: [GroupExpense], myShare: Int, total: Int) -> WrenTopic {
-        let even = total / max(1, group.members.count)
-        let gap = myShare - even
-        let take = abs(gap) * 20 < max(1, even) ? "Your share is about what an even split would give you."
-            : "Your share is \(store.inr(abs(gap))) \(gap > 0 ? "more" : "less") than an even split."
-        var mine: [Category: Int] = [:]
-        for e in expenses { mine[e.category, default: 0] += e.splits["me"] ?? 0 }
-        let list: [String] = mine.filter { $0.value > 0 }.sorted { $0.value > $1.value }.map { "\($0.key.label) \(store.inrShown($0.value))" }
-        let shares = "Your share \(store.inrShown(myShare)), an even split \(store.inrShown(even))."
-        return WrenTopic(title: "your side of \(group.name)", take: take, question: "What did I spend the most on here?",
-                         facts: "\(groupFacts(expenses))\n\(shares)\nYour share by category: \(list.joined(separator: ", "))")
-    }
-
-    private func settleTopic() -> WrenTopic? {
-        let debts = store.debts(group.id)
-        guard !debts.isEmpty else { return nil }
-        let net = store.myNet(group.id)
-        var take: String = debts.count == 1 ? "One payment would settle everyone." : "\(debts.count) payments would settle everyone."
-        if net > 0 { take += " You\u{2019}d get back \(store.inr(net))." }
-        if net < 0 { take += " You\u{2019}d pay \(store.inr(-net))." }
-        let moves: [String] = debts.map { "\(store.name($0.from)) pays \(store.name($0.to)) \(store.inrShown($0.amount))" }
-        return WrenTopic(title: "settling up in \(group.name)", take: take, question: "What\u{2019}s the simplest way to settle this group?",
-                         facts: "Who pays whom in \(group.name): \(moves.joined(separator: ", "))")
     }
 
     // MARK: Trip mode page
@@ -1003,32 +915,6 @@ private struct InsightsTab: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(store.name(debt.from)) pays \(store.name(debt.to)) \(store.inr(debt.amount))")
-    }
-
-    /// Half card: your net in this group and a shortcut to settle.
-    private func yourBalanceCard() -> some View {
-        let net = store.myNet(group.id)
-        let mine = store.myDebts(group.id)
-        return FormCard(title: "Your balance") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(abs(net) < 1 ? "All square" : net > 0 ? "You get back" : "You owe")
-                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                Text(store.inr(abs(net))).font(Almanac.font(24, .bold)).tracking(-0.6)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                Text("\(mine.count) payment\(mine.count == 1 ? "" : "s") involve you")
-                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                Spacer(minLength: 6)
-                if let first = mine.first {
-                    SmallButton(title: "Settle up", height: 32) { paying = true }
-                        .fullScreenCover(isPresented: $paying) {
-                            PayScreen(groupID: group.id, startWith: first.from == "me" ? first.to : first.from)
-                        }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.vertical, 14)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -1230,31 +1116,6 @@ private struct InsightsTab: View {
         }
     }
 
-    // MARK: Net balances
-
-    private func netCard() -> some View {
-        let nets = store.nets(group.id)
-        let rows = group.members.map { MemberValue(member: $0, amount: nets[$0] ?? 0) }.sorted { $0.amount > $1.amount }
-        return FormCard(title: "Who's up, who's down") {
-            VStack(alignment: .leading, spacing: 12) {
-                ValueBars(items: rows.map { row in
-                              ValueBars.Item(id: row.member, label: store.name(row.member), value: row.amount,
-                                             color: row.amount >= 0 ? ChartTone.up : ChartTone.down,
-                                             detail: abs(row.amount) < 1 ? "even" : row.amount > 0
-                                                 ? "gets back \(store.inr(row.amount))" : "owes \(store.inr(-row.amount))")
-                          },
-                          height: 170,
-                          short: { $0 == 0 ? "0" : ($0 > 0 ? "+" : "−") + shortINR(abs($0)) })
-                    .accessibilityLabel("Who's up, who's down")
-                HStack(spacing: 14) {
-                    legendDot(ChartTone.up, "Gets back")
-                    legendDot(ChartTone.down, "Owes")
-                }
-            }
-            .padding(.vertical, 14)
-        }
-    }
-
     // MARK: Donut cards
 
     private struct Slice: Identifiable {
@@ -1295,57 +1156,8 @@ private struct InsightsTab: View {
             .sorted { $0.amount > $1.amount }
     }
 
-    private func shareSlices(myShare: Int, total: Int) -> [Slice] {
-        [Slice(label: "You", amount: myShare, color: Till.chart[0]),
-         Slice(label: "Others", amount: max(0, total - myShare), color: Till.chart[1])].filter { $0.amount > 0 }
-    }
-
-    private func settleSlices() -> (slices: [Slice], percent: Int) {
-        let settled = store.settlements.filter { $0.groupID == group.id }.reduce(0) { $0 + $1.amount }
-        let open = store.debts(group.id).reduce(0) { $0 + $1.amount }
-        let slices = [Slice(label: "Paid back", amount: settled, color: ChartTone.up),
-                      Slice(label: "Still open", amount: open, color: ChartTone.down)].filter { $0.amount > 0 }
-        return (slices, settled + open > 0 ? Int((Double(settled) * 100 / Double(settled + open)).rounded()) : 100)
-    }
-
     /// Each category's own colour, the same as in the Logger and the category picker.
     private func categoryColor(_ category: Category) -> Color { ChartTone.of(category) }
-
-    // MARK: Top places
-
-    private struct Place: Identifiable {
-        let name: String
-        let count: Int
-        let amount: Int
-        let color: Color
-        var id: String { name }
-    }
-
-    /// Expenses grouped by title, so repeat spots (Uber, Britto's) add up, on a line you scrub.
-    @ViewBuilder
-    private func topPlacesCard(_ expenses: [GroupExpense]) -> some View {
-        let places: [Place] = Dictionary(grouping: expenses, by: { $0.title.trimmingCharacters(in: .whitespaces).lowercased() })
-            .compactMap { _, items -> Place? in
-                guard let first = items.first else { return nil }
-                return Place(name: first.title, count: items.count, amount: items.reduce(0) { $0 + $1.amount },
-                             color: categoryColor(first.category))
-            }
-            .sorted { ($0.count, $0.amount) > ($1.count, $1.amount) }
-        // Construct Design's price chart: smallest to biggest, so the line climbs and rests on the top place.
-        let top = Array(places.prefix(8).sorted { $0.amount < $1.amount })
-        let total = expenses.reduce(0) { $0 + $1.amount }
-        if top.count >= 2 {
-            FormCard(title: "Top places") {
-                ScrubLine(points: top.enumerated().map { index, place in
-                              ScrubLine.Point(title: place.name, tag: "×\(place.count)", value: place.amount,
-                                              note: "#\(top.count - index) of \(top.count)")
-                          },
-                          total: total, restNote: "Top place",
-                          money: { store.inr($0) })
-                    .padding(.vertical, 14)
-            }
-        }
-    }
 
     // MARK: Whose turn to pay
 
@@ -1421,124 +1233,6 @@ private struct InsightsTab: View {
         .accessibilityLabel("\(position). \(store.name(row.member))")
     }
 
-    // MARK: Paid vs used
-
-    private func paidVsUsedCard(_ expenses: [GroupExpense]) -> some View {
-        let items: [ValueBars.Item] = group.members.enumerated().map { index, member in
-            let paid = expenses.reduce(0) { $0 + ($1.paidAmounts[member] ?? 0) }
-            let used = expenses.reduce(0) { $0 + ($1.splits[member] ?? 0) }
-            return ValueBars.Item(id: member, label: store.name(member), value: paid, ghost: used, color: memberColor(index),
-                                  detail: "paid \(store.inr(paid)) · share \(store.inr(used))")
-        }
-        return FormCard(title: "Paid vs. used") {
-            VStack(alignment: .leading, spacing: 12) {
-                ValueBars(items: items, height: 170, short: { shortINR($0) })
-                    .accessibilityLabel("Paid against share, person by person")
-                Text("Bars are what each person paid for the group; the faint bar behind is their share. Above it, they've covered others.")
-                    .font(Almanac.font(11, .medium)).foregroundStyle(Theme.subtle)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 14)
-        }
-    }
-
-    // MARK: Share radar
-
-    /// Each person's share of the spend, this month against last; for a trip, or a group with only
-    /// one month so far, against an even split. Chips switch between all spending and the top two
-    /// categories. Needs three people for a shape.
-    @ViewBuilder
-    private func shareRadarCard(_ expenses: [GroupExpense]) -> some View {
-        let members = group.members
-        if members.count >= 3 {
-            let monthly = !group.tripMode && expenses.contains { $0.monthsAgo == 0 } && expenses.contains { $0.monthsAgo == 1 }
-            let zones = shareZones(expenses, members: members, monthly: monthly)
-            let peak = zones.flatMap { $0.now + $0.then }.max() ?? 0
-            let me = members.firstIndex(of: "me") ?? 0
-            FormCard(title: "Everyone's share") {
-                RadarMorph(axes: members.map { store.name($0) }, zones: zones,
-                           nowLabel: monthly ? "This month" : group.tripMode ? "This trip" : "So far",
-                           thenLabel: monthly ? "Last month" : "Even split",
-                           score: { $0[safe: me] ?? 0 }, scoreUnit: "% yours",
-                           scale: max(20, (peak / 20).rounded(.up) * 20), suffix: "%",
-                           tone: Color(hex: 0x2AA5E6), accent: .white, accentInk: Till.ground)
-                    .padding(.vertical, 14)
-            }
-        }
-    }
-
-    /// All spending, then the two biggest categories (when there are at least two), as each member's
-    /// percent of the spend.
-    private func shareZones(_ expenses: [GroupExpense], members: [String], monthly: Bool) -> [RadarMorph.Zone] {
-        let now = monthly ? expenses.filter { $0.monthsAgo == 0 } : expenses
-        let then = monthly ? expenses.filter { $0.monthsAgo == 1 } : []
-        let fair = Array(repeating: 100 / Double(members.count), count: members.count)
-        func shares(_ list: [GroupExpense]) -> [Double] {
-            let amounts = members.map { m in Double(list.reduce(0) { $0 + ($1.splits[m] ?? 0) }) }
-            let total = amounts.reduce(0, +)
-            return amounts.map { total > 0 ? $0 * 100 / total : 0 }
-        }
-        let ranked = Dictionary(grouping: now + then, by: \.category)
-            .map { (category: $0.key, amount: $0.value.reduce(0) { $0 + $1.amount }) }
-            .sorted { $0.amount > $1.amount }
-            .map(\.category)
-        let top = ranked.count >= 2 ? Array(ranked.prefix(2)) : []
-        return [RadarMorph.Zone(name: "All", title: "All spending", now: shares(now), then: monthly ? shares(then) : fair)]
-            + top.map { c in
-                RadarMorph.Zone(name: c.label, title: c.label, now: shares(now.filter { $0.category == c }),
-                                then: monthly ? shares(then.filter { $0.category == c }) : fair)
-            }
-    }
-
-    // MARK: Who joins in
-
-    /// One square per expense (oldest on the left), filled when that member had a share.
-    private func participationCard(_ expenses: [GroupExpense]) -> some View {
-        let recent = Array(expenses.sorted { store.ordinal($0) < store.ordinal($1) }.suffix(20))
-        let items: [ValueBars.Item] = group.members.enumerated().map { index, member in
-            let joined = recent.filter { ($0.splits[member] ?? 0) > 0 }.count
-            return ValueBars.Item(id: member, label: store.name(member), value: joined, ghost: recent.count, color: memberColor(index),
-                                  detail: "joined \(joined) of \(recent.count)")
-        }
-        return FormCard(title: "Who joins in") {
-            VStack(alignment: .leading, spacing: 12) {
-                ValueBars(items: items, height: 150, short: { "\($0)" })
-                    .accessibilityLabel("Who joins in")
-                Text(recent.count < expenses.count
-                     ? "How many of the last \(recent.count) expenses each person had a share in. The faint bar is all of them."
-                     : "How many expenses each person had a share in. The faint bar is all of them.")
-                    .font(Almanac.font(11, .medium)).foregroundStyle(Theme.subtle)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 14)
-        }
-    }
-
-    // MARK: Your side
-
-    /// Your share only, by category, as outlined bars.
-    /// Your share only, by category, as the donut.
-    @ViewBuilder
-    private func yourCategoriesCard(_ expenses: [GroupExpense]) -> some View {
-        let rows: [(category: Category, amount: Int)] = Dictionary(grouping: expenses.filter { ($0.splits["me"] ?? 0) > 0 }, by: \.category)
-            .map { (category: $0.key, amount: $0.value.reduce(0) { $0 + ($1.splits["me"] ?? 0) }) }
-            .sorted { $0.amount > $1.amount }
-        if !rows.isEmpty {
-            roundCard("What you spent on", rows.map { Slice(label: $0.category.label, amount: $0.amount, color: categoryColor($0.category)) })
-        }
-    }
-
-    /// Half gauge: this group's slice of everything you spent this month (from the Logger).
-    /// This group's slice of everything you spent this month (from the Logger), as the donut.
-    private func monthGaugeCard() -> some View {
-        let share = store.monthShare(group: group.id)
-        let slices = [Slice(label: group.name, amount: share.group, color: Till.chart[1]),
-                      Slice(label: "Everything else", amount: max(0, share.total - share.group), color: Till.chart[0])]
-            .filter { $0.amount > 0 }
-        return roundCard("Of your \(store.monthShort)",
-                         slices.isEmpty ? [Slice(label: "Nothing yet", amount: 1, color: Till.chart[0])] : slices)
-    }
-
     // MARK: Settling up
 
     /// The saving from simplifying, shown as one dot per payment.
@@ -1589,68 +1283,6 @@ private struct InsightsTab: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label): \(count) payments")
-    }
-
-    private struct OpenDebt: Identifiable {
-        let name: String
-        let since: Int
-        let owesMe: Bool
-        let amount: Int
-        var id: String { name }
-    }
-
-    /// Each of your open debts: how many days it has been open.
-    @ViewBuilder
-    private func debtAgeCard() -> some View {
-        let today = store.todayOrdinal
-        let rows: [OpenDebt] = store.debtAges(group.id).map { item in
-            let other = item.debt.from == "me" ? item.debt.to : item.debt.from
-            return OpenDebt(name: store.name(other), since: item.since, owesMe: item.debt.to == "me", amount: item.debt.amount)
-        }
-        .sorted { $0.since < $1.since }
-        if let oldest = rows.first {
-            FormCard(title: "How long it's been open") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(oldest.owesMe
-                         ? "\(oldest.name) has owed you \(store.inr(oldest.amount)) \(openFor(today - oldest.since))"
-                         : "You've owed \(oldest.name) \(store.inr(oldest.amount)) \(openFor(today - oldest.since))")
-                        .font(Almanac.font(15, .semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    // Days open, oldest first.
-                    ValueBars(items: rows.map { row in
-                                  ValueBars.Item(id: row.id, label: row.name, value: max(0, today - row.since),
-                                                 color: row.owesMe ? ChartTone.up : ChartTone.down,
-                                                 detail: "\(store.inr(row.amount)) · \(today - row.since == 0 ? "new" : "\(today - row.since)d")")
-                              },
-                              height: 140,
-                              short: { "\($0)d" })
-                        .accessibilityLabel("Days each balance has been open")
-                    HStack(spacing: 14) {
-                        legendDot(ChartTone.up, "Owes you")
-                        legendDot(ChartTone.down, "You owe")
-                    }
-                }
-                .padding(.vertical, 14)
-            }
-        }
-    }
-
-    private func openFor(_ days: Int) -> String {
-        days <= 0 ? "since today" : "for \(days) day\(days == 1 ? "" : "s")"
-    }
-
-    // MARK: Biggest expense
-
-    @ViewBuilder
-    private func biggestCard(_ expenses: [GroupExpense]) -> some View {
-        if let biggest = expenses.max(by: { $0.amount < $1.amount }) {
-            WhiteCard(padding: 16) {
-                Text("Biggest expense").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                Text(biggest.title).font(Almanac.font(17, .semibold))
-                Text("\(store.inr(biggest.amount)) · paid by \(store.name(biggest.paidBy)) · \(store.dateLabel(store.ordinal(biggest)))")
-                    .font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
-            }
-        }
     }
 
     // MARK: Trip wrap
@@ -2490,7 +2122,6 @@ private struct GroupSettingsTab: View {
         return CSVFile(name: "\(fileName.isEmpty ? "group" : fileName)-expenses.csv", text: rows.joined(separator: "\n"))
     }
 
-
 }
 
 // MARK: - Sharing pieces
@@ -3016,13 +2647,6 @@ struct AcrossGroupsView: View {
         let amount: Int
     }
 
-    private struct Slice: Identifiable {
-        let label: String
-        let amount: Int
-        let color: Color
-        var id: String { label }
-    }
-
     @ViewBuilder
     private func insightsTab(_ people: [PersonBalance]) -> some View {
         let owedToMe = people.filter { $0.net > 0 }.reduce(0) { $0 + $1.net }
@@ -3042,17 +2666,10 @@ struct AcrossGroupsView: View {
             summaryCard(owed: owedToMe, owe: iOwe, owedCount: people.filter { $0.net > 0 }.count,
                         oweCount: people.filter { $0.net < 0 }.count, open: groupNets.count)
 
+            // By person, by group, and what's been open longest: who to chase, and where.
             personChart(people)
             groupChart(groupNets)
-
-            HStack(alignment: .top, spacing: 12) {
-                donutCard("Who owes you", slices(people.filter { $0.net > 0 }))
-                settledCard()
-            }
-            .fixedSize(horizontal: false, vertical: true)
-
             oldestCard()
-            monthCard()
         }
     }
 
@@ -3161,39 +2778,6 @@ struct AcrossGroupsView: View {
         }
     }
 
-    private func slices(_ people: [PersonBalance]) -> [Slice] {
-        people.sorted { $0.net > $1.net }.enumerated().map { index, balance in
-            Slice(label: store.name(balance.person), amount: abs(balance.net), color: Color(hex: Almanac.tints[(index + 1) % Almanac.tints.count].color))
-        }
-    }
-
-    /// Half-width: Construct Design's donut, spun by its ring.
-    private func donutCard(_ title: String, _ slices: [Slice]) -> some View {
-        FormCard(title: title) {
-            if slices.isEmpty {
-                Text("Nobody right now").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.vertical, 30)
-            } else {
-                DialDonut(title: title,
-                          slices: slices.map { DialDonut.Slice(label: $0.label, value: $0.amount, color: $0.color) },
-                          money: { store.inr($0) })
-                    .frame(maxHeight: .infinity, alignment: .center)
-                    .padding(.vertical, 14)
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-    }
-
-    /// How much of what's moved between you and others is already settled, across all groups.
-    private func settledCard() -> some View {
-        let settled = store.settlements.filter { ($0.from == "me" || $0.to == "me") && $0.kind == .settle }.reduce(0) { $0 + $1.amount }
-        let open = store.groupOrder.reduce(0) { sum, id in sum + store.myDebts(id).reduce(0) { $0 + $1.amount } }
-        let parts = [Slice(label: "Settled", amount: settled, color: Self.owedTone),
-                     Slice(label: "Still open", amount: open, color: Self.oweTone)].filter { $0.amount > 0 }
-        return donutCard("Settled so far", parts.isEmpty ? [Slice(label: "Settled", amount: 1, color: Self.owedTone)] : parts)
-    }
-
     /// The longest-open balances anywhere, as bars from the day they started to today.
     @ViewBuilder
     private func oldestCard() -> some View {
@@ -3226,29 +2810,6 @@ struct AcrossGroupsView: View {
                     }
                 }
                 .padding(.vertical, 12)
-            }
-        }
-    }
-
-    /// Which groups your spending this month went to, in each group's card colour, against the rest.
-    @ViewBuilder
-    private func monthCard() -> some View {
-        let rows = store.groupOrder.compactMap { id -> (id: String, amount: Int)? in
-            let share = store.monthShare(group: id).group
-            return share > 0 ? (id: id, amount: share) : nil
-        }
-        .sorted { $0.amount > $1.amount }
-        if !rows.isEmpty {
-            let groupsTotal = rows.reduce(0) { $0 + $1.amount }
-            let rest = max(0, store.totalSpend - groupsTotal)
-            FormCard(title: "Groups in your \(store.monthShort) spending") {
-                DialDonut(title: "Groups in your \(store.monthShort) spending",
-                          slices: rows.map { row in
-                              DialDonut.Slice(label: store.groups[row.id]?.name ?? "", value: row.amount,
-                                              color: Color(hex: Almanac.tint(group: store.groups[row.id]?.colorIndex ?? 0).color))
-                          } + (rest > 0 ? [DialDonut.Slice(label: "Just you", value: rest, color: Theme.ink.opacity(0.5))] : []),
-                          money: { store.inr($0) })
-                    .padding(.vertical, 14)
             }
         }
     }

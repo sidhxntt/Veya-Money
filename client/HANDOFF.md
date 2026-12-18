@@ -184,7 +184,7 @@ Design canvas (claude.ai artifact, Design type): `60304827-c499-42ec-9418-aad003
 **Group screen**: pattern hero (name, members, Trip/Simplify badges, net), Add expense / Settle up / ⚙. **Collapsible header** (drawer handle; collapsed shows a black name pill centre and badges top-right). Tabs: **Activity · Balances · Insights**.
 - **Activity**: day-grouped timeline. Expense rows show the category icon with the payer's avatar badge, "you lent / you borrowed". Settle-up / loan / kitty / on-behalf rows; **tap one to undo**.
 - **Balances**: your balances (DebtRow), kitty card, Everyone (guests tagged, kitty "holds ₹"), Between others with **"I'll pay"** (pay on behalf), **Lend money**, **Across groups**.
-- **Insights** with a floating bar: **Overview** (stat tiles, month vs last month, spend by day (tap to select), running total, where it went, who paid, top places, whose turn to pay, paid vs used, share radar, who joins in, what you spent on, your share + "Of your Nov" gauge, biggest expense, **Settling up**: person-to-person plan *only when simplify is off*, who's up/down, settled so far, your balance, how long open). **Trip mode** page (pace, budget, budget burn, shareable trip wrap; off-state card with "Turn on"). **Simplify debts** page (savings dots + simplified payments; off-state card with "Turn on").
+- **Insights** with a floating bar: **Overview**, kept to what answers a question (group spend and your share, month vs last month, spend by day (tap to select), where it went, who paid, whose turn to pay, one Ask Wren). Who owes whom is the Balances tab's, not repeated here. **Trip mode** page (pace, budget, budget burn, shareable trip wrap; off-state card with "Turn on"). **Simplify debts** page (savings dots + simplified payments; off-state card with "Turn on").
 
 **Group settings** (four parts on its own floating bar, `GroupSettingsBar`: Details, Splitting, Members, Share): live preview, name, subtitle, background; Simplify, Default split, Count in my spending, **Group kitty**; Trip mode + budget + **who was there when** (per-member date range); Members (balance, remove when settled, add contacts); **Invite & share** (invite link from the server (`veyamoney://invite/<code>`, https once there is a domain), invite QR sheet, **balance card** sheet (image + text), CSV export); Delete group (sticker button).
 
@@ -192,7 +192,9 @@ Design canvas (claude.ai artifact, Design type): `60304827-c499-42ec-9418-aad003
 
 **Expense detail**: payments, details (method, currency, refunded, note), items, receipt (share), split, category, **Edit**, **Record a refund**, Delete.
 
-**Across groups** (`.acrossGroups`): People tab (net per person, per-group breakdown, settle all) and Insights tab (totals, person by person, group by group, who owes you donut, settled so far, open the longest, groups in your month).
+**Insights are kept lean** (18 Dec 2026): a card stays only if it answers a question someone acts on, and each figure shows once. Before adding a chart, check the same figure isn't already on that screen, its neighbour or the tab it belongs to.
+
+**Across groups** (`.acrossGroups`): People tab (net per person, per-group breakdown, settle all) and Insights tab (totals, person by person, group by group, open the longest).
 
 **Settle up**: chips per debt; pay via UPI apps / copy UPI / cash; receive: show my QR (group pattern) / copy / remind / mark received.
 

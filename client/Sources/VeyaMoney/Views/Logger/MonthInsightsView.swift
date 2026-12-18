@@ -40,46 +40,11 @@ private extension AppStore {
     }
 }
 
-/// How a payment was made, for "How you paid".
-private enum PaidWith: String, CaseIterable {
-    case upi = "UPI & bank"
-    case card = "Card"
-    case cash = "Cash"
-    case group = "Others paid first"
-
-    static func of(_ source: String) -> PaidWith {
-        switch source {
-        // "Apple Pay": a card tap an older version logged.
-        case "Card", "Apple Pay": return .card
-        case "Cash": return .cash
-        case "Group": return .group
-        default: return .upi
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .upi: return ChartTone.blue
-        case .card: return ChartTone.plum
-        case .cash: return ChartTone.teal
-        case .group: return ChartTone.orange
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .upi: return "qrcode"
-        case .card: return "creditcard.fill"
-        case .cash: return "banknote.fill"
-        case .group: return "person.2.fill"
-        }
-    }
-}
-
 // MARK: - This month in detail
 
 /// Everything worth knowing about this month so far: pace against a usual month, where it's heading,
-/// which categories are running hot, budgets, habits, how you paid, money in and what's still to come.
+/// which categories are running hot, budgets, habits, money in and what's still to come. Kept to what answers a
+/// question: who owes whom is the Groups tab's, and each figure shows once.
 struct MonthInsightsView: View {
     @Environment(AppStore.self) private var store
     @State private var page: MonthInsightsPage = .overview
@@ -120,22 +85,15 @@ struct MonthInsightsView: View {
                         takeaways
                         paceCard
                     case .spending:
+                        // Where it went, and against what: fixed or not, by category, against budgets.
                         fixedCard
                         categoriesCard
                         budgetsCard
-                        // The two donuts side by side.
-                        HStack(alignment: .top, spacing: 12) {
-                            paidWithCard
-                            sharedCard
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        if let topic = paidWithTopic { AskWrenCard(topic: topic) }
-                        friendsCard
                     case .habits:
-                        habitsLine
+                        // The days as a calendar (tap one to open it), then four figures about them.
+                        MonthCalendar(monthsAgo: monthsAgo)
                         habitsGrid
                         if let topic = habitsTopic { AskWrenCard(topic: topic) }
-                        MonthCalendar(monthsAgo: monthsAgo)
                     case .cashFlow:
                         cashFlowHero
                         moneyInCard
@@ -515,44 +473,6 @@ struct MonthInsightsView: View {
         }
     }
 
-    // MARK: Habits line
-
-    /// Day-to-day spending each day (rent, bills and EMIs left out, so they don't drown everything else).
-    private var dailyFlexible: [Int] {
-        var byDay: [Int: Int] = [:]
-        for t in counted {
-            let fixed = store.fixedParts(t).values.reduce(0, +)
-            byDay[t.day, default: 0] += max(0, t.share - fixed)
-        }
-        return (1...max(1, lastDay)).map { byDay[$0] ?? 0 }
-    }
-
-    private var habitsLine: some View {
-        let values = dailyFlexible
-        let average = values.isEmpty ? 0 : values.reduce(0, +) / values.count
-        let points: [LedgerChart.Point] = values.enumerated().map { LedgerChart.Point(label: store.dayLabel($0.offset + 1, monthsAgo: monthsAgo), value: $0.element) }
-        return FormCard(title: "Day-to-day, each day", wren: dailyTopic) {
-            VStack(alignment: .leading, spacing: 12) {
-                // The Logger's line, a day at a time, with the average as the dashed level.
-                LedgerChart(points: points,
-                            reference: average > 0 ? (value: average, label: "Average \(store.inr(average))") : nil,
-                            live: isCurrent,
-                            inScroll: true,
-                            accessibilityName: "Day-to-day spending each day. Average \(store.inr(average)).") {
-                    store.inr($0)
-                }
-                .frame(height: 190)
-                HStack(spacing: 14) {
-                    legend(Till.ink, "Each day", dashed: false)
-                    legend(Till.ink3, "Average \(store.inr(average))", dashed: true)
-                }
-                Text("Drag across the chart to see each day. Rent, bills and EMIs are left out.")
-                    .font(.system(size: 11)).foregroundStyle(Till.ink2)
-            }
-            .padding(.vertical, 12)
-        }
-    }
-
     // MARK: Habits
 
     private var habitsGrid: some View {
@@ -563,22 +483,16 @@ struct MonthInsightsView: View {
         let weekend = weekendDays.isEmpty ? 0 : weekendDays.reduce(0) { $0 + (byDay[$1] ?? 0) } / weekendDays.count
         let weekday = weekdayDays.isEmpty ? 0 : weekdayDays.reduce(0) { $0 + (byDay[$1] ?? 0) } / weekdayDays.count
         let noSpend = days.filter { (byDay[$0] ?? 0) == 0 }.count
-        let rows = counted
-        let small = rows.filter { $0.share > 0 && $0.share < 300 }
         let biggestDay = byDay.max { $0.value < $1.value }
         let top = store.topMerchants(monthsAgo: monthsAgo, limit: 1).first
-        let frequent = Dictionary(grouping: rows, by: { MerchantNames.key($0.title) }).values.max { $0.count < $1.count }
         return VStack(alignment: .leading, spacing: 10) {
             SectionLabel("Habits")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 stat("Weekday", store.inr(weekday), detail: "a day on average")
                 stat("Weekend", store.inr(weekend), detail: "a day on average")
                 stat("No-spend days", "\(noSpend)", detail: isCurrent ? "of \(lastDay) so far" : "of \(lastDay) days")
-                stat("Small spends", "\(small.count)", detail: "under ₹300 · \(store.inr(small.reduce(0) { $0 + $1.share }))")
                 stat("Biggest day", biggestDay.map { store.inr($0.value) } ?? "—",
                      detail: biggestDay.map { store.dayLabel($0.key, monthsAgo: monthsAgo) } ?? "nothing yet")
-                stat("Most often", frequent?.first?.title ?? "—",
-                     detail: frequent.map { "\($0.count) times · \(store.inr($0.reduce(0) { $0 + $1.share }))" } ?? "nothing yet")
             }
             if let top {
                 Text("Most money went to \(top.name): \(store.inr(top.amount)) across \(top.count) payment\(top.count == 1 ? "" : "s").")
@@ -609,72 +523,6 @@ struct MonthInsightsView: View {
         .padding(16)
         .background(shape.fill(Till.tile))
         .sticker(shape)
-    }
-
-    // MARK: How you paid
-
-    /// This month's counted spending per payment method, skipping empty ones.
-    private var paidParts: [(kind: PaidWith, amount: Int)] {
-        var totals: [PaidWith: Int] = [:]
-        for entry in store.spendEntries(monthsAgo: monthsAgo) { totals[PaidWith.of(entry.txn.source), default: 0] += entry.amount }
-        return PaidWith.allCases.compactMap { kind in
-            guard let amount = totals[kind], amount > 0 else { return nil }
-            return (kind, amount)
-        }
-    }
-
-    @ViewBuilder
-    private var paidWithCard: some View {
-        let parts = paidParts
-        if !parts.isEmpty {
-            FormCard(title: "How you paid") {
-                VStack(alignment: .leading, spacing: 10) {
-                    DialDonut(title: "How you paid",
-                              slices: parts.map { DialDonut.Slice(label: $0.kind.rawValue, value: $0.amount, color: $0.kind.color) },
-                              money: { store.inr($0) })
-                    let atm = store.txns.filter { $0.monthsAgo == monthsAgo && $0.kind == .atm && $0.status == .logged }.reduce(0) { $0 + $1.total }
-                    if atm > 0 || parts.contains(where: { $0.kind == .cash }) {
-                        Text((isCurrent ? "Cash in hand about \(store.inr(store.cashInHand))" : "Cash spent \(store.inr(parts.first(where: { $0.kind == .cash })?.amount ?? 0))")
-                             + (atm > 0 ? " · \(store.inr(atm)) taken out at ATMs" : ""))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Till.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.vertical, 14)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-        }
-    }
-
-    // MARK: Personal and shared
-
-    private var sharedCard: some View {
-        let entries = store.spendEntries(monthsAgo: monthsAgo)
-        let personal = max(0, entries.filter { $0.txn.groupID == nil }.reduce(0) { $0 + $1.amount })
-        let shared = max(0, entries.filter { $0.txn.groupID != nil }.reduce(0) { $0 + $1.amount })
-        let slices = [DialDonut.Slice(label: "Just you", value: personal, color: ChartTone.blue),
-                      DialDonut.Slice(label: "Group shares", value: shared, color: ChartTone.orange)].filter { $0.value > 0 }
-        return FormCard(title: "Just you, and with groups") {
-            DialDonut(title: "Just you, and with groups",
-                      slices: slices.isEmpty ? [DialDonut.Slice(label: "Nothing yet", value: 1, color: ChartTone.blue)] : slices,
-                      money: { store.inr($0) })
-                .frame(maxHeight: .infinity, alignment: .center)
-                .padding(.vertical, 14)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-    }
-
-    /// What friends owe you and you owe them, across every group.
-    @ViewBuilder
-    private var friendsCard: some View {
-        if isCurrent {
-            FormCard(title: "Between friends", wren: friendsTopic) {
-                InfoRow(label: "Friends owe you", value: store.inr(store.totalOwedToMe), valueColor: Till.good)
-                InfoRow(label: "You owe friends", value: store.inr(store.totalIOwe), valueColor: Till.ink)
-            }
-        }
     }
 
     // MARK: Money in
@@ -920,61 +768,6 @@ struct MonthInsightsView: View {
         facts += "\nBiggest fixed costs: \(names.joined(separator: ", "))"
         let take: String = tenth > 0 ? "A tenth less on day-to-day frees about \(store.inr(tenth)) a month." : "Ask me what counts as a fixed cost here."
         return WrenTopic(title: "fixed and day-to-day costs", take: take, question: "Which of my costs could I bring down?", facts: facts)
-    }
-
-    /// Under the two donuts: how you paid, and how much of it was with groups.
-    private var paidWithTopic: WrenTopic? {
-        let parts = paidParts
-        let total = parts.reduce(0) { $0 + $1.amount }
-        guard total > 0, let top = parts.max(by: { $0.amount < $1.amount }) else { return nil }
-        let shared = max(0, store.spendEntries(monthsAgo: monthsAgo).filter { $0.txn.groupID != nil }.reduce(0) { $0 + $1.amount })
-        var take: String = "\(top.kind.rawValue) carries \(top.amount * 100 / total)% of it"
-        take += shared > 0 ? ", and \(min(100, shared * 100 / total))% is your part of group bills." : "."
-        let ways: [String] = parts.map { "\($0.kind.rawValue) \(store.inrShown($0.amount))" }
-        return WrenTopic(title: "how you paid in \(monthName)", take: take, question: "What does the way I pay say about my spending?",
-                         facts: "\(monthFacts)\nPaid with: \(ways.joined(separator: ", ")). Your share of group bills: \(store.inrShown(shared)).")
-    }
-
-    private var friendsTopic: WrenTopic? {
-        let owed = store.totalOwedToMe, owe = store.totalIOwe
-        guard owed > 0 || owe > 0 else { return nil }
-        let perDay = store.flexibleSpend(monthsAgo: monthsAgo) / max(1, lastDay)
-        let days = perDay > 0 ? owed / perDay : 0
-        let take: String
-        if owed >= owe, days >= 1 {
-            take = "What friends owe you covers about \(days) day\(days == 1 ? "" : "s") of your day-to-day spending."
-        } else if owed == owe {
-            take = "It evens out: you owe as much as you\u{2019}re owed."
-        } else if owed > owe {
-            take = "Friends owe you \(store.inr(owed - owe)) more than you owe them."
-        } else {
-            take = "Once everyone settles, you pay out \(store.inr(owe - owed)) more than you get back."
-        }
-        let people: [String] = store.balancesAcrossGroups().filter { $0.net != 0 }.map { balance -> String in
-            let who = store.name(balance.person)
-            return balance.net > 0 ? "\(who) owes you \(store.inrShown(balance.net))" : "you owe \(who) \(store.inrShown(-balance.net))"
-        }
-        return WrenTopic(title: "money between friends", take: take, question: "Who should I settle up with first?",
-                         facts: "Friends owe you \(store.inrShown(owed)); you owe friends \(store.inrShown(owe)). \(people.joined(separator: ", "))")
-    }
-
-    private var dailyTopic: WrenTopic? {
-        let values = dailyFlexible
-        let total = values.reduce(0, +)
-        guard total > 0 else { return nil }
-        let top = values.enumerated().sorted { $0.element > $1.element }.prefix(3).filter { $0.element > 0 }
-        let share = top.reduce(0) { $0 + $1.element } * 100 / total
-        let days: [String] = top.map { day -> String in
-            let date = day.offset + 1
-            var line = "\(store.dayLabel(date, monthsAgo: monthsAgo)) \(store.inrShown(day.element))"
-            if let biggest = counted.filter({ $0.day == date }).max(by: { $0.share < $1.share }) {
-                line += " (biggest: \(biggest.title) \(store.inrShown(biggest.share)))"
-            }
-            return line
-        }
-        let take = top.count == 1 ? "All of it was on one day." : "Your \(top.count) biggest days make up \(share)% of this."
-        return WrenTopic(title: "day-to-day spending in \(monthName)", take: take, question: "What drove my biggest spending days?",
-                         facts: monthFacts + "\nBiggest day-to-day days: " + days.joined(separator: ", "))
     }
 
     /// Under the habits tiles.
