@@ -11,12 +11,39 @@ export const shortcutGuides = z.string()
       return z.NEVER;
     }
   })
-  .pipe(z.partialRecord(z.enum(['smsRs', 'smsINR', 'smsAccount', 'email', 'screenshot']), z.strictObject({
+  .pipe(z.partialRecord(z.enum(['smsRs', 'smsINR', 'smsAccount', 'smsRupee', 'email', 'screenshot']), z.strictObject({
     link: z.string().regex(/^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}$/, 'An iCloud shortcut link').nullable().optional(),
     maxIOS: z.number().int().min(18).max(99).optional(),
     note: z.string().max(240).optional(),
     name: z.string().min(1).max(80).optional(),
   })));
+
+/** The bank SMS reader's word lists the server can change (`AlertWords.List` in the app). */
+export const parserWordLists = ['debit', 'credit', 'done', 'failed', 'notice', 'offer', 'reminder', 'order', 'hold', 'biller',
+  'salary', 'fee', 'investment', 'atm'] as const;
+
+/** A pattern the app will compile: a regular expression, short enough to stay cheap. */
+const wordPattern = z.string().min(1).max(4000).refine((p) => {
+  try { new RegExp(p, 'iu'); return true; } catch { return false; }
+}, 'Not a regular expression');
+
+/** PARSER_WORDS (below): JSON, checked so a typo fails at start-up rather than in the app. */
+export const parserWords = z.string()
+  .transform((text, ctx) => {
+    try { return JSON.parse(text) as unknown; } catch {
+      ctx.addIssue({ code: 'custom', message: 'PARSER_WORDS must be JSON' });
+      return z.NEVER;
+    }
+  })
+  .pipe(z.strictObject({
+    version: z.number().int().min(1).max(1_000_000),
+    /** Only apps whose own lists are this version or older take the `pattern` replacements (adds always apply). */
+    maxBuiltIn: z.number().int().min(1).optional(),
+    lists: z.partialRecord(z.enum(parserWordLists), z.strictObject({
+      add: z.array(wordPattern).max(40).optional(),
+      pattern: wordPattern.optional(),
+    })),
+  }));
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -44,6 +71,8 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().default(15 * 60),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(60),
+  /** How long after a rotation the previous refresh token is still taken (a retry after a lost reply). */
+  REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().min(0).max(600).default(300),
 
   /**
    * `POST /v1/auth/dev`: sign in as a phone number (or the demo account) with no check at all, for the
@@ -68,6 +97,9 @@ const schema = z.object({
   APP_LINK_DOMAIN: z.string().optional(),
   /** Where the invite page sends people who don't have the app yet. */
   APP_STORE_URL: z.string().url().optional(),
+  /** The app's App Store id (the digits in its App Store link). Puts Safari's own banner on the invite page: "Get"
+   * without the app, "Open" with it, which opens the invite in the app. */
+  APP_STORE_ID: z.string().regex(/^\d+$/).optional(),
 
   /** Checks a UPI ID with a payment provider. "none" only checks the format. */
   UPI_PROVIDER: z.enum(['none']).default('none'),
@@ -97,6 +129,8 @@ const schema = z.object({
   /** Switches to turn a feature off without an App Store release. */
   FEATURE_WREN: bool.default(true),
   FEATURE_INVITES: bool.default(true),
+  /** The weekly money magazine. On, the worker writes one issue a week with web search (it needs ANTHROPIC_API_KEY). */
+  FEATURE_MAGAZINE: bool.default(true),
   /**
    * Same-day fixes for the app's Shortcuts setup guides (Settings › Auto-logging) when an iOS update changes
    * Shortcuts. JSON keyed by guide (smsRs, smsINR, smsAccount, email, screenshot), each with any of: `link`, a
@@ -106,6 +140,14 @@ const schema = z.object({
    * Unset: the app uses the links it ships with.
    */
   SHORTCUT_GUIDES: shortcutGuides.optional(),
+  /**
+   * Same-day fixes for how the app reads bank SMS, when a bank changes its wording. JSON:
+   * `{"version": 2, "lists": {"debit": {"add": ["\\bdrawn\\b"]}, "offer": {"pattern": "…"}}, "maxBuiltIn": 1}`.
+   * `add` puts patterns next to the app's own; `pattern` replaces them (only on apps whose own lists are
+   * `maxBuiltIn` or older, when it's set). Raise `version` with every change: the app keeps the newest it has
+   * seen, and reports which version failed to read an SMS. Unset: the app uses the lists it ships with.
+   */
+  PARSER_WORDS: parserWords.optional(),
 
   /** Bearer token Prometheus sends to scrape /metrics. Unset: open in development, off in production. */
   METRICS_TOKEN: z.string().min(16, 'METRICS_TOKEN must be at least 16 characters').optional(),

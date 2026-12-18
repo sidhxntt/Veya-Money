@@ -92,6 +92,44 @@ describe('Sign in with Apple', () => {
     expect(again.body.user.id).toBe(a.userId);
   });
 
+  it('merging combines both account lists, balances and deleted SMS; the kept plan stays (edge case O7)', async () => {
+    const sub = `apple-${uuid()}`;
+    const b = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }), name: 'Aarav' }).expect(200);
+    const bAuth = { Authorization: `Bearer ${b.body.accessToken as string}` };
+    await api().post('/v1/sync/push').set(bAuth).send({ changes: [
+      { entity: 'settings', id: 'me', op: 'upsert', data: {
+        notifyBills: false,
+        ownAccounts: [{ bank: 'icici', digits: '1111', kind: 'creditCard' }, { bank: 'hdfc', digits: '0937', kind: 'savings' }],
+        accountBalances: { 'icici-1111': { amount: 500000, day: 2, monthsAgo: 0 }, 'hdfc-0937': { amount: 1, day: 1, monthsAgo: 0 } },
+        deletedAlerts: { bbb: '2026-12-02T00:00:00Z' },
+      } },
+      { entity: 'plan', id: 'me', op: 'upsert', data: { from: 'b' } },
+    ] }).expect(200);
+
+    const a = await signIn();
+    await api().post('/v1/sync/push').set(a.auth).send({ changes: [
+      { entity: 'settings', id: 'me', op: 'upsert', data: {
+        notifyBills: true,
+        ownAccounts: [{ bank: 'hdfc', digits: '0937', kind: 'savings' }],
+        accountBalances: { 'hdfc-0937': { amount: 1200000, day: 3, monthsAgo: 0 } },
+        deletedAlerts: { aaa: '2026-12-01T00:00:00Z' },
+      } },
+      { entity: 'plan', id: 'me', op: 'upsert', data: { from: 'a' } },
+    ] }).expect(200);
+    await api().post('/v1/me/link/apple').set(a.auth).send({ identityToken: await appleToken({ sub }), merge: true }).expect(200);
+
+    const pulled = await api().get('/v1/sync/pull?since=0').set(a.auth).expect(200);
+    type Row = { entity: string; id: string; deleted: boolean; data: Record<string, any> };
+    const live = (pulled.body.changes as Row[]).filter((c) => !c.deleted);
+    const settings = live.find((c) => c.entity === 'settings')!.data;
+    expect(settings.notifyBills).toBe(true);
+    expect(settings.ownAccounts.map((x: { digits: string }) => x.digits)).toEqual(['0937', '1111']);
+    expect(settings.accountBalances['icici-1111'].amount).toBe(500000);
+    expect(settings.accountBalances['hdfc-0937'].amount).toBe(1200000);
+    expect(Object.keys(settings.deletedAlerts).sort()).toEqual(['aaa', 'bbb']);
+    expect(live.find((c) => c.entity === 'plan')!.data.from).toBe('a');
+  });
+
   it("won't merge two accounts that are in the same group", async () => {
     const sub = `apple-${uuid()}`;
     const b = await api().post('/v1/auth/apple').send({ identityToken: await appleToken({ sub }) }).expect(200);

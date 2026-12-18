@@ -5,6 +5,9 @@ import SwiftUI
 struct TransactionDetailView: View {
     @Environment(AppStore.self) private var store
     let txnID: String
+    /// "Name this payee", for a payment the SMS didn't name well.
+    @State private var naming = false
+    @State private var payeeName = ""
 
     private static let excludeReasons = ["Reimbursed by work", "Not mine", "Investment", "Card bill"]
 
@@ -19,7 +22,14 @@ struct TransactionDetailView: View {
                 .padding(16)
             }
         }
-        .tillScreen(store.txn(txnID)?.status == .review ? "Needs review" : "Transaction")
+        .tillScreen(store.txn(txnID)?.waitingForReview == true ? "Needs review" : "Transaction")
+        .alert("Name this payee", isPresented: $naming) {
+            TextField("Who was paid", text: $payeeName)
+            Button("Save") { store.namePayee(txnID, as: payeeName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your bank's message doesn't say who this was. Name it once and the next payment like it gets the name too.")
+        }
     }
 
     @ViewBuilder
@@ -73,7 +83,7 @@ struct TransactionDetailView: View {
                         }
                         RowDivider()
                     }
-                    InfoRow(label: "Source", value: txn.source)
+                    InfoRow(label: "Source", value: txn.sourceLabel)
                     RowDivider()
                     InfoRow(label: "When", value: "\(store.dayLabel(txn.day, monthsAgo: txn.monthsAgo)), \(store.timeLabel(txn.minute))")
                     if let emi = store.emiLabel(txn) {
@@ -106,6 +116,14 @@ struct TransactionDetailView: View {
                         RowDivider()
                         NoteRow(text: note)
                     }
+                    // Money moved to your own savings account for later counts as saved this month (S25).
+                    if txn.kind == .transfer && txn.monthsAgo == 0 && txn.cashDeposit != true {
+                        RowDivider()
+                        ToggleRow(label: "Count as saving",
+                                  subtitle: "Put aside for later in your own account. It counts in saved this month.",
+                                  isOn: Binding(get: { store.countsAsSaving(txn.id) },
+                                                set: { store.setCountsAsSaving(txn.id, $0) }))
+                    }
                 }
 
                 ReceiptPhoto(data: txn.receipt, key: txn.receiptKey) { image in
@@ -127,6 +145,22 @@ struct TransactionDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 12)
                             .textSelection(.enabled)
+                        RowDivider()
+                        // Only ever this one message, and only after the sheet shows what goes (P11).
+                        ActionRow(label: "Read wrong? Send us this SMS") {
+                            store.sheet = .reportSMS(SMSReportDraft(text: raw))
+                        }
+                    }
+                } else if let parts = store.savedParts(of: txn) {
+                    // The message stays on the iPhone that read it; what it said about the payment is kept here.
+                    FormCard(title: "What your bank said") {
+                        Text(parts)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Till.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .textSelection(.enabled)
                     }
                 }
 
@@ -145,7 +179,15 @@ struct TransactionDetailView: View {
         let isExpense = txn.kind == .expense
         let settleUp = txn.kind == .received || txn.kind == .paidBack
         FormCard {
-            if txn.status == .review {
+            if store.canNamePayee(txn) {
+                let named = store.payeeRule(for: store.payeeKey(of: txn))?.name
+                ActionRow(label: named == nil ? "Name this payee" : "Rename this payee") {
+                    payeeName = named ?? ""
+                    naming = true
+                }
+                RowDivider()
+            }
+            if txn.waitingForReview {
                 if isExpense {
                     ActionRow(label: "Keep as personal") {
                         store.keepPersonal(txn.id)
@@ -164,7 +206,7 @@ struct TransactionDetailView: View {
                             Menu {
                                 ForEach(owed, id: \.groupID) { item in
                                     Button("\(store.groups[item.groupID]?.name ?? "Group") · owes \(store.inr(item.amount))") {
-                                        store.markPaidBack(txn.id, groupID: item.groupID, person: person)
+                                        store.settleOwed(txn.id, groupID: item.groupID, person: person, toMe: true)
                                         store.pop()
                                     }
                                 }
@@ -176,6 +218,7 @@ struct TransactionDetailView: View {
                     }
                 }
             }
+            moneyBack(txn)
             if txn.groupExpenseID != nil {
                 ActionRow(label: "Edit in \(group?.name ?? "the group")") { store.push(.editGroupExpense(txn.groupExpenseID ?? "")) }
                 RowDivider()
@@ -239,6 +282,78 @@ struct TransactionDetailView: View {
         }
     }
 
+    /// Money that belongs with a payment already logged (`MoneyBack.swift`): the payment the bank returned, a
+    /// reimbursement, a friend repaying a bill, part of what someone owes you, or money sent back that came by
+    /// mistake. Only for rows not already settled or in a group.
+    @ViewBuilder
+    private func moneyBack(_ txn: Txn) -> some View {
+        let credit = txn.groupID == nil && txn.settlementID == nil && txn.pairedHash == nil
+            && (txn.kind == .income || (txn.kind == .refund && txn.status == .review) || (txn.kind == .transfer && txn.status == .review))
+        if credit {
+            let returned = store.returnCandidates(amount: txn.total, day: store.dayNumber(txn)).filter { $0.id != txn.id }
+            if txn.kind == .transfer, !returned.isEmpty {
+                Menu {
+                    ForEach(returned) { payment in
+                        Button("\(payment.title) · \(store.inr(payment.total)) · \(payment.day)") {
+                            store.markReturned(txn.id, payment: payment.id)
+                            store.pop()
+                        }
+                    }
+                } label: { menuLabel("Which payment came back?") }
+                RowDivider()
+            }
+            let paid = store.paybackCandidates(for: txn)
+            if txn.kind != .transfer {
+                Menu {
+                    ForEach(paid) { payment in
+                        Button("\(payment.title) · \(store.inr(payment.total)) · \(payment.day)") { store.markReimbursement(txn.id, for: payment.id) }
+                    }
+                    Button("None of these") { store.markReimbursement(txn.id, for: nil) }
+                } label: { menuLabel("It\u{2019}s a reimbursement") }
+                RowDivider()
+                if !paid.isEmpty {
+                    Menu {
+                        ForEach(paid) { payment in
+                            Button("\(payment.title) · \(store.inr(payment.total)) · \(payment.day)") { store.markRepays(txn.id, payment: payment.id) }
+                        }
+                    } label: { menuLabel("It pays me back for a payment") }
+                    RowDivider()
+                }
+                if let index = store.lentFromSamePerson(txn) {
+                    let item = store.lent[index]
+                    ActionRow(label: "Pays back part of \(store.inr(item.amount)) \(item.name) owes") {
+                        store.markPartPaidBack(txn.id, lentID: item.id)
+                    }
+                    RowDivider()
+                }
+            }
+        } else if txn.kind == .expense, txn.groupID == nil, !txn.notSpending, let mistaken = store.mistakenCredit(for: txn) {
+            ActionRow(label: "I sent back \(store.inr(mistaken.total)) that came by mistake") {
+                store.cancelMistake(payment: txn.id, credit: mistaken.id)
+            }
+            RowDivider()
+        }
+        if txn.waitingForReview, txn.personID == nil, txn.groupID == nil, txn.kind == .income || txn.kind == .expense, !store.groupPeople.isEmpty {
+            // A friend paying from a parent's account or a new UPI ID: said once, remembered for them.
+            Menu {
+                ForEach(store.groupPeople) { person in
+                    Button(person.name) { store.assignPerson(txn.id, person: person.id) }
+                }
+            } label: { menuLabel(txn.kind == .income ? "It\u{2019}s from someone in my groups" : "It\u{2019}s to someone in my groups") }
+            RowDivider()
+        }
+        let bills = store.billChoices(for: txn)
+        if !bills.isEmpty {
+            // The bank's name for a bill you named yourself ("Electricity"): said once, remembered after.
+            Menu {
+                ForEach(bills) { bill in
+                    Button("\(bill.name) · \(store.inr(bill.amount))" + (bill.paid ? " · paid" : "")) { store.linkToBill(txn.id, billID: bill.id) }
+                }
+            } label: { menuLabel("It\u{2019}s one of my bills") }
+            RowDivider()
+        }
+    }
+
     private func menuLabel(_ text: String) -> some View {
         HStack {
             Text(text)
@@ -294,14 +409,14 @@ struct TransactionDetailView: View {
         case .expense:
             if groupName != nil { return "Your share of \(store.inr(txn.total))" }
             if txn.notSpending { return "\(txn.excludeReason ?? "Bill payment") · not counted" }
-            return txn.status == .review ? "Waiting for review" : "Personal expense"
+            return txn.status == .review ? "Waiting for review" : txn.toReview == true ? "Personal expense · in To review" : "Personal expense"
         }
     }
 
     private func explainer(_ txn: Txn) -> String? {
         switch txn.kind {
         case .transfer: return "Money moving between your own accounts isn't spending or income, so it's left out of your totals."
-        case .atm: return "Cash isn't counted when you take it out. Log what you spend it on as Cash and it counts then."
+        case .atm: return "Cash counts as spent when you take it out, under Other. Log what you spend it on as Cash and that part moves to its category, without counting twice."
         case .refund: return "Refunds come off what you spent in \(txn.category.label) this month."
         case .income: return "Money in is shown next to your spending on Home, and isn't added to it."
         case .expense where txn.notSpending:

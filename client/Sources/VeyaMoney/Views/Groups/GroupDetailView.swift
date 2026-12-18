@@ -35,6 +35,8 @@ struct GroupDetailView: View {
                             .padding(.bottom, store.groupTab == .insights ? 110 : 40)
                             .id("top")
                         }
+                        // Pull down for what others added since (their pushes also refresh it, `Notifications`).
+                        .refreshable { await SyncEngine.shared.refresh() }
                         .onChange(of: insightsPage) { _, _ in
                             proxy.scrollTo("top", anchor: .top)
                         }
@@ -387,22 +389,35 @@ private struct BalancesTab: View {
         if !others.isEmpty {
             FormCard(title: "Between others") {
                 ForEach(others, id: \.self) { debt in
-                    HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("\(store.name(debt.from)) owes \(store.name(debt.to)) \(store.inr(debt.amount))")
                             .font(Almanac.font(14, .medium)).foregroundStyle(Theme.body)
-                        Spacer()
-                        // Cover it yourself: their debt clears and they owe you instead.
-                        if !store.isKitty(debt.from) {
-                            SmallButton(title: "I'll pay", style: .outline, height: 30) {
-                                store.ask("Pay \(store.name(debt.to)) for \(store.name(debt.from))?",
-                                          "You pay \(store.name(debt.to)) \(store.inr(debt.amount)). \(store.name(debt.from)) then owes you instead.",
-                                          action: "I paid it") {
-                                    store.payOnBehalf(groupID: group.id, debtor: debt.from, creditor: debt.to, amount: debt.amount, method: "UPI")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            // Cover it yourself: their debt clears and they owe you instead.
+                            if !store.isKitty(debt.from) {
+                                SmallButton(title: "I'll pay", style: .outline, height: 30) {
+                                    store.ask("Pay \(store.name(debt.to)) for \(store.name(debt.from))?",
+                                              "You pay \(store.name(debt.to)) \(store.inr(debt.amount)). \(store.name(debt.from)) then owes you instead.",
+                                              action: "I paid it") {
+                                        store.payOnBehalf(groupID: group.id, debtor: debt.from, creditor: debt.to, amount: debt.amount, method: "UPI")
+                                    }
+                                }
+                            }
+                            // They settled between themselves: anyone in the group can record it.
+                            if !store.isKitty(debt.from) && !store.isKitty(debt.to) {
+                                SmallButton(title: "They settled", style: .outline, height: 30) {
+                                    store.ask("Did \(store.name(debt.from)) pay \(store.name(debt.to))?",
+                                              "Records that \(store.name(debt.from)) paid \(store.name(debt.to)) \(store.inr(debt.amount)). The group is told you added it.",
+                                              action: "Record it") {
+                                        store.recordPaymentBetween(groupID: group.id, from: debt.from, to: debt.to, amount: debt.amount)
+                                    }
                                 }
                             }
                         }
                     }
-                    .frame(minHeight: 50)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50, alignment: .leading)
                     if debt != others.last { RowDivider() }
                 }
             }
@@ -462,9 +477,25 @@ private struct ActivityTab: View {
         var id: Int { ordinal }
     }
 
+    /// Search and filters (R7): words or an amount, one person, one category.
+    @State private var query = ""
+    @State private var person: String?
+    @State private var category: Category?
+    @State private var filtering = false
+
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty || person != nil || category != nil }
+
     var body: some View {
         let days = timeline
-        if days.isEmpty {
+        let hasExpenses = store.groupExpenses.contains { $0.groupID == group.id }
+        if hasExpenses { searchBar }
+        if days.isEmpty && searching {
+            Text("Nothing matches. Try a name, a person or an amount.")
+                .font(Almanac.font(14)).foregroundStyle(Theme.subtle)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+        } else if days.isEmpty {
             RichEmptyState(
                 animation: "EmptyGroupExpenses", tint: Theme.obYellow, title: "No expenses yet",
                 message: "Add the first one. Who paid and who owes what shows up here, day by day.",
@@ -502,12 +533,59 @@ private struct ActivityTab: View {
         }
     }
 
+    private var searchBar: some View {
+        let used = Category.allCases.filter { c in store.groupExpenses.contains { $0.groupID == group.id && $0.category == c } }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.subtle)
+                TextField("Search expenses, people or ₹", text: $query)
+                    .font(Almanac.font(15))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.subtle) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                }
+                Button { withAnimation(.snappy) { filtering.toggle() } } label: {
+                    Image(systemName: person != nil || category != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 18)).foregroundStyle(Theme.ink)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Filter by person or category")
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+            .sticker(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if filtering {
+                Text("Person").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                FlowLayout {
+                    ChipButton(label: "Anyone", selected: person == nil) { person = nil }
+                    ForEach(group.members, id: \.self) { id in
+                        ChipButton(label: id == "me" ? "You" : store.name(id), selected: person == id) { person = person == id ? nil : id }
+                    }
+                }
+                Text("Category").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                FlowLayout {
+                    ChipButton(label: "All", selected: category == nil) { category = nil }
+                    ForEach(used, id: \.self) { c in
+                        ChipButton(label: c.label, selected: category == c) { category = category == c ? nil : c }
+                    }
+                }
+            }
+        }
+    }
+
     private var timeline: [Day] {
         var byDay: [Int: [Item]] = [:]
-        for e in store.groupExpenses where e.groupID == group.id {
+        for e in store.groupExpenses where e.groupID == group.id
+            && (!searching || store.groupExpenseMatches(e, query: query, person: person, category: category)) {
             byDay[store.ordinal(e), default: []].append(.expense(e))
         }
-        for s in store.settlements where s.groupID == group.id && !s.note.hasPrefix("pair:") {
+        // While searching, only expenses show.
+        for s in store.settlements where s.groupID == group.id && !s.note.hasPrefix("pair:") && !searching {
             byDay[store.ordinal(day: s.day, monthsAgo: s.monthsAgo), default: []].append(.settlement(s))
         }
         return byDay.keys.sorted(by: >).map { ordinal in
@@ -559,7 +637,13 @@ private struct SettlementRow: View {
                     Text(text.title)
                         .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
                         .lineLimit(2)
-                    Text(text.kind).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    if settlement.bankConfirmed == true {
+                        Label("\(text.kind) · confirmed by bank", systemImage: "checkmark.seal.fill")
+                            .font(Almanac.font(12, .medium)).foregroundStyle(Theme.green)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(text.kind).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
@@ -647,7 +731,6 @@ private struct InsightsTab: View {
     let group: FinGroup
     let page: InsightsPage
     @State private var wrapImage: ShareImage?
-    @State private var paying = false
 
     private struct MemberValue: Identifiable {
         let member: String
@@ -672,7 +755,7 @@ private struct InsightsTab: View {
             cardTitle: "You'll see",
             steps: [
                 EmptyStep(symbol: "chart.pie.fill", title: "Where the money goes", detail: "Spending by category and by person"),
-                EmptyStep(symbol: "chart.xyaxis.line", title: "How it adds up", detail: "A running total, day by day"),
+                EmptyStep(symbol: "chart.bar.fill", title: "How it adds up", detail: "What the group spent each day"),
                 EmptyStep(symbol: "arrow.triangle.merge", title: "Fewer payments to settle", detail: "Debts simplified, so everyone pays less often"),
             ])
     }
@@ -686,68 +769,45 @@ private struct InsightsTab: View {
         } else {
             let total = expenses.reduce(0) { $0 + $1.amount }
             let myShare = expenses.reduce(0) { $0 + ($1.splits["me"] ?? 0) }
-            let members = max(1, group.members.count)
-            // Day charts: the whole trip, or just this month for ongoing groups.
-            let dayExpenses = group.tripMode ? expenses : expenses.filter { $0.monthsAgo == 0 }
-            Group {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    statTile("Group spend", store.inr(total), "\(expenses.count) expenses")
-                    statTile("Your share", store.inr(myShare), total > 0 ? "\(myShare * 100 / total)% of total" : "—")
-                    statTile("Per person", store.inr(total / members), "\(members) members, even split")
-                    statTile("Avg expense", store.inr(total / expenses.count), "per entry")
-                }
-                if !group.tripMode { monthCompareCard(expenses) }
+            // Only what answers a question here: how much, how it's moving, where it went, who paid, and whose turn
+            // it is. Who owes whom is the Balances tab; fewer payments is the Simplify page; the trip's own is Trip.
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                statTile("Group spend", store.inr(total), "\(expenses.count) expense\(expenses.count == 1 ? "" : "s")")
+                statTile("Your share", store.inr(myShare), total > 0 ? "\(myShare * 100 / total)% of total" : "—")
             }
-
-            Group {
-                sectionHeader("Where the money went")
-                spendByDayCard(expenses)
-                runningTotalCard(dayExpenses, showBudget: false)
-                HStack(alignment: .top, spacing: 12) {
-                    roundCard("Where it went", categorySlices(expenses))
-                    roundCard("Who paid", paidSlices(expenses))
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                topPlacesCard(expenses)
+            if !group.tripMode { monthCompareCard(expenses) }
+            spendByDayCard(expenses)
+            HStack(alignment: .top, spacing: 12) {
+                roundCard("Where it went", categorySlices(expenses))
+                roundCard("Who paid", paidSlices(expenses))
             }
-
-            Group {
-                sectionHeader("Fair share")
-                turnCard(expenses)
-                paidVsUsedCard(expenses)
-                shareRadarCard(expenses)
-                participationCard(expenses)
-            }
-
-            Group {
-                sectionHeader("Your side")
-                yourCategoriesCard(expenses)
-                HStack(alignment: .top, spacing: 12) {
-                    roundCard("Your share", shareSlices(myShare: myShare, total: total))
-                    monthGaugeCard()
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                biggestCard(expenses)
-            }
-
-            Group {
-                sectionHeader("Settling up")
-                // Simplified payments live on their own page; only show these when they're what the group uses.
-                if !group.simplifyDebts { paymentPlanCard(simplified: false) }
-                netCard()
-                let settle = settleSlices()
-                HStack(alignment: .top, spacing: 12) {
-                    if settle.slices.isEmpty {
-                        roundCard("Settled so far", [Slice(label: "Nothing owed", amount: 1, color: ChartTone.up)])
-                    } else {
-                        roundCard("Settled so far", settle.slices)
-                    }
-                    yourBalanceCard()
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                debtAgeCard()
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            turnCard(expenses)
+            AskWrenCard(topic: whereTopic(expenses, total: total))
         }
+    }
+
+    // MARK: Wren on each section
+
+    private func groupFacts(_ expenses: [GroupExpense]) -> String {
+        let total = expenses.reduce(0) { $0 + $1.amount }
+        return "Group \(group.name): \(group.members.count) people, \(expenses.count) expenses, \(store.inrShown(total)) in all."
+    }
+
+    private func whereTopic(_ expenses: [GroupExpense], total: Int) -> WrenTopic {
+        let parts = categorySlices(expenses)
+        let big = expenses.sorted { $0.amount > $1.amount }.prefix(5)
+        let three = big.prefix(3).reduce(0) { $0 + $1.amount }
+        let take: String
+        if expenses.count > 3, total > 0 {
+            take = "The three biggest expenses are \(three * 100 / total)% of everything spent here."
+        } else {
+            take = "\(parts.first?.label ?? "Other") is where most of it went."
+        }
+        let kinds: [String] = parts.map { "\($0.label) \(store.inrShown($0.amount))" }
+        let names: [String] = big.map { "\($0.title) \(store.inrShown($0.amount))" }
+        return WrenTopic(title: "where \(group.name)\u{2019}s money went", take: take, question: "What made this group\u{2019}s spending add up?",
+                         facts: "\(groupFacts(expenses))\nBy category: \(kinds.joined(separator: ", "))\nBiggest: \(names.joined(separator: ", "))")
     }
 
     // MARK: Trip mode page
@@ -855,32 +915,6 @@ private struct InsightsTab: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(store.name(debt.from)) pays \(store.name(debt.to)) \(store.inr(debt.amount))")
-    }
-
-    /// Half card: your net in this group and a shortcut to settle.
-    private func yourBalanceCard() -> some View {
-        let net = store.myNet(group.id)
-        let mine = store.myDebts(group.id)
-        return FormCard(title: "Your balance") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(abs(net) < 1 ? "All square" : net > 0 ? "You get back" : "You owe")
-                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                Text(store.inr(abs(net))).font(Almanac.font(24, .bold)).tracking(-0.6)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                Text("\(mine.count) payment\(mine.count == 1 ? "" : "s") involve you")
-                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                Spacer(minLength: 6)
-                if let first = mine.first {
-                    SmallButton(title: "Settle up", height: 32) { paying = true }
-                        .fullScreenCover(isPresented: $paying) {
-                            PayScreen(groupID: group.id, startWith: first.from == "me" ? first.to : first.from)
-                        }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.vertical, 14)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -1082,31 +1116,6 @@ private struct InsightsTab: View {
         }
     }
 
-    // MARK: Net balances
-
-    private func netCard() -> some View {
-        let nets = store.nets(group.id)
-        let rows = group.members.map { MemberValue(member: $0, amount: nets[$0] ?? 0) }.sorted { $0.amount > $1.amount }
-        return FormCard(title: "Who's up, who's down") {
-            VStack(alignment: .leading, spacing: 12) {
-                ValueBars(items: rows.map { row in
-                              ValueBars.Item(id: row.member, label: store.name(row.member), value: row.amount,
-                                             color: row.amount >= 0 ? ChartTone.up : ChartTone.down,
-                                             detail: abs(row.amount) < 1 ? "even" : row.amount > 0
-                                                 ? "gets back \(store.inr(row.amount))" : "owes \(store.inr(-row.amount))")
-                          },
-                          height: 170,
-                          short: { $0 == 0 ? "0" : ($0 > 0 ? "+" : "−") + shortINR(abs($0)) })
-                    .accessibilityLabel("Who's up, who's down")
-                HStack(spacing: 14) {
-                    legendDot(ChartTone.up, "Gets back")
-                    legendDot(ChartTone.down, "Owes")
-                }
-            }
-            .padding(.vertical, 14)
-        }
-    }
-
     // MARK: Donut cards
 
     private struct Slice: Identifiable {
@@ -1147,57 +1156,8 @@ private struct InsightsTab: View {
             .sorted { $0.amount > $1.amount }
     }
 
-    private func shareSlices(myShare: Int, total: Int) -> [Slice] {
-        [Slice(label: "You", amount: myShare, color: Till.chart[0]),
-         Slice(label: "Others", amount: max(0, total - myShare), color: Till.chart[1])].filter { $0.amount > 0 }
-    }
-
-    private func settleSlices() -> (slices: [Slice], percent: Int) {
-        let settled = store.settlements.filter { $0.groupID == group.id }.reduce(0) { $0 + $1.amount }
-        let open = store.debts(group.id).reduce(0) { $0 + $1.amount }
-        let slices = [Slice(label: "Paid back", amount: settled, color: ChartTone.up),
-                      Slice(label: "Still open", amount: open, color: ChartTone.down)].filter { $0.amount > 0 }
-        return (slices, settled + open > 0 ? Int((Double(settled) * 100 / Double(settled + open)).rounded()) : 100)
-    }
-
     /// Each category's own colour, the same as in the Logger and the category picker.
     private func categoryColor(_ category: Category) -> Color { ChartTone.of(category) }
-
-    // MARK: Top places
-
-    private struct Place: Identifiable {
-        let name: String
-        let count: Int
-        let amount: Int
-        let color: Color
-        var id: String { name }
-    }
-
-    /// Expenses grouped by title, so repeat spots (Uber, Britto's) add up, on a line you scrub.
-    @ViewBuilder
-    private func topPlacesCard(_ expenses: [GroupExpense]) -> some View {
-        let places: [Place] = Dictionary(grouping: expenses, by: { $0.title.trimmingCharacters(in: .whitespaces).lowercased() })
-            .compactMap { _, items -> Place? in
-                guard let first = items.first else { return nil }
-                return Place(name: first.title, count: items.count, amount: items.reduce(0) { $0 + $1.amount },
-                             color: categoryColor(first.category))
-            }
-            .sorted { ($0.count, $0.amount) > ($1.count, $1.amount) }
-        // Construct Design's price chart: smallest to biggest, so the line climbs and rests on the top place.
-        let top = Array(places.prefix(8).sorted { $0.amount < $1.amount })
-        let total = expenses.reduce(0) { $0 + $1.amount }
-        if top.count >= 2 {
-            FormCard(title: "Top places") {
-                ScrubLine(points: top.enumerated().map { index, place in
-                              ScrubLine.Point(title: place.name, tag: "×\(place.count)", value: place.amount,
-                                              note: "#\(top.count - index) of \(top.count)")
-                          },
-                          total: total, restNote: "Top place",
-                          money: { store.inr($0) })
-                    .padding(.vertical, 14)
-            }
-        }
-    }
 
     // MARK: Whose turn to pay
 
@@ -1273,124 +1233,6 @@ private struct InsightsTab: View {
         .accessibilityLabel("\(position). \(store.name(row.member))")
     }
 
-    // MARK: Paid vs used
-
-    private func paidVsUsedCard(_ expenses: [GroupExpense]) -> some View {
-        let items: [ValueBars.Item] = group.members.enumerated().map { index, member in
-            let paid = expenses.reduce(0) { $0 + ($1.paidAmounts[member] ?? 0) }
-            let used = expenses.reduce(0) { $0 + ($1.splits[member] ?? 0) }
-            return ValueBars.Item(id: member, label: store.name(member), value: paid, ghost: used, color: memberColor(index),
-                                  detail: "paid \(store.inr(paid)) · share \(store.inr(used))")
-        }
-        return FormCard(title: "Paid vs. used") {
-            VStack(alignment: .leading, spacing: 12) {
-                ValueBars(items: items, height: 170, short: { shortINR($0) })
-                    .accessibilityLabel("Paid against share, person by person")
-                Text("Bars are what each person paid for the group; the faint bar behind is their share. Above it, they've covered others.")
-                    .font(Almanac.font(11, .medium)).foregroundStyle(Theme.subtle)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 14)
-        }
-    }
-
-    // MARK: Share radar
-
-    /// Each person's share of the spend, this month against last; for a trip, or a group with only
-    /// one month so far, against an even split. Chips switch between all spending and the top two
-    /// categories. Needs three people for a shape.
-    @ViewBuilder
-    private func shareRadarCard(_ expenses: [GroupExpense]) -> some View {
-        let members = group.members
-        if members.count >= 3 {
-            let monthly = !group.tripMode && expenses.contains { $0.monthsAgo == 0 } && expenses.contains { $0.monthsAgo == 1 }
-            let zones = shareZones(expenses, members: members, monthly: monthly)
-            let peak = zones.flatMap { $0.now + $0.then }.max() ?? 0
-            let me = members.firstIndex(of: "me") ?? 0
-            FormCard(title: "Everyone's share") {
-                RadarMorph(axes: members.map { store.name($0) }, zones: zones,
-                           nowLabel: monthly ? "This month" : group.tripMode ? "This trip" : "So far",
-                           thenLabel: monthly ? "Last month" : "Even split",
-                           score: { $0[safe: me] ?? 0 }, scoreUnit: "% yours",
-                           scale: max(20, (peak / 20).rounded(.up) * 20), suffix: "%",
-                           tone: Color(hex: 0x2AA5E6), accent: .white, accentInk: Till.ground)
-                    .padding(.vertical, 14)
-            }
-        }
-    }
-
-    /// All spending, then the two biggest categories (when there are at least two), as each member's
-    /// percent of the spend.
-    private func shareZones(_ expenses: [GroupExpense], members: [String], monthly: Bool) -> [RadarMorph.Zone] {
-        let now = monthly ? expenses.filter { $0.monthsAgo == 0 } : expenses
-        let then = monthly ? expenses.filter { $0.monthsAgo == 1 } : []
-        let fair = Array(repeating: 100 / Double(members.count), count: members.count)
-        func shares(_ list: [GroupExpense]) -> [Double] {
-            let amounts = members.map { m in Double(list.reduce(0) { $0 + ($1.splits[m] ?? 0) }) }
-            let total = amounts.reduce(0, +)
-            return amounts.map { total > 0 ? $0 * 100 / total : 0 }
-        }
-        let ranked = Dictionary(grouping: now + then, by: \.category)
-            .map { (category: $0.key, amount: $0.value.reduce(0) { $0 + $1.amount }) }
-            .sorted { $0.amount > $1.amount }
-            .map(\.category)
-        let top = ranked.count >= 2 ? Array(ranked.prefix(2)) : []
-        return [RadarMorph.Zone(name: "All", title: "All spending", now: shares(now), then: monthly ? shares(then) : fair)]
-            + top.map { c in
-                RadarMorph.Zone(name: c.label, title: c.label, now: shares(now.filter { $0.category == c }),
-                                then: monthly ? shares(then.filter { $0.category == c }) : fair)
-            }
-    }
-
-    // MARK: Who joins in
-
-    /// One square per expense (oldest on the left), filled when that member had a share.
-    private func participationCard(_ expenses: [GroupExpense]) -> some View {
-        let recent = Array(expenses.sorted { store.ordinal($0) < store.ordinal($1) }.suffix(20))
-        let items: [ValueBars.Item] = group.members.enumerated().map { index, member in
-            let joined = recent.filter { ($0.splits[member] ?? 0) > 0 }.count
-            return ValueBars.Item(id: member, label: store.name(member), value: joined, ghost: recent.count, color: memberColor(index),
-                                  detail: "joined \(joined) of \(recent.count)")
-        }
-        return FormCard(title: "Who joins in") {
-            VStack(alignment: .leading, spacing: 12) {
-                ValueBars(items: items, height: 150, short: { "\($0)" })
-                    .accessibilityLabel("Who joins in")
-                Text(recent.count < expenses.count
-                     ? "How many of the last \(recent.count) expenses each person had a share in. The faint bar is all of them."
-                     : "How many expenses each person had a share in. The faint bar is all of them.")
-                    .font(Almanac.font(11, .medium)).foregroundStyle(Theme.subtle)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 14)
-        }
-    }
-
-    // MARK: Your side
-
-    /// Your share only, by category, as outlined bars.
-    /// Your share only, by category, as the donut.
-    @ViewBuilder
-    private func yourCategoriesCard(_ expenses: [GroupExpense]) -> some View {
-        let rows: [(category: Category, amount: Int)] = Dictionary(grouping: expenses.filter { ($0.splits["me"] ?? 0) > 0 }, by: \.category)
-            .map { (category: $0.key, amount: $0.value.reduce(0) { $0 + ($1.splits["me"] ?? 0) }) }
-            .sorted { $0.amount > $1.amount }
-        if !rows.isEmpty {
-            roundCard("What you spent on", rows.map { Slice(label: $0.category.label, amount: $0.amount, color: categoryColor($0.category)) })
-        }
-    }
-
-    /// Half gauge: this group's slice of everything you spent this month (from the Logger).
-    /// This group's slice of everything you spent this month (from the Logger), as the donut.
-    private func monthGaugeCard() -> some View {
-        let share = store.monthShare(group: group.id)
-        let slices = [Slice(label: group.name, amount: share.group, color: Till.chart[1]),
-                      Slice(label: "Everything else", amount: max(0, share.total - share.group), color: Till.chart[0])]
-            .filter { $0.amount > 0 }
-        return roundCard("Of your \(store.monthShort)",
-                         slices.isEmpty ? [Slice(label: "Nothing yet", amount: 1, color: Till.chart[0])] : slices)
-    }
-
     // MARK: Settling up
 
     /// The saving from simplifying, shown as one dot per payment.
@@ -1441,68 +1283,6 @@ private struct InsightsTab: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label): \(count) payments")
-    }
-
-    private struct OpenDebt: Identifiable {
-        let name: String
-        let since: Int
-        let owesMe: Bool
-        let amount: Int
-        var id: String { name }
-    }
-
-    /// Each of your open debts: how many days it has been open.
-    @ViewBuilder
-    private func debtAgeCard() -> some View {
-        let today = store.todayOrdinal
-        let rows: [OpenDebt] = store.debtAges(group.id).map { item in
-            let other = item.debt.from == "me" ? item.debt.to : item.debt.from
-            return OpenDebt(name: store.name(other), since: item.since, owesMe: item.debt.to == "me", amount: item.debt.amount)
-        }
-        .sorted { $0.since < $1.since }
-        if let oldest = rows.first {
-            FormCard(title: "How long it's been open") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(oldest.owesMe
-                         ? "\(oldest.name) has owed you \(store.inr(oldest.amount)) \(openFor(today - oldest.since))"
-                         : "You've owed \(oldest.name) \(store.inr(oldest.amount)) \(openFor(today - oldest.since))")
-                        .font(Almanac.font(15, .semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    // Days open, oldest first.
-                    ValueBars(items: rows.map { row in
-                                  ValueBars.Item(id: row.id, label: row.name, value: max(0, today - row.since),
-                                                 color: row.owesMe ? ChartTone.up : ChartTone.down,
-                                                 detail: "\(store.inr(row.amount)) · \(today - row.since == 0 ? "new" : "\(today - row.since)d")")
-                              },
-                              height: 140,
-                              short: { "\($0)d" })
-                        .accessibilityLabel("Days each balance has been open")
-                    HStack(spacing: 14) {
-                        legendDot(ChartTone.up, "Owes you")
-                        legendDot(ChartTone.down, "You owe")
-                    }
-                }
-                .padding(.vertical, 14)
-            }
-        }
-    }
-
-    private func openFor(_ days: Int) -> String {
-        days <= 0 ? "since today" : "for \(days) day\(days == 1 ? "" : "s")"
-    }
-
-    // MARK: Biggest expense
-
-    @ViewBuilder
-    private func biggestCard(_ expenses: [GroupExpense]) -> some View {
-        if let biggest = expenses.max(by: { $0.amount < $1.amount }) {
-            WhiteCard(padding: 16) {
-                Text("Biggest expense").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                Text(biggest.title).font(Almanac.font(17, .semibold))
-                Text("\(store.inr(biggest.amount)) · paid by \(store.name(biggest.paidBy)) · \(store.dateLabel(store.ordinal(biggest)))")
-                    .font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
-            }
-        }
     }
 
     // MARK: Trip wrap
@@ -1730,29 +1510,121 @@ struct GroupSettingsView: View {
     @Environment(AppStore.self) private var store
     let groupID: String
 
+    @State private var page: GroupSettingsPage = .details
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                if let group = store.groups[groupID] {
-                    GroupSettingsTab(group: group)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 12) {
+                    if let group = store.groups[groupID] {
+                        GroupSettingsTab(group: group, page: page)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                // Room for the bar floating over the foot of the screen.
+                .padding(.bottom, 120)
+                .id("top")
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 40)
+            // Each part starts from its top. What's typed stays: the parts share one set of fields.
+            .onChange(of: page) { _, _ in proxy.scrollTo("top", anchor: .top) }
+        }
+        // The screen's own bar, floating at the foot like Add's and Your money's: there's a lot here, so it's
+        // split four ways. It stays put under the keyboard instead of riding up over the field being typed in.
+        .overlay(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                LinearGradient(colors: [Color.black.opacity(0), Color.black], startPoint: .top, endPoint: .center)
+                    .frame(height: 110)
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                GroupSettingsBar(page: $page)
+                    .padding(.bottom, 8)
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .almanacScreen("Group settings")
+        .sensoryFeedback(.selection, trigger: page)
+    }
+}
+
+/// The four parts of a group's settings.
+private enum GroupSettingsPage: String, CaseIterable, Hashable {
+    /// Its name, subtitle and cover, and deleting it.
+    case details = "Details"
+    /// How it splits, the trip, the kitty and notifications.
+    case splitting = "Splitting"
+    /// Who's in it: their invite links, and adding people.
+    case members = "Members"
+    /// The group link, the balance card, the export and the history.
+    case share = "Share"
+
+    var symbol: String {
+        switch self {
+        case .details: return "pencil"
+        case .splitting: return "divide"
+        case .members: return "person.2"
+        case .share: return "square.and.arrow.up"
+        }
+    }
+}
+
+/// The floating bar that switches the part of the settings, as on Your money: every part is an icon, and the one
+/// you're on grows into a white pill with its name.
+private struct GroupSettingsBar: View {
+    @Binding var page: GroupSettingsPage
+    /// One thumb shared by every option, so a switch slides it across instead of fading.
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(GroupSettingsPage.allCases, id: \.self) { item($0) }
+        }
+        .padding(6)
+        .background(Capsule().fill(Color(hex: 0x1C1C21).opacity(0.94)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+    }
+
+    private func item(_ option: GroupSettingsPage) -> some View {
+        let selected = page == option
+        return Button {
+            withAnimation(.snappy) { page = option }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: option.symbol).font(.system(size: 17, weight: .semibold))
+                if selected {
+                    Text(option.rawValue)
+                        .font(Almanac.font(14, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
+                }
+            }
+            .foregroundStyle(selected ? Theme.onInk : Theme.subtle)
+            .padding(.horizontal, selected ? 18 : 0)
+            .frame(minWidth: 56, minHeight: 52)
+            .background { if selected { Capsule().fill(Theme.ink).matchedGeometryEffect(id: "thumb", in: thumb) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 private struct GroupSettingsTab: View {
     @Environment(AppStore.self) private var store
     let group: FinGroup
+    /// The part of the settings that's showing.
+    let page: GroupSettingsPage
     @State private var name = ""
     @State private var meta = ""
     @State private var budgetText = ""
     @State private var loaded = false
     @State private var presenceEdit: PresenceEdit?
+    /// Whose UPI ID is being typed (someone who hasn't joined), and the text.
+    @State private var upiFor: String?
+    @State private var upiText = ""
 
     /// Which end of someone's trip dates is being picked.
     private struct PresenceEdit: Identifiable {
@@ -1763,171 +1635,234 @@ private struct GroupSettingsTab: View {
 
     var body: some View {
         let nets = store.nets(group.id)
-        preview
+        // One part at a time, picked on the bar at the foot of the screen (`GroupSettingsBar`).
+        if page == .details {
+            preview
 
-        FormCard(title: "Details") {
-            InputRow(label: "Group name", text: $name)
-            RowDivider()
-            InputRow(label: "Subtitle", text: $meta,
-                     placeholder: group.tripMode ? "Trip dates, e.g. Nov 2–6" : "What it's for, e.g. Rent, Wi-Fi")
-            RowDivider()
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Card background").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                ColorSwatchPicker(selection: group.colorIndex) { index in
-                    store.updateGroup(group.id) { $0.colorIndex = index }
+            FormCard(title: "Details") {
+                InputRow(label: "Group name", text: $name)
+                RowDivider()
+                InputRow(label: "Subtitle", text: $meta,
+                         placeholder: group.tripMode ? "Trip dates, e.g. Nov 2–6" : "What it's for, e.g. Rent, Wi-Fi")
+                RowDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Card background").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    ColorSwatchPicker(selection: group.colorIndex) { index in
+                        store.updateGroup(group.id) { $0.colorIndex = index }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 14)
+            }
+            .onAppear {
+                guard !loaded else { return }
+                name = group.name
+                meta = group.meta
+                budgetText = group.budget.map(String.init) ?? ""
+                loaded = true
+            }
+            .onChange(of: name) { _, value in
+                let trimmed = value.trimmingCharacters(in: .whitespaces)
+                guard loaded, !trimmed.isEmpty, trimmed != group.name else { return }
+                store.updateGroup(group.id) { $0.name = trimmed }
+            }
+            .onChange(of: meta) { _, value in
+                let trimmed = value.trimmingCharacters(in: .whitespaces)
+                guard loaded, trimmed != group.meta else { return }
+                store.updateGroup(group.id) { $0.meta = trimmed }
+            }
+
+            VStack(spacing: 8) {
+                Button {
+                    store.askDeleteGroup(group.id)
+                } label: {
+                    Label("Delete group", systemImage: "trash")
+                        .font(Almanac.font(15, .semibold))
+                        .foregroundStyle(Theme.red)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(Capsule().fill(Theme.card))
+                        .sticker(Capsule())
+                }
+                .buttonStyle(.plain)
+                Text("Your share of its expenses stays on Home as personal spending.")
+                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 12)
+        }
+
+        if page == .splitting {
+            FormCard(title: "Splitting") {
+                ToggleRow(label: "Simplify debts", subtitle: simplifySubtitle, isOn: Binding(
+                    get: { group.simplifyDebts },
+                    set: { on in
+                        store.updateGroup(group.id) { $0.simplifyDebts = on }
+                        store.showToast("Simplify debts \(on ? "on" : "off")")
+                    }))
+                RowDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default split").font(Almanac.font(15, .medium)).foregroundStyle(Theme.ink)
+                        Text("How new expenses are split, unless you change it").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    }
+                    SegmentedPills(options: SplitDefault.allCases.map { ($0, $0.rawValue) },
+                                   selection: Binding(get: { group.defaultSplit },
+                                                      set: { value in store.updateGroup(group.id) { $0.defaultSplit = value } }),
+                                   height: 32, fontSize: 12)
+                }
+                .padding(.vertical, 14)
+                RowDivider()
+                ToggleRow(label: "Count in my spending",
+                          subtitle: "Your share shows in Home totals and budgets. Turn off for costs that get paid back to you.",
+                          isOn: Binding(
+                            get: { group.countInSpending },
+                            set: { on in
+                                store.updateGroup(group.id) { $0.countInSpending = on }
+                                store.showToast(on ? "Counted in your spending" : "Left out of your spending")
+                            }))
+                RowDivider()
+                ToggleRow(label: "Group kitty",
+                          subtitle: "A shared pot people put money into and pay from",
+                          isOn: Binding(get: { group.hasKitty }, set: { on in store.setKitty(on, for: group.id) }))
+                RowDivider()
+                ToggleRow(label: "Notifications",
+                          subtitle: store.settings.notifyGroups ? "Expenses and settle-ups in this group, from everyone else"
+                                                                : "Group notifications are off for every group in Settings",
+                          isOn: Binding(get: { !store.isMuted(group.id) }, set: { on in store.setMuted(group.id, !on) }))
+            }
+
+            FormCard(title: "Trip") {
+                ToggleRow(label: "Trip mode", subtitle: "Trip pace, budget and a shareable trip wrap in Insights", isOn: Binding(
+                    get: { group.tripMode },
+                    set: { on in
+                        store.updateGroup(group.id) { $0.tripMode = on }
+                        store.showToast("Trip mode \(on ? "on" : "off")")
+                    }))
+                if group.tripMode {
+                    RowDivider()
+                    InputRow(label: "Trip budget (₹)", text: $budgetText, placeholder: "Optional, e.g. 40000", keyboard: .numberPad)
+                    RowDivider()
+                    presenceList
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 14)
-        }
-        .onAppear {
-            guard !loaded else { return }
-            name = group.name
-            meta = group.meta
-            budgetText = group.budget.map(String.init) ?? ""
-            loaded = true
-        }
-        .onChange(of: name) { _, value in
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
-            guard loaded, !trimmed.isEmpty, trimmed != group.name else { return }
-            store.updateGroup(group.id) { $0.name = trimmed }
-        }
-        .onChange(of: meta) { _, value in
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
-            guard loaded, trimmed != group.meta else { return }
-            store.updateGroup(group.id) { $0.meta = trimmed }
+            .drawer(item: $presenceEdit) { edit in
+                DatePickerSheet(date: presenceBinding(edit), range: presenceRange)
+            }
+            .animation(.snappy, value: group.tripMode)
+            .onChange(of: budgetText) { _, value in
+                guard loaded else { return }
+                let amount = rupees(value)
+                store.updateGroup(group.id) { $0.budget = amount > 0 ? amount : nil }
+            }
         }
 
-        FormCard(title: "Splitting") {
-            ToggleRow(label: "Simplify debts", subtitle: simplifySubtitle, isOn: Binding(
-                get: { group.simplifyDebts },
-                set: { on in
-                    store.updateGroup(group.id) { $0.simplifyDebts = on }
-                    store.showToast("Simplify debts \(on ? "on" : "off")")
-                }))
-            RowDivider()
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Default split").font(Almanac.font(15, .medium)).foregroundStyle(Theme.ink)
-                    Text("How new expenses are split, unless you change it").font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+        if page == .members {
+            FormCard(title: "Members · \(group.members.count)") {
+                ForEach(group.members, id: \.self) { member in
+                    memberRow(member, net: nets[member] ?? 0)
+                    RowDivider()
                 }
-                SegmentedPills(options: SplitDefault.allCases.map { ($0, $0.rawValue) },
-                               selection: Binding(get: { group.defaultSplit },
-                                                  set: { value in store.updateGroup(group.id) { $0.defaultSplit = value } }),
-                               height: 32, fontSize: 12)
-            }
-            .padding(.vertical, 14)
-            RowDivider()
-            ToggleRow(label: "Count in my spending",
-                      subtitle: "Your share shows in Home totals and budgets. Turn off for costs that get paid back to you.",
-                      isOn: Binding(
-                        get: { group.countInSpending },
-                        set: { on in
-                            store.updateGroup(group.id) { $0.countInSpending = on }
-                            store.showToast(on ? "Counted in your spending" : "Left out of your spending")
-                        }))
-            RowDivider()
-            ToggleRow(label: "Group kitty",
-                      subtitle: "A shared pot people put money into and pay from",
-                      isOn: Binding(get: { group.hasKitty }, set: { on in store.setKitty(on, for: group.id) }))
-        }
-
-        FormCard(title: "Trip") {
-            ToggleRow(label: "Trip mode", subtitle: "Trip pace, budget and a shareable trip wrap in Insights", isOn: Binding(
-                get: { group.tripMode },
-                set: { on in
-                    store.updateGroup(group.id) { $0.tripMode = on }
-                    store.showToast("Trip mode \(on ? "on" : "off")")
-                }))
-            if group.tripMode {
-                RowDivider()
-                InputRow(label: "Trip budget (₹)", text: $budgetText, placeholder: "Optional, e.g. 40000", keyboard: .numberPad)
-                RowDivider()
-                presenceList
-            }
-        }
-        .sheet(item: $presenceEdit) { edit in
-            DatePickerSheet(date: presenceBinding(edit), range: presenceRange)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-        }
-        .animation(.snappy, value: group.tripMode)
-        .onChange(of: budgetText) { _, value in
-            guard loaded else { return }
-            let amount = rupees(value)
-            store.updateGroup(group.id) { $0.budget = amount > 0 ? amount : nil }
-        }
-
-        FormCard(title: "Members · \(group.members.count)") {
-            ForEach(group.members, id: \.self) { member in
-                memberRow(member, net: nets[member] ?? 0)
-                RowDivider()
-            }
-            let addable = store.contacts.filter { !group.members.contains($0.id) }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Add people").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                if addable.isEmpty {
-                    Text("All your contacts are in this group.").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                } else {
-                    FlowLayout {
-                        ForEach(addable) { person in
-                            Button {
-                                store.addMember(person.id, to: group.id)
-                            } label: {
-                                Text("+ \(person.name)")
-                                    .font(Almanac.font(13, .semibold))
-                                    .foregroundStyle(Theme.ink)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 34)
-                                    .background(Capsule().strokeBorder(Theme.tabIdle, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
+                let addable = store.contacts.filter { !group.members.contains($0.id) }
+                VStack(alignment: .leading, spacing: 10) {
+                    // Anyone can be added by name: they're a full member at once and join later from their own link.
+                    Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
+                        store.addByName(name, as: existing, to: group.id)
+                    }
+                    Text("They don\u{2019}t need the app. They\u{2019}re in every split from now on, and their share becomes theirs if they join from the link you send them.")
+                        .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !addable.isEmpty {
+                        Text("Or add people you know").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                            .padding(.top, 4)
+                    }
+                    if addable.isEmpty {
+                        EmptyView()
+                    } else {
+                        FlowLayout {
+                            ForEach(addable) { person in
+                                Button {
+                                    store.addMember(person.id, to: group.id)
+                                } label: {
+                                    Text("+ \(person.name)")
+                                        .font(Almanac.font(13, .semibold))
+                                        .foregroundStyle(Theme.ink)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 34)
+                                        .background(Capsule().strokeBorder(Theme.tabIdle, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 14)
+            .alert("UPI ID for \(upiFor.map { store.name($0) } ?? "them")", isPresented: Binding(get: { upiFor != nil }, set: { if !$0 { upiFor = nil } })) {
+                TextField("name@bank", text: $upiText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Save") {
+                    if let person = upiFor { store.setUPI(upiText, for: person) }
+                    upiFor = nil
+                }
+                Button("Cancel", role: .cancel) { upiFor = nil }
+            } message: {
+                Text("So you can pay them from your UPI app. Leave it empty to remove it.")
+            }
+
+            // People typed in for a single expense: as members they're offered every time and have one balance.
+            let oneOffs = store.guestsToMerge(group.id)
+            if !oneOffs.isEmpty {
+                FormCard(title: "Added for one expense") {
+                    ForEach(Array(oneOffs.enumerated()), id: \.offset) { index, guest in
+                        if index > 0 { RowDivider() }
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(guest.name).font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(guest.ids.count > 1 ? "Typed on \(guest.ids.count) expenses. Make them one member, with one balance."
+                                     : "Not in the group yet. As a member they\u{2019}re offered on every expense.")
+                                    .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            SmallButton(title: guest.ids.count > 1 ? "Merge" : "Add", style: .dark, height: 34) {
+                                store.makeMember(guests: guest.ids, in: group.id)
+                            }
+                        }
+                        .frame(minHeight: 62)
+                    }
+                }
+            }
         }
 
-        FormCard(title: "Invite & share") {
-            if AppConfig.shared.invites {
-                Button { store.sheet = .inviteQR(group.id) } label: {
-                    shareRow("person.badge.plus", "Invite people", "Send a link or show a code to scan. They pick who they are and join")
+        if page == .share {
+            FormCard(title: "Invite & share") {
+                if AppConfig.shared.invites {
+                    Button { store.sheet = .inviteQR(group.id) } label: {
+                        shareRow("person.badge.plus", "Group link", "A link or a code to scan. Anyone who has it can join")
+                    }
+                    .buttonStyle(.plain)
+                    RowDivider()
+                }
+                Button { store.sheet = .balanceCard(group.id) } label: {
+                    shareRow("photo.on.rectangle", "Share a balance card", "Who owes whom as a card, with the text for the group chat")
                 }
                 .buttonStyle(.plain)
                 RowDivider()
-            }
-            Button { store.sheet = .balanceCard(group.id) } label: {
-                shareRow("photo.on.rectangle", "Share a balance card", "Who owes whom as a card, with the text for the group chat")
-            }
-            .buttonStyle(.plain)
-            RowDivider()
-            ShareLink(item: expensesCSV, preview: SharePreview("\(group.name) expenses.csv")) {
-                shareRow("tablecells", "Export expenses", "Every expense as a spreadsheet file (CSV)")
-            }
-            .buttonStyle(.plain)
-        }
-
-        VStack(spacing: 8) {
-            Button {
-                store.ask("Delete \(group.name)?", "Your share of its expenses stays on Home as personal spending. This can't be undone.", action: "Delete group") {
-                    store.deleteGroup(group.id)
+                ShareLink(item: expensesCSV, preview: SharePreview("\(group.name) expenses.csv")) {
+                    shareRow("tablecells", "Export expenses", "Every expense as a spreadsheet file (CSV)")
                 }
-            } label: {
-                Label("Delete group", systemImage: "trash")
-                    .font(Almanac.font(15, .semibold))
-                    .foregroundStyle(Theme.red)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Capsule().fill(Theme.card))
-                    .sticker(Capsule())
+                .buttonStyle(.plain)
+                RowDivider()
+                Button { store.sheet = .groupHistory(group.id) } label: {
+                    shareRow("clock.arrow.circlepath", "History and recently deleted", "Who added, changed or deleted what. Bring back a deleted expense for 30 days")
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            Text("Your share of its expenses stays on Home as personal spending.")
-                .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
-                .multilineTextAlignment(.center)
         }
-        .padding(.top, 12)
     }
 
     // MARK: Pieces
@@ -2074,28 +2009,65 @@ private struct GroupSettingsTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(member == "me" ? "\(store.settings.name) (you)" : store.name(member))
                     .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
-                Text(store.upi(member)).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(memberNote(member)).font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Text(abs(net) < 1 ? "settled" : net > 0 ? "gets \(store.inr(net))" : "owes \(store.inr(-net))")
                 .font(Almanac.font(12, .semibold))
                 .foregroundStyle(abs(net) < 1 ? Theme.subtle : net > 0 ? Theme.green : Theme.red)
             if member != "me" {
-                Button {
-                    remove(member, net: net)
+                // Everything you can do with someone: invite them, give them a UPI ID, undo a wrong join, remove them.
+                Menu {
+                    if !store.hasJoined(member, in: group.id) {
+                        if AppConfig.shared.invites {
+                            // Their link to this group: it joins this group and no other.
+                            Button { store.invite(member, to: group.id) } label: { Label("Send their invite link", systemImage: "link") }
+                        }
+                        // Someone with the app (they joined another group) keeps their own UPI ID.
+                        if !store.hasApp(member) {
+                            Button {
+                                upiText = store.people[member]?.upi ?? ""
+                                upiFor = member
+                            } label: {
+                                Label(store.upi(member).isEmpty ? "Add their UPI ID" : "Change their UPI ID", systemImage: "indianrupeesign.circle")
+                            }
+                        }
+                    } else {
+                        Button {
+                            store.ask("Not \(store.name(member))?",
+                                      "They\u{2019}ll lose access to \(group.name), and this place goes back to not joined, with its expenses and balance as they are. Only the group\u{2019}s owner can do this.",
+                                      action: "Undo their join") {
+                                store.undoJoin(member, in: group.id)
+                            }
+                        } label: {
+                            Label("The wrong person joined", systemImage: "person.fill.xmark")
+                        }
+                    }
+                    Button(role: .destructive) { remove(member, net: net) } label: { Label("Remove from group", systemImage: "minus.circle") }
                 } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 12, weight: .bold))
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(Theme.ink)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 32, height: 32)
                         .background(Circle().fill(Theme.card))
                         .overlay(Circle().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(store.name(member))")
+                .accessibilityLabel("Options for \(store.name(member))")
             }
         }
         .frame(minHeight: 62)
+    }
+
+    /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one.
+    private func memberNote(_ member: String) -> String {
+        let upi = store.upi(member)
+        if member == "me" || store.isKitty(member) || store.hasJoined(member, in: group.id) { return upi }
+        let waiting = store.hasApp(member) ? "Hasn\u{2019}t joined this group yet" : "Not joined yet"
+        return upi.isEmpty ? waiting : "\(waiting) \u{00B7} \(upi)"
     }
 
     /// Only people who are settled can leave, so nobody's money goes missing.
@@ -2150,7 +2122,6 @@ private struct GroupSettingsTab: View {
         return CSVFile(name: "\(fileName.isEmpty ? "group" : fileName)-expenses.csv", text: rows.joined(separator: "\n"))
     }
 
-
 }
 
 // MARK: - Sharing pieces
@@ -2169,7 +2140,8 @@ private struct CSVFile: Transferable {
     }
 }
 
-/// Who owes whom, as a card on the group's pattern. Plain values only so it renders to an image.
+/// Who owes whom, as a card in the app's own dark look: the group's cover with its name on it, and the payments
+/// on a near-black panel. Plain values only so it renders to an image; nothing on it is cut short, a long name wraps.
 struct BalanceShareCard: View {
     struct Line: Hashable {
         let from: String
@@ -2184,52 +2156,80 @@ struct BalanceShareCard: View {
     let upiLine: String?
 
     var body: some View {
-        let inner = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let outer = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("BALANCES").font(Almanac.font(11, .bold)).tracking(1.2).foregroundStyle(Theme.subtle)
-                Text(groupName).font(Almanac.font(24, .bold)).tracking(-0.6)
-                Text("Total spent \(total)").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+        let outer = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let panel = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let soft = Color.white.opacity(0.82)
+        VStack(alignment: .leading, spacing: 16) {
+            // On the cover: what this is, whose, and how much went through it.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Balances").font(Almanac.font(13, .medium)).foregroundStyle(soft)
+                Text(groupName)
+                    .font(Almanac.font(28, .bold)).tracking(-0.6)
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Total spent \(total)").font(Almanac.font(14, .medium)).foregroundStyle(soft)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if lines.isEmpty {
-                Text("Everyone's settled up 🎉").font(Almanac.font(16, .semibold))
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(lines, id: \.self) { line in
-                        HStack(spacing: 8) {
-                            Text(line.from).font(Almanac.font(15, .semibold)).lineLimit(1)
-                            Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold))
-                            Text(line.to).font(Almanac.font(15, .semibold)).lineLimit(1)
-                            Spacer(minLength: 6)
+            .padding(.horizontal, 6)
+            .padding(.top, 22)
+
+            VStack(alignment: .leading, spacing: 0) {
+                if lines.isEmpty {
+                    Text("Everyone\u{2019}s settled up 🎉")
+                        .font(Almanac.font(16, .semibold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 16)
+                } else {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        if index > 0 { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            // Who pays whom, as one line of words that wraps when the names are long.
+                            Text("\(line.from) \(Text("\u{2192}").foregroundStyle(Color.white.opacity(0.5))) \(line.to)")
+                                .font(Almanac.font(15, .semibold))
+                                .foregroundStyle(.white)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
                             Text(line.amount)
-                                .font(Almanac.font(14, .bold)).monospacedDigit()
-                                .padding(.horizontal, 10)
-                                .frame(height: 28)
-                                .background(Capsule().fill(Theme.lime))
-                                .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+                                .font(Almanac.font(16, .bold)).monospacedDigit()
+                                .foregroundStyle(.white)
+                                .fixedSize()
+                                .layoutPriority(1)
                         }
+                        .padding(.vertical, 14)
                     }
                 }
+                if let upiLine {
+                    Text(upiLine)
+                        .font(Almanac.font(12.5, .semibold))
+                        .foregroundStyle(soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+                        .padding(.top, 2)
+                        .padding(.bottom, 14)
+                }
             }
-            if let upiLine {
-                Text(upiLine)
-                    .font(Almanac.font(12, .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.chip))
-            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(panel.fill(Color(hex: 0x141416).opacity(0.94)))
+            .overlay(panel.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+
+            // Where it came from, for whoever gets the picture.
+            Text("Veya Money")
+                .font(Almanac.font(12, .semibold))
+                .foregroundStyle(Color.white.opacity(0.7))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 6)
         }
-        .foregroundStyle(Theme.ink)
-        .padding(16)
-        .background(inner.fill(Theme.card))
-        .sticker(inner)
-        .padding(18)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AlmanacTintFill(group: pattern).clipShape(outer))
-        .sticker(outer)
-        // A card made to be shared as a picture: it keeps the light look in every theme.
-        .environment(\.colorScheme, .light)
+        .overlay(outer.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        // A card made to be shared as a picture: it keeps the app's dark look in every theme.
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -2278,7 +2278,7 @@ extension AppStore {
 /// The app's sheet layout for sharing: header, the thing being shared, then a black
 /// share button, an outlined secondary button and Done.
 struct ShareSheetLayout<Preview: View, Share: View>: View {
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let title: String
     let subtitle: String
     let secondary: (label: String, symbol: String, action: () -> Void)
@@ -2331,12 +2331,14 @@ struct InviteQRSheet: View {
     let groupID: String
     @State private var link: String?
     @State private var failed: String?
+    @State private var askReset = false
 
     var body: some View {
         let name = store.groups[groupID]?.name ?? "the group"
         let outer = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        let ends: Date? = link == nil ? nil : SyncEngine.shared.inviteExpiry(group: groupID)
         ShareSheetLayout(title: "Join \(name)",
-                         subtitle: "Anyone can scan this or open the link to join, then pick who they are",
+                         subtitle: "Anyone with this link or code can join and see this group\u{2019}s expenses. Share it only with people who belong here.",
                          secondary: (label: "Copy link", symbol: "doc.on.doc", action: {
                              guard let link else { return }
                              UIPasteboard.general.string = link
@@ -2358,11 +2360,17 @@ struct InviteQRSheet: View {
                         .font(Almanac.font(12, .semibold))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(2)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 28)
-                        .background(Capsule().fill(Theme.card))
-                        .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+                    if let ends {
+                        Text("Works until \(ends.formatted(.dateTime.day().month(.abbreviated)))")
+                            .font(Almanac.font(12, .semibold))
+                            .foregroundStyle(Theme.ink.opacity(0.75))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Sent to the wrong place? A new link, and the old one stops working at once.
+                    SmallButton(title: "Reset link", style: .outline, height: 34) { askReset = true }
                 } else if let failed {
                     VStack(spacing: 10) {
                         Text(failed)
@@ -2392,11 +2400,28 @@ struct InviteQRSheet: View {
             }
         }
         .task { await makeLink() }
+        .confirmationDialog("Reset the group link?", isPresented: $askReset, titleVisibility: .visible) {
+            Button("Reset link", role: .destructive) { Task { await resetLink() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The link and code you\u{2019}ve shared stop working at once. People who\u{2019}ve already joined stay, and links made for one person aren\u{2019}t affected.")
+        }
     }
 
     private func makeLink() async {
         failed = nil
         do { link = try await SyncEngine.shared.inviteLink(group: groupID) } catch {
+            failed = SyncEngine.describe(error)
+        }
+    }
+
+    private func resetLink() async {
+        failed = nil
+        link = nil
+        do {
+            link = try await SyncEngine.shared.resetInviteLink(group: groupID)
+            store.showToast("New link made. The old one no longer works.")
+        } catch {
             failed = SyncEngine.describe(error)
         }
     }
@@ -2431,7 +2456,8 @@ struct BalanceCardSheet: View {
             }
         }
         .task {
-            let renderer = ImageRenderer(content: card.frame(width: 360).padding(12).background(Theme.bg))
+            // On black, so the picture is the card and nothing else.
+            let renderer = ImageRenderer(content: card.frame(width: 360).padding(12).background(Color.black))
             renderer.scale = 3
             image = renderer.uiImage
         }
@@ -2621,13 +2647,6 @@ struct AcrossGroupsView: View {
         let amount: Int
     }
 
-    private struct Slice: Identifiable {
-        let label: String
-        let amount: Int
-        let color: Color
-        var id: String { label }
-    }
-
     @ViewBuilder
     private func insightsTab(_ people: [PersonBalance]) -> some View {
         let owedToMe = people.filter { $0.net > 0 }.reduce(0) { $0 + $1.net }
@@ -2647,17 +2666,10 @@ struct AcrossGroupsView: View {
             summaryCard(owed: owedToMe, owe: iOwe, owedCount: people.filter { $0.net > 0 }.count,
                         oweCount: people.filter { $0.net < 0 }.count, open: groupNets.count)
 
+            // By person, by group, and what's been open longest: who to chase, and where.
             personChart(people)
             groupChart(groupNets)
-
-            HStack(alignment: .top, spacing: 12) {
-                donutCard("Who owes you", slices(people.filter { $0.net > 0 }))
-                settledCard()
-            }
-            .fixedSize(horizontal: false, vertical: true)
-
             oldestCard()
-            monthCard()
         }
     }
 
@@ -2766,39 +2778,6 @@ struct AcrossGroupsView: View {
         }
     }
 
-    private func slices(_ people: [PersonBalance]) -> [Slice] {
-        people.sorted { $0.net > $1.net }.enumerated().map { index, balance in
-            Slice(label: store.name(balance.person), amount: abs(balance.net), color: Color(hex: Almanac.tints[(index + 1) % Almanac.tints.count].color))
-        }
-    }
-
-    /// Half-width: Construct Design's donut, spun by its ring.
-    private func donutCard(_ title: String, _ slices: [Slice]) -> some View {
-        FormCard(title: title) {
-            if slices.isEmpty {
-                Text("Nobody right now").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.vertical, 30)
-            } else {
-                DialDonut(title: title,
-                          slices: slices.map { DialDonut.Slice(label: $0.label, value: $0.amount, color: $0.color) },
-                          money: { store.inr($0) })
-                    .frame(maxHeight: .infinity, alignment: .center)
-                    .padding(.vertical, 14)
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-    }
-
-    /// How much of what's moved between you and others is already settled, across all groups.
-    private func settledCard() -> some View {
-        let settled = store.settlements.filter { ($0.from == "me" || $0.to == "me") && $0.kind == .settle }.reduce(0) { $0 + $1.amount }
-        let open = store.groupOrder.reduce(0) { sum, id in sum + store.myDebts(id).reduce(0) { $0 + $1.amount } }
-        let parts = [Slice(label: "Settled", amount: settled, color: Self.owedTone),
-                     Slice(label: "Still open", amount: open, color: Self.oweTone)].filter { $0.amount > 0 }
-        return donutCard("Settled so far", parts.isEmpty ? [Slice(label: "Settled", amount: 1, color: Self.owedTone)] : parts)
-    }
-
     /// The longest-open balances anywhere, as bars from the day they started to today.
     @ViewBuilder
     private func oldestCard() -> some View {
@@ -2831,29 +2810,6 @@ struct AcrossGroupsView: View {
                     }
                 }
                 .padding(.vertical, 12)
-            }
-        }
-    }
-
-    /// Which groups your spending this month went to, in each group's card colour, against the rest.
-    @ViewBuilder
-    private func monthCard() -> some View {
-        let rows = store.groupOrder.compactMap { id -> (id: String, amount: Int)? in
-            let share = store.monthShare(group: id).group
-            return share > 0 ? (id: id, amount: share) : nil
-        }
-        .sorted { $0.amount > $1.amount }
-        if !rows.isEmpty {
-            let groupsTotal = rows.reduce(0) { $0 + $1.amount }
-            let rest = max(0, store.totalSpend - groupsTotal)
-            FormCard(title: "Groups in your \(store.monthShort) spending") {
-                DialDonut(title: "Groups in your \(store.monthShort) spending",
-                          slices: rows.map { row in
-                              DialDonut.Slice(label: store.groups[row.id]?.name ?? "", value: row.amount,
-                                              color: Color(hex: Almanac.tint(group: store.groups[row.id]?.colorIndex ?? 0).color))
-                          } + (rest > 0 ? [DialDonut.Slice(label: "Just you", value: rest, color: Theme.ink.opacity(0.5))] : []),
-                          money: { store.inr($0) })
-                    .padding(.vertical, 14)
             }
         }
     }

@@ -102,8 +102,8 @@ const Arrow = ({ d = "ne" }: { d?: "ne" | "se" | "e" }) => (
 const ALERTS: Omit<Pay, "id" | "time">[] = [
   { src: "HDFC SMS", amt: 450, who: "Bombay Biryani", cat: "food" },
   { src: "Bill scan", amt: 320, who: "Monsoon Coffee", cat: "drinks" },
-  { src: "HDFC Email", amt: 1499, who: "City Broadband", cat: "bills" },
-  { src: "Screenshot", amt: 600, who: "Swiggy Instamart", cat: "groceries" },
+  { src: "ICICI SMS", amt: 1499, who: "City Broadband", cat: "bills" },
+  { src: "Cash", amt: 60, who: "Vegetables", cat: "groceries" },
 ];
 /** what has logged today after `flip` turns, newest first (the last three) */
 const loggedToday = (flip: number): Pay[] => {
@@ -114,9 +114,9 @@ const loggedToday = (flip: number): Pay[] => {
 /* the four ways a payment comes in */
 const CARDS: [string, string][] = [
   ["Bank SMS", "A Shortcuts automation hands each bank alert to Veya the moment it lands."],
-  ["Alert emails", "Copy a card or bank alert email and paste it in. It is read on the phone."],
+  ["Every app, every card", "GPay, PhonePe or a card tap: your bank sends an SMS for each, so one setup covers them all."],
   ["Bill scans", "Scan a paper bill and the amount and the shop fill themselves in."],
-  ["Screenshots", "Share a UPI receipt and it is read, the amount and the name."],
+  ["Cash", "A few taps on the keypad, with your usual amounts ready."],
 ];
 // how far each card is from the phone along the line, in seconds of the pulse (the line runs 01, 02, 03, 04, phone)
 const REACH = [1.4, 0.97, 0.7, 0.38];
@@ -528,11 +528,11 @@ function WrenStage() {
 /* what people ask before they trust an app with their money, answered from what the app does */
 const FAQS: [string, string][] = [
   ["Does Veya need my bank login?", "No. It never asks for net banking or a bank password. It reads the alerts your bank already sends you for every payment."],
-  ["How can it read bank SMS on an iPhone?", "iOS doesn't let apps read your messages, so you set up a Shortcuts automation once: when a bank SMS arrives, it hands that one message to Veya. Alert emails you can paste in."],
-  ["I pay with GPay, PhonePe and Paytm. Will those show up?", "Yes. Whichever app you pay with, your bank sends an alert for the debit, and that alert is what Veya reads. You can also share a payment screenshot."],
+  ["How can it read bank SMS on an iPhone?", "iOS doesn't let apps read your messages, so you set up a Shortcuts automation once: when a bank SMS arrives, it hands that one message to Veya."],
+  ["I pay with GPay, PhonePe and Paytm. Will those show up?", "Yes. Whichever app you pay with, your bank sends an alert for the debit, and that alert is what Veya reads."],
   ["What about cash?", "Log it in a few taps with the keypad and its quick amounts, or scan the bill."],
   ["Who can see my spending?", "Only you. People in a group see that group's expenses and your share of them, nothing else. Your data is never sold or shared with advertisers, and you can export it or delete your account at any time."],
-  ["What does Wren see when I ask it something?", "Your iPhone answers what it can on its own. For the rest, Wren gets a short summary your phone puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements."],
+  ["What does Wren see when I ask it something?", "Your iPhone answers what it can on its own. For the rest, Wren gets a short summary your phone puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Ask from a card in the app and it gets that card's figures too, like the shops behind a category. Never your messages or statements."],
   ["Can I split with friends who don't have the app?", "Yes. Add them to a group by name and keep track for them. When they get the app, an invite link or QR code lets them join and pick who they are. Settling up opens your UPI app (GPay, PhonePe, Paytm or BHIM); Veya never moves money itself."],
   ["Is it on Android?", "No. Veya Money is an iPhone app, for iOS 18 and later."],
 ];

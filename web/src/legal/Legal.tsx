@@ -10,7 +10,7 @@ export type LegalKey = "privacy" | "terms" | "disclaimer" | "help";
 
 type Doc = { tab: string; title: string; lead: string; sections: [string, ReactNode][] };
 
-const UPDATED = "3 December 2026";
+const UPDATED = "17 December 2026";
 
 const DOCS: Record<LegalKey, Doc> = {
   privacy: {
@@ -19,13 +19,15 @@ const DOCS: Record<LegalKey, Doc> = {
     lead: "What Veya Money collects, where it lives, and what you control.",
     sections: [
       ["What we collect", "Your name, whether you sign in with Apple or Google (and the email address they share, if any), your UPI ID if you add it, the payments you log, your plans and goals, and the groups you share."],
-      ["Your bank messages", "Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, a screenshot you share or an alert you paste. They are read on your iPhone, and the message text stays there. Only the payment it describes is kept (the amount, the name, the category and the day), with a fingerprint of the message so the same alert isn't logged twice."],
+      ["Your bank messages", "Your SMS never leave your iPhone, unless you choose to send us one (below). Auto-logging reads only the alerts you point at it: a bank SMS your Shortcuts automation hands over, or an alert or photo you add yourself. They are read on your iPhone, and the message text stays there. What is saved to your account is the payment it describes: the amount, the other side's name or UPI ID, the last digits of your account or card, the bank's reference number, the category and the day, with a fingerprint of the message so the same alert isn't logged twice. How the app reads them can be updated from our server; that only changes the words it looks for and sends nothing about your messages."],
+      ["Sending us an SMS", "If a bank SMS was read wrong or not at all, you can send us that one message, from the payment or from Add. Before it goes, the app shows you exactly what will be sent: the text with every digit replaced with X, so amounts, account numbers, dates, references and phone numbers don't go; names and words go as shown. With it go the bank, what you said was wrong, and the app's version. It is only ever the one message you tapped, never sent automatically. It isn't kept with your account, and we delete it after 90 days."],
       ["No bank login", "Veya Money never asks for your net banking password, card details or UPI PIN, and it never moves money. Settling up opens your own UPI app."],
       ["Where it's kept", "What you log is saved to your account on Veya Money's servers, so it is there when you sign in on another iPhone. Receipt photos you add are kept with it."],
-      ["Wren", "Questions your iPhone can answer, it answers on its own. For the rest, it sends the question with a short summary it puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. Never your messages or statements. Those answers are written by Claude, an AI model made by Anthropic, through our server."],
+      ["Wren", "Questions your iPhone can answer, it answers on its own. For the rest, it sends the question with a short summary it puts together: this month's spending by category, your budgets, plan and goals, bills and EMIs due, and group balances. If you tap Ask Wren on a card, it also sends that card's figures, such as the shops and amounts behind it, or who owes whom in that group. Never your messages or statements. Those answers are written by Claude, an AI model made by Anthropic, through our server."],
+      ["The weekly magazine", "The Money Edit is the same for everyone and is written with AI from public sources, each one named. Which stories are for you is worked out on your iPhone and never sent to us."],
       ["Who can see it", "People in a group see the expenses in that group and your share of them. Nobody sees your personal payments."],
       ["Crash reports", "When the app crashes or a sync fails, Veya Money sends a report to Sentry, the service we use to find and fix bugs. It says what went wrong and where, with the app and iOS version, your iPhone model and your account's id number. Never your payments, amounts, names, messages or contacts."],
-      ["Is auto-logging working", "So we notice when an iOS update stops auto-logging, the app sends our server your iPhone's iOS version with its requests, and counts how often it's opened. Each time Shortcuts hands it an alert (a bank SMS, an alert email or a shared screenshot), it also says which of those it was and how many have come since it last said. Never the alert itself. We keep only running totals for each iOS version, not linked to your account."],
+      ["Is auto-logging working", "So we notice when an iOS update stops auto-logging, the app sends our server your iPhone's iOS version with its requests, and counts how often it's opened. Each time Shortcuts hands it a bank SMS it can read, it also says how many have come since it last said. When it gets one from a bank it can't read, it counts it with the bank's name and the reason (for example, no amount found), so we notice when a bank changes how it words its SMS. Never the message itself, an amount or a name. We keep only running totals for each iOS version and each bank, not linked to your account."],
       ["Never sold", "We never sell your data, and we never share it with advertisers."],
       ["Your choices", "Turn any auto-logging source off, lock the app with Face ID, hide amounts, download any month as a CSV statement, or delete your account. Deleting it removes your personal data, sessions, devices and receipt photos. In groups your name, phone and UPI ID are wiped; the amounts stay, so everyone else's balances still add up."],
     ],
@@ -50,7 +52,7 @@ const DOCS: Record<LegalKey, Doc> = {
     title: "Not financial advice",
     lead: "What Veya Money's plans, numbers and Wren are, and what they aren't.",
     sections: [
-      ["General information", "Money plans, budgets, insights, the investment split and Wren's answers are general information to help you see your own money. They are not financial, investment, tax or legal advice."],
+      ["General information", "Money plans, budgets, insights, the investment split, The Money Edit and Wren's answers are general information to help you see your own money. They are not financial, investment, tax or legal advice."],
       ["The investment split", "The Invest guide is worked out from your plan and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions."],
       ["Your numbers", "Figures come from the alerts you send and what you enter, and can be incomplete or misread. Check them against your bank before you act on them."],
       ["Your decisions", "What you do with your money is your decision. Veya Money is not a bank, an adviser or a party to any payment."],
@@ -62,7 +64,7 @@ const DOCS: Record<LegalKey, Doc> = {
     lead: "Getting set up, fixing a payment, and your data.",
     sections: [
       ["Bank SMS", "In the app, tap Live at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself."],
-      ["Screenshots and alert emails", "Share a UPI payment screenshot to Veya Money from the share sheet. Forwarding alert emails is coming soon; for now, copy an alert email and paste it in To review."],
+      ["Which payments come through", "Every payment your bank sends an SMS for, whichever app or card you used. Cash and anything else: add it with the keypad, scan the bill, or pick a photo of it."],
       ["A payment looks wrong", "Open it to change the name, the amount or the category. Anything Veya Money wasn't sure about waits in To review, and Rules can sort payments like it for you next time."],
       ["Log faster", "Say “Log an expense in Veya Money” to Siri, or add a widget to your home or lock screen to log in one tap."],
       ["Privacy settings", "In Settings, Privacy: lock the app with Face ID, hide amounts (they show as ₹ ••••), or clear Wren's chat."],

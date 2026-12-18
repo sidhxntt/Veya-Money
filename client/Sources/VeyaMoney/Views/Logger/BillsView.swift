@@ -14,11 +14,12 @@ struct BillsView: View {
     }
 
     private var dueThisWeek: [Bill] {
-        store.bills.filter { !$0.paid && $0.due >= store.today && $0.due <= store.today + 6 }
+        store.billsOwed.filter { $0.due >= store.today && $0.due <= store.today + 6 }
     }
 
+    /// Overdue first, then what's due this month, then quarterly, yearly and one-off bills due in a later month.
     private var billList: [Bill] {
-        store.bills.filter { !$0.paid && (day == nil || $0.due == day) }.sorted { $0.due < $1.due }
+        day.map { day in store.billsOwed.filter { $0.due == day && !store.isOverdue($0) } } ?? (store.billsOwed + store.billsLater)
     }
 
     private var emiList: [EMI] {
@@ -41,10 +42,8 @@ struct BillsView: View {
             .animation(.snappy, value: day)
         }
         .tillScreen("Bills")
-        .sheet(isPresented: $showCalendar) {
+        .drawer(isPresented: $showCalendar) {
             BillsCalendarSheet(filterDay: $day)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
         }
         .toolbar { AddBillToolbarItem() }
     }
@@ -57,15 +56,19 @@ struct BillsView: View {
 
     @ViewBuilder
     private var sections: some View {
-                if day == nil { RepeatSuggestionsCard() }
+                if day == nil {
+                    if let topic = wrenTopic { AskWrenCard(topic: topic) }
+                    RepeatSuggestionsCard()
+                }
                 FormCard(title: day.map { "Due \(store.weekday($0)), \($0) \(store.monthShort)" } ?? "Bills") {
                     let list = billList
                     if list.isEmpty { emptyText(day == nil ? "No upcoming bills." : "No bills that day.") }
                     ForEach(list) { bill in
+                        let line = store.billLine(bill)
                         PlanRow(initial: String(bill.name.prefix(1)), swatch: bill.category.swatch, title: bill.name,
-                                subtitle: "\(store.weekday(bill.due)), \(bill.due) \(store.monthShort) · \(bill.source)"
+                                subtitle: "\(line.text) · \(bill.source)"
                                     + (store.planner.investmentBills.contains(bill.id) ? " · counts as saving" : ""),
-                                subtitleColor: bill.due <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
+                                subtitleColor: line.overdue ? Till.bad : store.isOwed(bill) && bill.due <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
                                 amount: store.inr(bill.amount), button: ("Mark paid", .dark),
                                 open: { store.push(.bill(bill.id)) },
                                 act: { withAnimation(.snappy) { store.markBillPaid(bill.id) } })
@@ -79,10 +82,9 @@ struct BillsView: View {
                         if emis.isEmpty { emptyText("No EMIs. Tap + to add a loan you're paying off.") }
                         ForEach(emis) { emi in
                             PlanRow(initial: String(emi.name.prefix(1)), swatch: Category.bills.swatch, title: "\(emi.name) EMI",
-                                    subtitle: emi.paidThisMonth
-                                        ? "Paid this month · \(emi.monthsLeft) left"
-                                        : "\(store.weekday(emi.day)), \(emi.day) \(store.monthShort) · \(emi.monthsLeft) left · about \(store.inr(emi.leftToPay)) to go",
-                                    subtitleColor: emi.paidThisMonth ? Till.good : emi.day <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
+                                    subtitle: store.emiLine(emi),
+                                    subtitleColor: emi.paidThisMonth ? Till.good : emi.isOverdue(today: store.today) ? Till.bad
+                                        : emi.isOwed && emi.day <= store.today + 2 ? Color(hex: 0xFFB547) : Till.ink2,
                                     amount: store.inr(emi.amount),
                                     button: emi.paidThisMonth ? ("Paid", SmallButtonStyle.done) : ("Mark paid", SmallButtonStyle.dark),
                                     open: { store.sheet = .emi(emi.id) },
@@ -95,16 +97,26 @@ struct BillsView: View {
                 if day == nil {
                     FormCard(title: "Subscriptions") {
                         if store.subscriptions.isEmpty { emptyText("No subscriptions added yet.") }
+                        let missed = Set(store.missedRenewals.map(\.id))
                         ForEach(store.subscriptions) { sub in
                             let group = sub.groupID.flatMap { store.groups[$0] }
+                            let via = sub.billedVia.map { $0 == "apple" ? " · through Apple" : " · through Google" } ?? ""
+                            let subtitle = missed.contains(sub.id) ? "No payment since it was due on the \(sub.renews). Cancelled?"
+                                : group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? store.subscriptionLine(sub) + via
                             PlanRow(initial: String(sub.name.prefix(1)), swatch: Theme.subSwatch, title: sub.name,
-                                    subtitle: group.map { "Split with \($0.name) · you pay \(store.inr(store.subscriptionShare(sub)))" } ?? "Monthly · renews \(sub.renews)",
-                                    subtitleColor: group == nil ? Till.ink2 : Till.good,
+                                    subtitle: subtitle,
+                                    subtitleColor: missed.contains(sub.id) ? Till.bad : group == nil ? Till.ink2 : Till.good,
                                     amount: store.inr(sub.amount),
                                     button: group == nil ? ("Split?", SmallButtonStyle.dark) : ("Unsplit", SmallButtonStyle.done),
                                     open: nil, act: {
                                         if group == nil { store.sheet = .splitSubscription(sub.id) } else { store.setSubscriptionGroup(sub.id, groupID: nil) }
                                     })
+                            .contextMenu {
+                                // The bank names the store, not the app: these are matched by amount.
+                                Button("Billed through Apple") { store.setSubscriptionBilledVia(sub.id, "apple") }
+                                Button("Billed through Google Play") { store.setSubscriptionBilledVia(sub.id, "google") }
+                                if sub.billedVia != nil { Button("Billed directly") { store.setSubscriptionBilledVia(sub.id, nil) } }
+                            }
                             if sub.id != store.subscriptions.last?.id { RowDivider() }
                         }
                     }
@@ -150,6 +162,29 @@ struct BillsView: View {
                         }
                     }
                 }
+    }
+
+    // MARK: Wren
+
+    /// What every bill, EMI and subscription comes to a month, and how much of your income that takes.
+    private var wrenTopic: WrenTopic? {
+        let bills = store.bills.reduce(0) { $0 + $1.amount }
+        let emis = store.planner.emis.reduce(0) { $0 + $1.amount }
+        let subs = store.subscriptions.reduce(0) { $0 + store.subscriptionShare($1) }
+        let total = bills + emis + subs
+        guard total > 0 else { return nil }
+        let income = store.monthlyIncome
+        let take = income > 0 ? "All of this takes \(total * 100 / income)% of what you earn in a month."
+            : "All of this comes to \(store.inr(total)) a month."
+        var dues: [String] = []
+        for bill in store.bills { dues.append("\(bill.name) \(store.inrShown(bill.amount)) due \(bill.due)\(bill.paid ? " (paid)" : "")") }
+        for emi in store.planner.emis {
+            dues.append("\(emi.name) EMI \(store.inrShown(emi.amount)) on \(emi.day), \(emi.monthsLeft) months left\(emi.paidThisMonth ? " (paid)" : "")")
+        }
+        for sub in store.subscriptions { dues.append("\(sub.name) subscription, your part \(store.inrShown(store.subscriptionShare(sub)))") }
+        let month = "bills \(store.inrShown(bills)), EMIs \(store.inrShown(emis)), subscriptions \(store.inrShown(subs))"
+        return WrenTopic(title: "your bills", take: take, question: "Which of my bills should I deal with first?",
+                         facts: "Today is \(store.today) \(store.monthShort). A month: \(month). Income \(store.inrShown(income)).\n\(dues.prefix(25).joined(separator: ", "))")
     }
 
     // MARK: Header

@@ -24,6 +24,9 @@ final class AppStore {
 
     var people: [String: Person] = [:]
     var groups: [String: FinGroup] = [:]
+    /// Group → the people in it whose place nobody has joined as, though they have the app (they joined another
+    /// group). Joining is per group: each place is joined from that group's own link. From the server, on load.
+    var notJoinedIn: [String: Set<String>] = [:]
     var groupOrder: [String] = []
     var groupExpenses: [GroupExpense] = []
     var settlements: [Settlement] = []
@@ -50,6 +53,14 @@ final class AppStore {
     var reminded: Set<String> = []
     /// "Looks recurring" suggestions you said no to, by merchant.
     var dismissedRecurring: Set<String> = []
+    /// Wallets, FASTags and prepaid cards whose top-ups count as spending (their own payments then don't), by
+    /// `ParsedAlert.wallet` name. The rest: a top-up moves your money, and what's paid from it is the spending.
+    var walletsSpentOnTopUp: Set<String> = []
+    /// Account digits you said aren't yours when asked ("Is ••5555 yours?"), so it isn't asked again.
+    var notOwnDigits: Set<String> = []
+    /// Names and UPI IDs that are someone from your groups paying from another account (a parent's, a spouse's, a
+    /// new UPI ID), learnt when you said so in review (`assignPerson`): `Ledger.aliasKey` → person id.
+    var personAliases: [String: String] = [:]
     /// Hashes of alerts whose rows you deleted, and when, so the same alert pasted or sent again doesn't bring
     /// them back. Kept on this iPhone and synced with your settings, so another iPhone doesn't log it again.
     var deletedAlerts = AppStore.savedDeletedAlerts()
@@ -92,6 +103,7 @@ final class AppStore {
     func clearAll() {
         people = [:]
         groups = [:]
+        notJoinedIn = [:]
         groupOrder = []
         groupExpenses = []
         settlements = []
@@ -111,6 +123,9 @@ final class AppStore {
         memberSince = nil
         reminded = []
         dismissedRecurring = []
+        walletsSpentOnTopUp = []
+        notOwnDigits = []
+        personAliases = [:]
         // They sync with the account now: the next one to sign in brings its own.
         keepDeletedAlerts([:])
         planner = PlannerState()
@@ -293,6 +308,7 @@ final class AppStore {
         clearAll()
         goTab(.logger)
         AppLock.shared.follow(false)
+        AlertPrints.clear()
         UserDefaults.standard.set(false, forKey: onboardingDoneKey)
     }
 
@@ -307,15 +323,25 @@ final class AppStore {
 
     /// Deletes the account on the server (everything logged, planned and shared), then logs out.
     func deleteAccount() {
-        Task { @MainActor in
-            do {
-                try await APIClient.shared.send("DELETE", "/v1/me")
-                showToast("Account and data deleted")
-                logOut()
-            } catch {
-                showToast(SyncEngine.describe(error))
-            }
+        Task { @MainActor in _ = await deleteAccountNow() }
+    }
+
+    /// The same, for a button that waits on it: true once it's gone (and logging out has started), false if the
+    /// server said no (a toast says why).
+    func deleteAccountNow() async -> Bool {
+        do {
+            try await APIClient.shared.send("DELETE", "/v1/me")
+        } catch {
+            showToast(SyncEngine.describe(error))
+            return false
         }
+        // Long enough to read "Account deleted" on the button, then out.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            showToast("Account and data deleted")
+            logOut()
+        }
+        return true
     }
 
     /// Prepare the slide direction, then switch tabs with a push.
@@ -336,6 +362,12 @@ final class AppStore {
     var contacts: [Person] {
         people.values.filter { $0.id != "me" && !$0.isGuest }.sorted { $0.name < $1.name }
     }
+
+    /// The people with Veya Money you've been in a group with: who a new group suggests.
+    var knownPeople: [Person] { contacts.filter { $0.accountID != nil } }
+
+    /// Your groups this person is in now, in the order of the Groups tab.
+    func sharedGroups(with person: String) -> [FinGroup] { orderedGroups.filter { $0.members.contains(person) } }
 
     // MARK: - Money model
 
@@ -541,6 +573,15 @@ final class AppStore {
                 out.append(SpendEntry(txn: t, category: t.category, amount: -t.total))
             }
         }
+        // I22: cash from an ATM counts as spent when it's taken out, under Other. What you then log as spent in cash
+        // is that money getting its category: it comes off the withdrawals (oldest first) instead of counting again.
+        var labelled = txns.filter { $0.monthsAgo == monthsAgo && $0.source == "Cash" && isCounted($0) }.reduce(0) { $0 + $1.share }
+        for t in txns.filter({ $0.monthsAgo == monthsAgo && $0.kind == .atm && $0.status == .logged && accountCounts($0) })
+            .sorted(by: { $0.sortKey < $1.sortKey }) {
+            let taken = min(labelled, t.total)
+            labelled -= taken
+            if t.total > taken { out.append(SpendEntry(txn: t, category: .other, amount: t.total - taken)) }
+        }
         return out
     }
 
@@ -568,12 +609,12 @@ final class AppStore {
     var totalSpend: Int { categorySpend.values.reduce(0, +) }
 
     var reviewTxns: [Txn] {
-        txns.filter { $0.status == .review }.sorted { $0.sortKey > $1.sortKey }
+        txns.filter { $0.waitingForReview && !$0.heldQuietly() }.sorted { $0.sortKey > $1.sortKey }
     }
 
     /// This month's payments still waiting in To review: not in the month's total until you decide.
     var reviewSpend: (count: Int, amount: Int) {
-        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) }
+        let waiting = txns.filter { $0.status == .review && $0.kind == .expense && $0.monthsAgo == 0 && accountCounts($0) && !$0.heldQuietly() }
         return (waiting.count, waiting.reduce(0) { $0 + $1.total })
     }
 
@@ -644,10 +685,27 @@ final class AppStore {
         confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: action)
     }
 
+    /// The same with a second answer, for a question that isn't yes or no.
+    func ask(_ title: String, _ message: String, action label: String, _ action: @escaping @MainActor () -> Void,
+             or otherLabel: String, _ other: @escaping @MainActor () -> Void) {
+        sheet = nil
+        confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: action, otherLabel: otherLabel, other: other)
+    }
+
+    /// Something to read, with one button that closes it.
+    func tell(_ title: String, _ message: String, button label: String = "Got it") {
+        sheet = nil
+        confirm = ConfirmRequest(title: title, message: message, actionLabel: label, action: {}, readOnly: true)
+    }
+
     /// A toast at the top of the screen (see `Toasts`). Its colour comes from the words unless given.
     func showToast(_ message: String, tone: Toast.Tone? = nil) {
+        guard !Self.holdingToasts else { return }
         Toasts.shared.say(message, tone: tone)
     }
+
+    /// While several pasted alerts are logged together, each one's own toast and notification wait for one summary.
+    static var holdingToasts = false
 
     // MARK: - IDs
 
@@ -674,12 +732,14 @@ final class AppStore {
 
     func setCategory(_ id: String, _ category: Category) {
         let before = txn(id)
-        updateTxn(id) { $0.category = category }
-        if let expenseID = txn(id)?.groupExpenseID, let i = groupExpenses.firstIndex(where: { $0.id == expenseID }) {
-            groupExpenses[i].category = category
+        watchingBudgets {
+            updateTxn(id) { $0.category = category }
+            if let expenseID = txn(id)?.groupExpenseID, let i = groupExpenses.firstIndex(where: { $0.id == expenseID }) {
+                groupExpenses[i].category = category
+            }
         }
         // Picked in To review for a caught payment: the next one from there gets it on its own.
-        if let before, before.status == .review, before.kind == .expense, before.fromAlert, before.category != category {
+        if let before, before.waitingForReview, before.kind == .expense, before.fromAlert, before.category != category {
             rememberCategory(category, for: before)
         }
     }
@@ -687,43 +747,72 @@ final class AppStore {
     /// Saves a category picked for a caught payment as a rule for that merchant (or updates the rule that
     /// names it). A payment the bank called just "Payment" is remembered by its UPI ID or account.
     func rememberCategory(_ category: Category, for t: Txn) {
-        let counterparty = t.rawText.flatMap { AlertParser.parse($0)?.counterparty } ?? ""
-        let match = Ledger.isGeneric(t.title) ? counterparty : t.title
+        let key = payeeKey(of: t)
+        // A payee you named keeps the category on its name.
+        if let key, let index = rules.firstIndex(where: { key.fits($0) }) {
+            rules[index].category = category
+            showToast("\(rules[index].name ?? t.title) will be \(category.label) from now on")
+            return
+        }
+        // What the SMS said about the other side is kept on the row (P2); the SMS itself may be gone.
+        let counterparty = t.counterparty ?? t.rawText.flatMap { AlertParser.parse($0)?.counterparty } ?? ""
+        // A UPI ID that names no one is remembered by the ID, not the "UPI ••3210" it's shown as.
+        let opaque: Bool
+        if case .upi? = key { opaque = true } else { opaque = false }
+        let match = Ledger.isGeneric(t.title) || opaque ? counterparty : t.title
         guard MerchantNames.key(match).count >= 3 else { return }
-        if let index = rules.firstIndex(where: { MerchantNames.key($0.match) == MerchantNames.key(match) }) {
+        // Paid to a UPI ID: the rule is that payee's, not everyone with the same name (H9).
+        let upi = Self.upiKey(counterparty)
+        if let index = rules.firstIndex(where: { rule in
+            if let upi { return rule.upi == upi }
+            return rule.upi == nil && MerchantNames.key(rule.match) == MerchantNames.key(match)
+        }) {
             rules[index].category = category
             rules[index].enabled = true
         } else {
             // First, so it wins over a broader rule that also matches.
-            rules.insert(Rule(id: nextID("ru"), match: match, category: category, groupID: nil, enabled: true), at: 0)
+            var rule = Rule(id: nextID("ru"), match: match, category: category, groupID: nil, enabled: true)
+            rule.upi = upi
+            rules.insert(rule, at: 0)
         }
         showToast("\(Ledger.isGeneric(t.title) ? match : t.title) will be \(category.label) from now on")
     }
 
     func keepPersonal(_ id: String, quiet: Bool = false) {
-        updateTxn(id) { $0.status = .logged; $0.share = $0.total }
+        // Asked "Is ••5555 yours?" and kept as a payment: not asked about those digits again.
+        if let t = txn(id), t.reviewAsk == .ownAccount, let digits = t.otherDigits { notOwnDigits.insert(digits) }
+        watchingBudgets {
+            updateTxn(id) { $0.status = .logged; $0.share = $0.total; $0.doubtful = nil; $0.ask = nil; $0.toReview = nil }
+        }
         if !quiet { showToast("Logged as personal") }
     }
 
     func keepAllPersonal() {
         // Spending only; money in waiting for review needs its own answer.
-        let count = reviewTxns.filter { $0.kind == .expense }.count
+        // Not one that may be made up: each of those needs its own look.
+        let count = reviewTxns.filter { $0.kind == .expense && !$0.inDoubt }.count
         guard count > 0 else { showToast("Nothing to review"); return }
-        for i in txns.indices where txns[i].status == .review && txns[i].kind == .expense {
-            txns[i].status = .logged
-            txns[i].share = txns[i].total
+        watchingBudgets {
+            for i in txns.indices where txns[i].waitingForReview && txns[i].kind == .expense && !txns[i].inDoubt {
+                if txns[i].status == .review { txns[i].share = txns[i].total }
+                txns[i].status = .logged
+                txns[i].toReview = nil
+            }
         }
         showToast("\(count) payment\(count == 1 ? "" : "s") logged as personal")
     }
 
     func splitTxn(_ id: String, with groupID: String) {
         guard let t = txn(id), let group = groups[groupID] else { return }
-        let splits = splitEqually(t.total, among: group.members)
+        // On a trip, only the people there that day share it (this month's dates: a trip keeps days, not months).
+        let there = t.monthsAgo == 0 ? group.members.filter { isPresent($0, in: groupID, on: t.day) } : group.members
+        let splits = splitEqually(t.total, among: there.isEmpty ? group.members : there)
         let expenseID = nextID("e")
         groupExpenses.insert(GroupExpense(id: expenseID, groupID: groupID, title: t.title, amount: t.total, paidBy: "me",
                                           splits: splits, day: t.day, category: t.category, monthsAgo: t.monthsAgo), at: 0)
         updateTxn(id) {
             $0.status = .logged
+            $0.toReview = nil
             $0.groupID = groupID
             $0.share = splits["me"] ?? 0
             $0.groupExpenseID = expenseID
@@ -738,13 +827,53 @@ final class AppStore {
         }
         if let t = txn(id) { forgetAlerts(of: t) }
         txns.removeAll { $0.id == id }
+        planner.savings.removeAll { $0.id == "tx-\(id)" }
         showToast("Transaction deleted")
     }
 
+    /// Swiped away in To review: not logged, and its alert won't bring it back. Undo puts it back in the deck.
+    func ignoreReview(_ id: String) {
+        guard let index = txns.firstIndex(where: { $0.id == id }) else { return }
+        let t = txns[index]
+        let before = deletedAlerts
+        forgetAlerts(of: t)
+        txns.remove(at: index)
+        Toasts.shared.show(Toast(
+            id: "ignored", tone: .done, title: "Ignored", body: "\(t.title) \(inr(t.total)) won\u{2019}t be logged.", action: "Undo",
+            perform: { [weak self] in
+                guard let self, self.txn(id) == nil else { return }
+                self.keepDeletedAlerts(before)
+                self.txns.insert(t, at: min(index, self.txns.count))
+            },
+            then: ("Put back", "It\u{2019}s in To review again.")))
+    }
+
+    /// Empties To review (P7). Payments already counted stay logged as they are; the rest (money in, messages that
+    /// may not be real, money the balance check offered) is removed and won't come back from the same SMS.
+    /// Undo puts everything back as it was.
     func clearReviewInbox() {
-        for t in txns where t.status == .review { forgetAlerts(of: t) }
+        let before = txns
+        let deletedBefore = deletedAlerts
+        let waiting = txns.filter(\.waitingForReview)
+        guard !waiting.isEmpty else { showToast("Nothing to review"); return }
+        for t in waiting where t.status == .review { forgetAlerts(of: t) }
         txns.removeAll { $0.status == .review }
-        showToast("Review inbox cleared")
+        for i in txns.indices where txns[i].toReview == true { txns[i].toReview = nil }
+        let kept = waiting.filter { $0.status != .review }.count
+        let removed = waiting.count - kept
+        let body = [kept > 0 ? "\(kept) kept as logged" : nil, removed > 0 ? "\(removed) removed" : nil].compactMap { $0 }.joined(separator: ", ")
+        Toasts.shared.show(Toast(
+            id: "inbox-cleared", tone: .done, title: "Review inbox cleared", body: body + ".", action: "Undo",
+            perform: { [weak self] in
+                guard let self else { return }
+                self.keepDeletedAlerts(deletedBefore)
+                // Only what clearing changed comes back; anything logged since stays.
+                let ids = Set(waiting.map(\.id))
+                let restored = before.filter { ids.contains($0.id) }
+                self.txns.removeAll { ids.contains($0.id) }
+                self.txns.insert(contentsOf: restored, at: 0)
+            },
+            then: ("Put back", "Your review inbox is as it was.")))
     }
 
     static let deletedAlertsKey = "deletedAlerts"
@@ -788,10 +917,22 @@ final class AppStore {
     /// The first switched-on rule for a payment: by its name, or by the UPI ID or account the alert gave
     /// when the bank only says "Payment".
     func ruleFor(_ title: String, counterparty: String = "") -> Rule? {
-        rules.first { rule in
-            rule.enabled && (MerchantNames.ruleMatches(rule.match, title)
-                || (!counterparty.isEmpty && MerchantNames.ruleMatches(rule.match, counterparty)))
+        let upi = Self.upiKey(counterparty)
+        // A rule learnt from this very UPI ID first; one learnt from another UPI ID is another payee with the
+        // same name, so it doesn't apply to a payment that names a UPI ID (H9).
+        if let upi, let own = rules.first(where: { $0.enabled && $0.upi == upi && $0.gateway == nil && $0.digits == nil }) { return own }
+        return rules.first { rule in
+            // A payee rule matched by gateway or account and amount (`PayeeKey`) isn't a name to match.
+            guard rule.enabled, rule.gateway == nil, rule.digits == nil, rule.upi == nil || upi == nil else { return false }
+            return MerchantNames.ruleMatches(rule.match, title)
+                || (!counterparty.isEmpty && MerchantNames.ruleMatches(rule.match, counterparty))
         }
+    }
+
+    /// A counterparty's UPI ID, lowercased, when it is one.
+    nonisolated static func upiKey(_ counterparty: String) -> String? {
+        let trimmed = counterparty.trimmingCharacters(in: .whitespaces).lowercased()
+        return AlertParser.upiIDs(in: trimmed).first == trimmed && !trimmed.isEmpty ? trimmed : nil
     }
 
     // MARK: - Group actions
@@ -817,7 +958,7 @@ final class AppStore {
                                    splits: draft.splits, day: draft.day ?? today, category: draft.category)
         draft.apply(to: &expense)
         groupExpenses.insert(expense, at: 0)
-        syncTxn(for: expense, source: source)
+        watchingBudgets { syncTxn(for: expense, source: source) }
         return id
     }
 
@@ -833,13 +974,13 @@ final class AppStore {
         expense.day = draft.day ?? expense.day
         draft.apply(to: &expense)
         groupExpenses[index] = expense
-        syncTxn(for: expense, source: "Manual")
+        watchingBudgets { syncTxn(for: expense, source: "Manual") }
         showToast("Saved changes to \(expense.title)")
     }
 
     /// Keeps the Logger row for a group expense matching it: your share, how you paid, whether it counts.
     /// The Logger only holds this month, so older expenses only affect the group.
-    private func syncTxn(for expense: GroupExpense, source: String) {
+    func syncTxn(for expense: GroupExpense, source: String) {
         let mine = expense.splits["me"] ?? 0
         let iPaid = (expense.paidAmounts["me"] ?? 0) > 0
         let myMethod = expense.payments.first { $0.person == "me" }?.method ?? expense.method
@@ -930,10 +1071,15 @@ final class AppStore {
 
     /// Records money moving between two people. Only movements you're part of go in your Logger.
     @discardableResult
+    /// `on`: when the money moved (day, months ago, minute), for a settle-up made from a payment reviewed later (P8).
+    /// Nil: now.
     func recordSettlement(groupID: String, from: String, to: String, amount: Int, method: String,
-                          kind: SettlementKind = .settle, note: String = "", quiet: Bool = false) -> String {
+                          kind: SettlementKind = .settle, note: String = "", quiet: Bool = false,
+                          on when: (day: Int, monthsAgo: Int, minute: Int)? = nil) -> String {
         let id = nextID("s")
-        settlements.append(Settlement(id: id, groupID: groupID, from: from, to: to, amount: amount, day: today, kind: kind, note: note))
+        let day = when?.day ?? today, monthsAgo = when?.monthsAgo ?? 0
+        settlements.append(Settlement(id: id, groupID: groupID, from: from, to: to, amount: amount, day: day, monthsAgo: monthsAgo,
+                                      kind: kind, note: note))
         if from == "me" || to == "me" {
             let other = from == "me" ? to : from
             let title: String
@@ -943,8 +1089,8 @@ final class AppStore {
             case .onBehalf, .settle: title = name(other)
             }
             txns.insert(Txn(id: nextID("t"), title: title, total: amount, share: 0, category: .other, source: method,
-                            day: today, minute: tick(), groupID: groupID, kind: from == "me" ? .paidBack : .received,
-                            personID: other, settlementID: id), at: 0)
+                            day: day, minute: when?.minute ?? tick(), groupID: groupID, kind: from == "me" ? .paidBack : .received,
+                            personID: other, settlementID: id, monthsAgo: monthsAgo), at: 0)
         }
         if !quiet {
             switch kind {
@@ -1136,9 +1282,39 @@ final class AppStore {
             lines += owed.map { "\u{2022} \(groupName($0.groupID)): \(inrShown($0.amount))" }
         }
         if !settings.upi.isEmpty { lines.append("Pay me on UPI: \(settings.upi)") }
-        ShareOut.text(lines.joined(separator: "\n")) { [weak self] sent in
+        let message: [String] = lines
+        let groupIDs: [String] = owed.map(\.groupID)
+        // A group they haven't joined comes with their own invite link to it: one link per group, as each joins only
+        // its own. Without one (offline, invites paused) the reminder still goes.
+        let toJoin: [String] = people[personID]?.isGuest == true || !AppConfig.shared.invites
+            ? [] : groupIDs.filter { !hasJoined(personID, in: $0) }
+        if toJoin.isEmpty {
+            sendReminder(message, links: [], to: personID, for: groupIDs)
+        } else {
+            Task { @MainActor in
+                var links: [(group: String, link: String)] = []
+                for groupID in toJoin {
+                    if let link = try? await SyncEngine.shared.personalInviteLink(group: groupID, person: personID) {
+                        links.append((self.groups[groupID]?.name ?? "our group", link))
+                    }
+                }
+                self.sendReminder(message, links: links, to: personID, for: groupIDs)
+            }
+        }
+    }
+
+    private func sendReminder(_ lines: [String], links: [(group: String, link: String)], to personID: String, for groupIDs: [String]) {
+        var out = lines
+        if links.count == 1 {
+            let which = groupIDs.count == 1 ? "" : " to \(links[0].group)"
+            out.append("See what it\u{2019}s for in Veya Money (this link\(which) is just for you): \(links[0].link)")
+        } else if !links.isEmpty {
+            out.append("See what it\u{2019}s for in Veya Money. These links are just for you, one for each group:")
+            out += links.map { "\u{2022} \($0.group): \($0.link)" }
+        }
+        ShareOut.text(out.joined(separator: "\n")) { [weak self] sent in
             guard let self, sent else { return }
-            for item in owed { self.reminded.insert(item.groupID + personID) }
+            for groupID in groupIDs { self.reminded.insert(groupID + personID) }
         }
     }
 
@@ -1150,8 +1326,9 @@ final class AppStore {
         groups[id] = group
     }
 
+    @discardableResult
     func createGroup(name: String, colorIndex: Int, members: [String], tripMode: Bool, budget: Int? = nil,
-                     simplify: Bool = true, defaultSplit: SplitDefault = .equal) {
+                     simplify: Bool = true, defaultSplit: SplitDefault = .equal) -> String {
         let id = nextID("g")
         groups[id] = FinGroup(id: id, name: name, colorIndex: colorIndex, members: ["me"] + members, tripMode: tripMode,
                               simplifyDebts: simplify, meta: tripMode ? "Trip" : "New group", budget: budget,
@@ -1159,6 +1336,7 @@ final class AppStore {
         groupOrder.append(id)
         selectedGroupID = id
         showToast("\(name) created")
+        return id
     }
 
     func addMember(_ personID: String, to groupID: String) {
@@ -1199,7 +1377,8 @@ final class AppStore {
                             excludeReason: bill.notSpending ? "Bill payment" : nil), at: 0)
             showToast("\(bill.name) marked paid" + (bill.notSpending ? " · not counted as spending" : " · added to Home"))
         } else {
-            txns.removeAll { $0.billID == id }
+            // This month's payment only: earlier months' stay in the history.
+            txns.removeAll { $0.billID == id && $0.monthsAgo == 0 }
             showToast("\(bill.name) marked unpaid")
         }
     }
@@ -1214,15 +1393,28 @@ final class AppStore {
         showToast("Bill deleted")
     }
 
-    func addBill(name: String, amount: Int, due: Int) {
+    /// `every` other than monthly counts from `from` (a month index; this month when nil).
+    func addBill(name: String, amount: Int, due: Int, every: BillEvery = .monthly, from: Int? = nil) {
         bills.append(Bill(id: nextID("b"), name: name, amount: amount, due: due, paid: false, source: "Added by you",
-                          repeats: "Monthly", category: .bills))
+                          repeats: every.rawValue, category: .bills,
+                          fromMonth: every == .monthly ? nil : Bill.monthText(from ?? monthIndex)))
         showToast("\(name) added")
     }
 
-    func addSubscription(name: String, amount: Int, renewsDay: Int) {
-        subscriptions.append(Subscription(id: nextID("u"), name: name, amount: amount, renews: "\(renewsDay) \(monthShort)", groupID: nil))
+    /// A yearly one renews in the month `month` (a month index; this month when nil) every year.
+    func addSubscription(name: String, amount: Int, renewsDay: Int, yearly: Bool = false, month: Int? = nil) {
+        let named = yearly ? Planner.monthNames[(month ?? monthIndex) % 12] : monthShort
+        subscriptions.append(Subscription(id: nextID("u"), name: name, amount: amount, renews: "\(renewsDay) \(named)", groupID: nil,
+                                          yearly: yearly ? true : nil))
         showToast("\(name) added")
+    }
+
+    /// Billed through Apple or Google ("apple", "google"), or directly (nil): see `storeBilledSubscription`.
+    func setSubscriptionBilledVia(_ id: String, _ via: String?) {
+        guard let index = subscriptions.firstIndex(where: { $0.id == id }) else { return }
+        subscriptions[index].billedVia = via
+        showToast(via == nil ? "\(subscriptions[index].name) is billed directly"
+                  : "\(subscriptions[index].name) is billed through \(via == "apple" ? "Apple" : "Google Play")")
     }
 
     func setSubscriptionGroup(_ id: String, groupID: String?) {
@@ -1241,7 +1433,17 @@ final class AppStore {
         return Int((Double(sub.amount) / Double(group.members.count)).rounded())
     }
 
+    /// A category budget is a limit inside its plan bucket, so it's kept to what the bucket has left for it (S16).
     func setBudget(_ category: Category, limit: Int) {
+        if let room = budgetRoom(for: category), limit > room {
+            guard room > 0 else {
+                showToast("\(bucketName(of: category)) has nothing left for a \(category.label) budget. Lower another one first.")
+                return
+            }
+            budgets[category] = room
+            showToast("\(category.label) budget set to \(inr(room)), all that's left in \(bucketName(of: category))")
+            return
+        }
         budgets[category] = limit
         showToast("\(category.label) budget set to \(inr(limit))")
     }
@@ -1280,21 +1482,13 @@ final class AppStore {
         showToast("\(name) created")
     }
 
-    func contribute(_ goalID: String, amount: Int) {
-        guard let index = goals.firstIndex(where: { $0.id == goalID }) else { return }
-        goals[index].saved += amount
-        // Every amount is kept, on your own goals too: each one is a marble in the goal's tank.
-        goals[index].contributions.append(Contribution(who: "You", amount: amount))
-        showToast("\(inr(amount)) added to \(goals[index].name)")
-    }
-
     // MARK: - Rules
 
     func addRule(match: String, category: Category, groupID: String?, autoConfirm: Bool = false) {
         let rule = Rule(id: nextID("ru"), match: match, category: category, groupID: groupID, enabled: true, autoConfirm: autoConfirm)
         rules.append(rule)
         var applied = 0
-        for i in txns.indices where txns[i].status == .review && MerchantNames.ruleMatches(match, txns[i].title) {
+        for i in txns.indices where txns[i].waitingForReview && MerchantNames.ruleMatches(match, txns[i].title) {
             txns[i].category = category
             if let groupID { txns[i].suggestedGroupID = groupID }
             applied += 1

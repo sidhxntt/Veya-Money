@@ -59,12 +59,14 @@ struct LedgerTests {
         #expect(store.totalSpend == 0)
     }
 
+    /// Through CRED, which takes rent and its store too: asked, until a card's "payment received" pairs with it
+    /// (`docs/edge-cases.md`, I9; `Batch4Tests`).
     @Test func h3CardBillThroughCRED() {
         let store = makeStore()
         store.ingest(debit(18_500, "Cred", "Rs 18,500 debited from A/c XX0937 to VPA cred.club@axisb on 02-12-26. Ref 6331. -SBI") {
             $0.counterparty = "cred.club@axisb"
         }, source: "SBI SMS")
-        #expect(store.txns.first?.notSpending == true)
+        #expect(store.txns.first?.reviewAsk == .cardApp)
         #expect(store.totalSpend == 0)
     }
 
@@ -476,14 +478,24 @@ struct LedgerTests {
         store.ingest(debit(1_200, "Truffles", "Rs 1,200 spent on card XX1234 at TRUFFLES on 01-\(month)") {
             $0.date = ist(year, month, 1)
         }, source: "HDFC SMS")
-        #expect(store.txns.count == 1)
+        // Another name at the same amount is asked about, not swallowed (edge case K8).
+        #expect(store.txns.count == 2)
+        #expect(store.txns.first?.status == .review)
+        #expect(store.txns.first?.note.contains("Dinner") == true)
     }
 
     @Test func j8TypedFirstThenTheAlert() {
         let store = makeStore()
         _ = typed(store, "Dinner", 500)
         store.ingest(debit(500, "Swiggy", "Rs 500 debited from A/c XX0937 to VPA swiggy@icici. -HDFC"), source: "HDFC SMS")
-        #expect(store.txns.count == 1)
+        // K8: "Dinner" and "Swiggy" may be two payments: the alert waits in review, saying which row it may repeat.
+        #expect(store.txns.count == 2)
+        #expect(store.txns.first?.note.contains("Dinner") == true)
+        // A name that fits is linked.
+        let named = makeStore()
+        _ = typed(named, "Swiggy", 500)
+        named.ingest(debit(500, "Swiggy", "Rs 500 debited from A/c XX0937 to VPA swiggy@icici. -HDFC"), source: "HDFC SMS")
+        #expect(named.txns.count == 1)
     }
 
     @Test func j9TipAfterTypedEntryLinks() {
@@ -537,10 +549,18 @@ struct LedgerTests {
 
     @Test func k1ReviewWaitingIsShownWithTheMonth() {
         let store = makeStore()
+        // A plain payment counts in the month as soon as it's logged (edge case P1); nothing is left uncounted.
         store.ingest(debit(450, "Swiggy", "Rs 450 debited from A/c XX0937 to VPA swiggy@icici. -HDFC"), source: "HDFC SMS")
-        #expect(store.totalSpend == 0)
+        #expect(store.totalSpend == 450)
+        #expect(store.reviewTxns.count == 1)
+        #expect(store.reviewSpend.count == 0)
+        // A payment from a message that may not be real still waits, uncounted, and the month says so.
+        store.ingest(debit(300, "Payment", "Rs 300 debited from A/c XX4444. Not you? Call 98") {
+            $0.sender = SMSSender("+919812345678")
+        }, source: "Bank SMS")
+        #expect(store.totalSpend == 450)
         #expect(store.reviewSpend.count == 1)
-        #expect(store.reviewSpend.amount == 450)
+        #expect(store.reviewSpend.amount == 300)
     }
 
     @Test func k2CategoryPickedInReviewIsRemembered() {

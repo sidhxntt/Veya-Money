@@ -441,6 +441,9 @@ struct EmberProfileScreen: View {
                     }
                 }
                 .padding(.top, 10)
+                // The financial picture, under Wren and Your stats.
+                ProfilePictureTile()
+                    .padding(.top, 9)
                 rows.padding(.top, 22)
                 Text("Veya Money \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                     .font(.ember(12.5))
@@ -471,6 +474,28 @@ struct EmberProfileScreen: View {
                 .accessibilityAddTraits(.isHeader)
 
             Spacer()
+
+            if let issue = MoneyMagazine.shared.issue {
+                Button {
+                    Ember.Sound.row()
+                    store.push(.magazine)
+                } label: {
+                    Image(systemName: "newspaper")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Ember.tile))
+                        // A dot until this week's issue is opened.
+                        .overlay(alignment: .topTrailing) {
+                            if MoneyMagazine.shared.hasNew {
+                                Circle().fill(Ember.accent).frame(width: 9, height: 9).offset(x: 1, y: -1)
+                            }
+                        }
+                }
+                .buttonStyle(EmberPress(scale: 0.93))
+                .padding(.trailing, 4)
+                .accessibilityLabel("The Money Edit, \(issue.weekLine)\(MoneyMagazine.shared.hasNew ? ", new" : "")")
+            }
 
             Button(action: openPay) {
                 EmberRing(phase: ring, still: still) {
@@ -701,14 +726,17 @@ struct EmberProfileScreen: View {
                         store.logOutHere()
                     }
                 }
-                // Quieter than logging out, and asks first: it can't be undone.
-                EmberRow(title: "Delete account", note: "Can't be undone", symbol: "trash") {
-                    store.ask("Delete your account?",
-                              "Your account, everything you've logged, your money plan, budgets and goals are deleted from our server. In groups your name goes but the amounts stay, so everyone's balances still add up. This can't be undone.",
-                              action: "Delete account") {
-                        store.deleteAccount()
+                // Asks by dividing in two, Keep or Delete, and says what goes before you press it. Can't be undone.
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Your account, everything you\u{2019}ve logged, your money plan, budgets and goals are deleted from our server. In groups your name goes but the amounts stay, so everyone\u{2019}s balances still add up. This can\u{2019}t be undone.")
+                        .font(.ember(13.5))
+                        .foregroundStyle(Ember.note)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ConfirmPop(label: "Delete account", doneLabel: "Account deleted") {
+                        await store.deleteAccountNow()
                     }
                 }
+                .padding(.top, 14)
             }
         }
     }
@@ -727,6 +755,52 @@ struct EmberProfileScreen: View {
         }
     }
 
+}
+
+/// The way in to the financial picture, on Profile: one wide tile in the two tiles' style, with net worth or what
+/// it still needs. Its own view, so the picture is worked out when the money changes and not each time Profile
+/// redraws (the wallet above it moves with a finger).
+struct ProfilePictureTile: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let p = store.picture
+        let worth: String = (p.netWorth.amount < 0 ? "−" : "") + store.inr(p.netWorth.amount)
+        let note: String = p.missing.isEmpty ? "Net worth \(worth)"
+            : "Add \(ListFormatter.localizedString(byJoining: p.missing)) for your net worth"
+        Button {
+            Ember.Sound.row()
+            store.push(.picture)
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 19, weight: .light))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 48, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Ember.well))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Your financial picture")
+                        .font(.ember(18, .semibold))
+                        .tracking(-0.05)
+                        .foregroundStyle(Color.white)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(note)
+                        .font(.ember(14))
+                        .foregroundStyle(Ember.dim)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(EmberTileStyle())
+        .accessibilityHint("Opens your financial picture")
+    }
 }
 
 /// The Wren tile: the AI screen's black-glass drop, live and floating, over the word.

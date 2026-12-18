@@ -80,6 +80,8 @@ final class WrenModel {
     /// Goes up when a card lands in the tray, so the badge pops.
     private(set) var bump = 0
     var reduced = false
+    /// The insight or magazine story it's being asked about, pinned until you take it off or start a new chat.
+    var topic: WrenTopic?
 
     @ObservationIgnored let drop = WrenDrop()
     /// Answers a question (the store's on-phone answers); the screen sets it.
@@ -178,6 +180,9 @@ final class WrenModel {
         drop.energy = 0.6
         blip([.init(f: 520, to: 880, d: 0.05, g: 0.04)])
     }
+
+    /// Typing instead: a line about holding no longer applies.
+    func clearHint() { hint = nil }
 
     /// Moving the finger while you hold makes it louder.
     func move(_ distance: Double) {
@@ -295,6 +300,7 @@ final class WrenModel {
 
     /// New chat: whatever it was doing stops, and the screen is Ready again.
     func newChat() {
+        topic = nil
         guard phase != .idle || hint != nil else { return }
         if micLive {
             ear.stop()
@@ -529,7 +535,7 @@ final class WrenDrop {
 
         // the stage: two quiet rings; while listening the inner one is the waveform
         if stage {
-            for rr in [R * 1.52, R * 1.9] {
+            for rr in [R * 1.52, R * 1.78] {
                 ctx.stroke(circle(center, rr), with: .color(ink(0.07)), lineWidth: 1)
             }
         }

@@ -99,7 +99,7 @@ struct MoneyPlanSetupView: View {
             FormCard(title: "Income") {
                 ForEach(store.planner.incomes) { income in
                     NavRow(label: income.name, value: store.inr(income.monthlyAmount),
-                           subtitle: income.frequency == .monthly ? "Monthly, on the \(Planner.ordinalDay(income.day))" : income.frequency.rawValue) {
+                           subtitle: income.frequency == .monthly ? "Monthly, on the \(Planner.ordinalDay(income.day))" : income.cadence) {
                         store.sheet = .income(income.id)
                     }
                     RowDivider()
@@ -112,6 +112,40 @@ struct MoneyPlanSetupView: View {
                 Text(store.inr(store.monthlyIncome)).font(Knead.font(22, .bold)).monospacedDigit()
             }
             .padding(.horizontal, 4)
+            incomeFromPicture
+        }
+    }
+
+    /// From the financial picture: each source at its average over the last months, and how steady it is.
+    @ViewBuilder
+    private var incomeFromPicture: some View {
+        let p = store.picture
+        if let income = p.income, income.basis == .estimated, !p.sources.isEmpty {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            let differs = abs(income.amount - store.monthlyIncome) * 10 > max(1, income.amount)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Your credits, last \(p.incomeMonths) month\(p.incomeMonths == 1 ? "" : "s")")
+                    .font(Knead.font(12, .semibold)).foregroundStyle(Theme.subtle)
+                Text(p.sources.map { "\($0.type.label) \(store.inr($0.monthly))" }.joined(separator: " · ") + " a month on average")
+                    .font(Knead.font(15, .semibold)).fixedSize(horizontal: false, vertical: true)
+                if p.steadiness == .irregular {
+                    Text("It varies a lot from month to month. The uneven-income plan plans on your leanest month.")
+                        .font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    if differs {
+                        SmallButton(title: "Use the averages", style: .dark, height: 34) { store.useIncomeAverages() }
+                    }
+                    if p.steadiness == .irregular {
+                        SmallButton(title: "Uneven income", style: .outline, height: 34) { store.push(.planStyle(.unevenIncome)) }
+                    }
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color.white.opacity(0.08)))
+            .sticker(shape)
         }
     }
 
@@ -186,6 +220,12 @@ struct MoneyPlanSetupView: View {
                     Text(zip(names, amounts).map { "\($0) \($1)" }.joined(separator: " · "))
                         .font(Knead.font(12, .medium)).foregroundStyle(Theme.body)
                         .fixedSize(horizontal: false, vertical: true)
+                    // From the financial picture: a split that can't hold your fixed costs and essentials.
+                    if let warning = store.presetWarning(preset) {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(Knead.font(12, .medium)).foregroundStyle(Theme.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer()
             }

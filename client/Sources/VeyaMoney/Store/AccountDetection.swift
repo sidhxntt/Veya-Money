@@ -13,6 +13,9 @@ struct AccountRead: Sendable {
     /// Your own accounts the alert names: the one it's about first, then any other of yours on the other side.
     /// Two of them means money moving between your accounts.
     var own: [OwnAccount]
+    /// An account of yours whose digits the other side ends with, when nothing else says it's yours: the bank
+    /// named with them is another, or none is and the alert is from another bank (`docs/edge-cases.md`, F5).
+    var maybeOwn: OwnAccount? = nil
 }
 
 /// Account digits named in an alert, and whose they are.
@@ -54,8 +57,20 @@ extension AlertParser {
             let kind = yours.kind ?? OwnAccount.Kind(rawValue: instrument?.rawValue ?? "") ?? .savings
             own.append(knownYours ?? OwnAccount(bank: bank ?? .otherBank, digits: yours.digits, kind: kind))
         }
+        var maybeOwn: OwnAccount?
         for other in others {
-            if let known = ownDigits.account(nil, digits: other.digits), !own.contains(where: { $0.id == known.id }) { own.append(known) }
+            guard let known = ownDigits.account(nil, digits: other.digits), !own.contains(where: { $0.id == known.id }) else { continue }
+            // Digits alone can be a stranger's account that ends the same way (F5): the bank has to match too, the
+            // one named with them or, when none is, the alert's own. A card of yours is its bill being paid, and one
+            // under "other banks" was learnt as yours with no bank to match (or you said it's yours).
+            let floor = mentions.filter { $0.end <= other.start }.map(\.end).max() ?? 0
+            let named = bankNamed(before: other.start, after: floor, in: lower)
+            if known.kind == .creditCard || known.bank == .otherBank
+                || (named.map { $0 == known.bank } ?? (bank != nil && known.bank == bank)) {
+                own.append(known)
+            } else if maybeOwn == nil {
+                maybeOwn = known
+            }
         }
         // Money to your account at another bank, from an alert that named no digits of its own: the alert's
         // bank account is yours too.
@@ -64,7 +79,26 @@ extension AlertParser {
             own.insert(OwnAccount(bank: bank, digits: "", kind: kind), at: 0)
         }
         return AccountRead(account: bank, lastFour: yours?.digits, counterpartyDigits: others.first?.digits,
-                           instrument: instrument, own: own)
+                           instrument: instrument, own: own, maybeOwn: maybeOwn)
+    }
+
+    /// A bank named just before an account mention ("to ICICI Bank A/c XX4411"), by its names, not sender codes.
+    /// `after`: where the mention before it ended, so its bank isn't read as this one's.
+    static func bankNamed(before start: Int, after floor: Int = 0, in lower: String) -> AccountKey? {
+        let ns = lower as NSString
+        let from = max(floor, start - 28, 0)
+        let range = NSRange(location: from, length: max(0, min(start, ns.length) - from))
+        var best: (bank: AccountKey, end: Int, length: Int)?
+        for (bank, regex, sender) in bankRegexes where !sender {
+            for match in regex.matches(in: lower, range: range) {
+                // The one ending last wins, and the longer name where two end together ("Central Bank of India").
+                let end = NSMaxRange(match.range)
+                if best == nil || end > best!.end || (end == best!.end && match.range.length > best!.length) {
+                    best = (bank, end, match.range.length)
+                }
+            }
+        }
+        return best?.bank
     }
 
     /// Every "XX4821", "a/c **0937", "card ending 7702", "A/c 50100XXXX0937", "** 31004" in the alert, in order.
@@ -167,7 +201,7 @@ extension AlertParser {
         case "card":
             if before.range(of: #"credit\s*$|credit\s+card\s*$|cr\.?\s*$"#, options: .regularExpression) != nil { return .creditCard }
             if before.range(of: #"debit\s*$|db\.?\s*$|atm\s*$"#, options: .regularExpression) != nil { return .debitCard }
-            if before.range(of: #"(prepaid|forex|gift|travel)\s*$"#, options: .regularExpression) != nil { return .prepaid }
+            if before.range(of: #"(prepaid|forex|gift|travel|meal|food|pluxee|sodexo|zeta)\s*$"#, options: .regularExpression) != nil { return .prepaid }
             return nil
         default: return .savings
         }
@@ -188,7 +222,7 @@ extension AlertParser {
         if lower.contains("upi lite") { return .upiLite }
         if lower.range(of: #"credit\s*card|\bcc\b|rupay credit"#, options: .regularExpression) != nil { return .creditCard }
         if lower.contains("debit card") { return .debitCard }
-        if lower.range(of: #"\b(prepaid|forex|gift)\s+card"#, options: .regularExpression) != nil { return .prepaid }
+        if lower.range(of: #"\b(prepaid|forex|gift|meal|food|pluxee|sodexo|zeta)\s+card|\bpluxee\b|\bsodexo\b"#, options: .regularExpression) != nil { return .prepaid }
         if lower.range(of: #"\bwallet\b"#, options: .regularExpression) != nil { return .wallet }
         if lower.range(of: #"\bcard\b"#, options: .regularExpression) != nil {
             return bank?.isCardIssuer == true || mentionsLimit(lower) ? .creditCard : .debitCard

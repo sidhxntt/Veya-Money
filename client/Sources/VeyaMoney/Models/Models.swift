@@ -15,6 +15,8 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
     case fun = "Fun"
     case health = "Health"
     case gifts = "Gifts"
+    /// Money sent to parents, a spouse or family at home: spending, its own line (edge case I24).
+    case family = "Family"
     case other = "Other"
 
     var id: String { rawValue }
@@ -34,6 +36,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return "ticket.fill"
         case .health: return "cross.case.fill"
         case .gifts: return "gift.fill"
+        case .family: return "house.fill"
         case .other: return "square.grid.2x2.fill"
         }
     }
@@ -52,6 +55,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return Color(hex: 0xC8F169)
         case .health: return Color(hex: 0x2DD4BF)
         case .gifts: return Color(hex: 0xE879F9)
+        case .family: return Color(hex: 0xF5C451)
         case .other: return Color(hex: 0x9AA0A9)
         }
     }
@@ -70,6 +74,7 @@ enum Category: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiab
         case .fun: return Swatch(bg: Color(hex: 0xEEF9D6), fg: Color(hex: 0x3F6212))
         case .health: return Swatch(bg: Color(hex: 0xD5F6F1), fg: Color(hex: 0x115E59))
         case .gifts: return Swatch(bg: Color(hex: 0xF9E1FD), fg: Color(hex: 0x701A75))
+        case .family: return Swatch(bg: Color(hex: 0xFDF1CF), fg: Color(hex: 0x6B4E00))
         case .other: return Swatch(bg: Color(hex: 0xE4E6EA), fg: Color(hex: 0x22252B))
         }
     }
@@ -441,6 +446,8 @@ struct Person: Codable, Identifiable, Hashable, Sendable {
     var gender: Gender = .unspecified
     /// Someone outside your contacts added for one expense (a friend's friend, a parent who paid).
     var isGuest: Bool = false
+    /// Their Veya Money account, once they've joined a group with you: they can be added to another straight away.
+    var accountID: String? = nil
 
     /// The UPI ID to pay them on: the first of theirs.
     var mainUPI: String { Ledger.mainUPI(upi) }
@@ -464,6 +471,9 @@ struct FinGroup: Codable, Identifiable, Hashable, Sendable {
     var hasKitty: Bool = false
     /// On trips: the days each member was there, as ordinals (see `AppStore.ordinal`). Missing = whole trip.
     var presence: [String: DayRange] = [:]
+    /// The numbers of the default split when it's by percent or shares (a couple at 60/40), by person. Nil or empty:
+    /// none remembered yet.
+    var defaultValues: [String: Int]? = nil
 }
 
 /// First and last day someone was around. Either end can be open.
@@ -534,6 +544,10 @@ struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
     var reimbursed: Bool = false
     /// How much has been refunded so far (already taken off `amount` and the splits).
     var refunded: Int = 0
+    /// Added again on its day every month, with the same split (GroupRepeats.swift). Set on the first one.
+    var repeatMonthly: Bool? = nil
+    /// For a month's copy: the expense it repeats.
+    var repeatOf: String? = nil
 
     /// What each person paid towards this expense.
     var paidAmounts: [String: Int] {
@@ -558,6 +572,8 @@ struct Settlement: Codable, Identifiable, Hashable, Sendable {
     var monthsAgo: Int = 0
     var kind: SettlementKind = .settle
     var note: String = ""
+    /// The bank SMS for it came in on the payer's or payee's phone: it really happened, not just a tap.
+    var bankConfirmed: Bool? = nil
 }
 
 /// What a money movement between two people was.
@@ -582,6 +598,18 @@ struct Debt: Hashable, Sendable {
 // MARK: - Personal ledger
 
 enum TxnStatus: String, Codable, Hashable, Sendable { case review, logged }
+
+/// A question a caught payment asks in To review, beyond "personal or split" (`docs/edge-cases.md`, section I).
+enum ReviewAsk: String, Codable, Hashable, Sendable {
+    /// Money to or from an account that might be yours ("Is ••5555 yours?").
+    case ownAccount
+    /// Paid to CRED: a card bill only once the card says the payment arrived.
+    case cardApp
+    /// A card bill for a card that isn't one of yours: spending, or money lent?
+    case othersCard
+    /// Cash paid into your account with none of your own ATM cash before it: yours, or someone's (rent)?
+    case cashDeposit
+}
 /// What a Logger row is. Only `.expense` counts as spending; refunds take money off it.
 enum TxnKind: String, Codable, Hashable, Sendable {
     /// Money you spent (or your share of a group bill).
@@ -721,8 +749,52 @@ struct Txn: Codable, Identifiable, Hashable, Sendable {
     /// Which of your accounts or cards the alert was about (`OwnAccount.id`, "hdfc-1234"), so switching one
     /// off in Accounts & sources leaves its rows out. Nil for rows from before, and when the alert named none.
     var accountID: String? = nil
+    /// From a message that may be made up (a person sent it, or it names an account that isn't yours at no
+    /// bank): waits in review with the reason in `note`, and nothing else is matched to it. Cleared once kept.
+    var doubtful: Bool? = nil
+    /// A "not logged" row the balance check offered: the moment its window started (`AppStore.moment`). A
+    /// payment SMS that arrives late, dated in that window, takes its amount off this row.
+    var gapFrom: Int? = nil
+    /// Digits the alert named for the other side ("to A/c XX5555"), so the other side of your own transfer can
+    /// be found and that account learnt. Parsed from the SMS, which stays on the phone.
+    var otherDigits: String? = nil
+    /// The question this row asks in To review (`ReviewAsk`), as its raw value so an unknown one reads as none.
+    var ask: String? = nil
+    /// The other side as the SMS wrote it ("q81234567@ybl", "NEFT-PIXEL LABS PVT LTD"), the account digits it
+    /// named, and its UPI reference, RRN or UTR (the same one on a debit and a credit of yours is a transfer).
+    /// Review learns from these, so they're kept on the row: the SMS text never leaves this iPhone and is gone
+    /// after a reload (edge cases P2, J2, I4).
+    var counterparty: String? = nil
+    var digits: String? = nil
+    var reference: String? = nil
+    /// A plain payment: logged and counted as personal from the moment it came in, and still in To review until
+    /// you look at it (edge case P1). Review can still change it.
+    var toReview: Bool? = nil
+    /// Still waiting for you to say whether it's real.
+    var inDoubt: Bool { doubtful == true && status == .review }
+    /// The question it asks in To review, while it waits there.
+    var reviewAsk: ReviewAsk? { status == .review ? ask.flatMap(ReviewAsk.init) : nil }
+    /// In To review: waiting for a decision (not counted yet), or counted and not looked at yet.
+    var waitingForReview: Bool { status == .review || toReview == true }
+
+    /// The most one amount can be for your account to save it (₹10 crore, `server/src/lib/validate.ts`).
+    static let saveLimit = 100_000_000
+    /// Too big for the server to take (a misread, or a real amount above ₹10 crore): it stays on this iPhone,
+    /// held back from saving, until the amount is fixed.
+    var tooBigToSave: Bool { total > Self.saveLimit || share > Self.saveLimit || parts.contains { $0.amount > Self.saveLimit } }
+    static let tooBigNote = "More than \u{20B9}10 crore, which is more than your account can save. Check the amount: until it\u{2019}s fixed, this stays on this iPhone only."
+    /// A card hold (a hotel, fuel, a cab), not charged yet: when it came, in seconds since 1970. The charge's SMS
+    /// takes its place; with none after three days, it's asked about in review (edge case N4).
+    var heldAt: Double? = nil
+    /// A hold younger than three days: kept out of review until the charge has had time to come.
+    func heldQuietly(now: Date = Date()) -> Bool {
+        heldAt.map { now.timeIntervalSince1970 - $0 < 3 * 86_400 } ?? false
+    }
 
     var sortKey: Int { day * 10_000 + minute }
+    /// How its source reads on screen.
+    var sourceLabel: String { source == "Bank" ? "Bank transfer" : source }
+
     /// Read from a bank alert, an email or a screenshot, here or on another device.
     var fromAlert: Bool { rawText != nil || rawHash != nil }
 
@@ -751,6 +823,12 @@ struct Bill: Codable, Identifiable, Hashable, Sendable {
     var repeats: String
     var category: Category
     var notSpending: Bool = false
+    /// For a quarterly, yearly or one-off bill: a month it's due in ("2026-12"). See BillSchedule.swift.
+    var fromMonth: String? = nil
+    /// Skipped for this month only: it stops counting as due. Cleared when the month changes (`MonthRoll`).
+    var skipped: Bool? = nil
+    /// Names the bank has used for this bill (`AppStore.recurringKey`), learnt when you said a payment was it.
+    var aliases: [String]? = nil
 }
 
 struct Subscription: Codable, Identifiable, Hashable, Sendable {
@@ -759,6 +837,11 @@ struct Subscription: Codable, Identifiable, Hashable, Sendable {
     var amount: Int
     var renews: String
     var groupID: String?
+    /// Renews once a year, in the month `renews` names, instead of every month.
+    var yearly: Bool? = nil
+    /// Billed through Apple or Google ("apple", "google"): the bank names the store, never the app, so it's matched
+    /// by amount among these.
+    var billedVia: String? = nil
 }
 
 enum LentDirection: String, Codable, Hashable, Sendable { case lent, borrowed }
@@ -773,9 +856,28 @@ struct LentItem: Codable, Identifiable, Hashable, Sendable {
     var reminded: Bool = false
 }
 
+/// One amount into a goal, or out of it (a negative amount: money taken out).
 struct Contribution: Codable, Hashable, Sendable {
     var who: String
     var amount: Int
+    /// When it was added. Nil for amounts added before entries were dated.
+    var date: Date? = nil
+    /// Older entries have none; they can't be deleted one by one.
+    var id: String? = nil
+    /// Where it came from: nil when typed in (self-reported: nothing checked that money moved), "bank" when the bank
+    /// SMS of a bill, SIP or rule tied to the goal put it there, "bill" when that bill was ticked by hand.
+    var source: String? = nil
+
+    var fromBank: Bool { source == "bank" }
+    /// The day of the month it went in, from `date`.
+    var day: Int? { date.map { Calendar(identifier: .gregorian).component(.day, from: $0) } }
+    /// The month it went in, "2026-12", from `date`.
+    var month: String? {
+        date.map { (date: Date) -> String in
+            let index: Int = DayCalendar.index(of: date)
+            return String(format: "%04d-%02d", index / 12, index % 12 + 1)
+        }
+    }
 }
 
 struct Goal: Codable, Identifiable, Hashable, Sendable {
@@ -789,8 +891,18 @@ struct Goal: Codable, Identifiable, Hashable, Sendable {
     var members: [String] = []
     /// Each person aims for an equal part of the target, instead of everyone pooling freely.
     var equalShares: Bool = false
+    /// The emergency fund, switched on the goal. Nil for goals from before the switch: then a name with
+    /// "emergency" in it still counts.
+    var isEmergency: Bool? = nil
+    /// Finished with "I spent it": kept for the record, out of the goals list, the plan and the Invest tab.
+    var archived: Bool? = nil
+    /// A bill, SIP or RD (`Bill.id`) whose payment fills the goal: its bank SMS adds the amount (GoalMoney.swift).
+    var billID: String? = nil
 
     var progress: Double { target > 0 ? Double(saved) / Double(target) : 0 }
+    var isArchived: Bool { archived == true }
+    /// Whether this is the emergency fund: the switch, or the name for goals that never had it set.
+    var isEmergencyFund: Bool { isEmergency ?? name.localizedCaseInsensitiveContains("emergency") }
 }
 
 struct Rule: Codable, Identifiable, Hashable, Sendable {
@@ -801,6 +913,19 @@ struct Rule: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool
     /// Log matching payments straight away instead of asking in To review.
     var autoConfirm: Bool = false
+    /// A name you gave a payee the SMS doesn't name well (`PayeeKey`): matching payments are called this.
+    /// For a UPI ID, `match` is the ID. A gateway (`gateway`) also needs the same `amount`; a payment with no
+    /// name at all needs the same account (`digits`), `amount`, and a `day` of the month within a few days.
+    var name: String? = nil
+    var gateway: String? = nil
+    var digits: String? = nil
+    var amount: Int? = nil
+    var day: Int? = nil
+    /// The UPI ID it was learnt from ("rahulk@okicici"), lowercased. A payment that names a UPI ID matches only
+    /// this one, so two payees with the same name keep their own categories. Nil: by name alone.
+    var upi: String? = nil
+    /// Money saved or invested that matches (an RD, a SIP's SMS) goes into this goal.
+    var goalID: String? = nil
 }
 
 // MARK: - Settings
@@ -815,13 +940,12 @@ struct AppSettings: Codable, Hashable, Sendable {
     /// The year you were born, so your age stays right as the years pass. Nil if you'd rather not say.
     var birthYear: Int? = nil
     var smsCapture = true
-    var screenshotCapture = true
-    /// On like the others: no email reaches the app until you add the Email automation, so off only turned it away.
-    var emailCapture = true
     var faceID = true
     var hideAmounts = false
     var indianFormat = true
     var showPaise = false
+    /// The taps, clicks and chimes (Blip).
+    var appSounds = true
     var notifyReview = true
     var notifyBills = true
     var notifyGroups = true
@@ -831,6 +955,8 @@ struct AppSettings: Codable, Hashable, Sendable {
     var notifyGoals = true
     var notifyIncome = true
     var notifyPlan = true
+    /// Groups whose pushes you muted, by group id. The server's push worker reads it (`mutedGroups`).
+    var mutedGroups: [String] = []
 
     /// The UPI ID friends pay you on: the first of yours.
     var mainUPI: String { Ledger.mainUPI(upi) }
@@ -845,7 +971,7 @@ struct AppSettings: Codable, Hashable, Sendable {
 // MARK: - Wren
 
 enum AIAction: Hashable, Sendable {
-    case openGroups, openBudgets, openBills, openGoals, openPlan, openInvest, addGoal, openRecurring, openInsights
+    case openGroups, openBudgets, openBills, openGoals, openPlan, openInvest, addGoal, openRecurring, openInsights, openPicture
 
     var label: String {
         switch self {
@@ -858,6 +984,7 @@ enum AIAction: Hashable, Sendable {
         case .addGoal: return "Add a goal"
         case .openRecurring: return "See repeats"
         case .openInsights: return "Month insights"
+        case .openPicture: return "Your financial picture"
         }
     }
 }

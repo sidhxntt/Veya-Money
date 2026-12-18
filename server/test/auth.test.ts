@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, productionProblems } from '../src/config.js';
+import { prisma } from '../src/lib/db.js';
 import { demoPhone } from '../src/lib/demoSeed.js';
 import { logger } from '../src/lib/logger.js';
 import { api, newPhone, signIn } from './helpers.js';
@@ -74,11 +75,32 @@ describe('auth', () => {
     const s = await signIn();
     const r1 = await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
     expect(r1.body.refreshToken).not.toBe(s.refreshToken);
-    // Replaying the first token looks like theft: every session is revoked.
+    // Past the grace period, replaying the first token looks like theft: every session is revoked.
+    await prisma.session.updateMany({
+      where: { userId: s.userId },
+      data: { rotatedAt: new Date(Date.now() - (config.REFRESH_REUSE_GRACE_SECONDS + 5) * 1000) },
+    });
     await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(401);
     await api().post('/v1/auth/refresh').send({ refreshToken: r1.body.refreshToken }).expect(401);
     // Access tokens from those sessions stop working straight away too.
     await api().get('/v1/me').set({ Authorization: `Bearer ${r1.body.accessToken}` }).expect(401);
+  });
+
+  // A7: the phone sent its refresh token, the server rotated it, and the reply never arrived (iOS suspended
+  // the app, or the connection dropped). Sending the same token again soon after is that phone retrying,
+  // not a thief: it gets a fresh pair and nobody is signed out.
+  it('takes the previous refresh token again within the grace period', async () => {
+    const s = await signIn();
+    const lost = await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
+    const retry = await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
+    // The same refresh token comes back: a retry mints nothing new, so a stolen copy can't fork the session.
+    expect(retry.body.refreshToken).toBe(lost.body.refreshToken);
+    await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
+    expect(await prisma.session.count({ where: { userId: s.userId } })).toBe(1);
+    await api().get('/v1/me').set({ Authorization: `Bearer ${retry.body.accessToken}` }).expect(200);
+    // The retried pair keeps working, and so does the session's next rotation.
+    const next = await api().post('/v1/auth/refresh').send({ refreshToken: retry.body.refreshToken }).expect(200);
+    await api().get('/v1/me').set({ Authorization: `Bearer ${next.body.accessToken}` }).expect(200);
   });
 
   it('logs out', async () => {

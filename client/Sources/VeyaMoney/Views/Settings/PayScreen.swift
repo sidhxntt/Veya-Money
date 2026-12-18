@@ -371,11 +371,10 @@ struct PayScreen: View {
 
     private var person: PayPerson? { people.indices.contains(who) ? people[who] : nil }
     private var shape: [[Double]] { PayShapes.all[who % PayShapes.all.count] }
-    /// What's in your bank, when the app knows.
-    private var bank: Int? {
-        let total = store.balances.values.reduce(0) { $0 + $1.amount }
-        return store.balances.isEmpty ? nil : total
-    }
+    /// What's in your bank, when the app knows: the last SMS balances, rolled forward by what was logged since.
+    private var bank: Int? { store.bankTotal?.amount }
+    /// Rolled forward from logged payments rather than an SMS figure: shown as "about".
+    private var bankIsEstimate: Bool { store.bankTotal?.estimate ?? false }
     var body: some View {
         GeometryReader { geo in
             let fit = min(geo.size.width / PayEngine.w, geo.size.height / PayEngine.h)
@@ -526,7 +525,7 @@ struct PayScreen: View {
                             Text("\(net > 0 ? "you're owed" : "you owe") \(Text(store.inr(abs(net))).foregroundStyle(paper).fontWeight(.medium))")
                         }
                     } else if let bank {
-                        Text("\(Text(store.inr(bank)).foregroundStyle(paper).fontWeight(.medium)) in the bank")
+                        Text("\(bankIsEstimate ? "about " : "")\(Text(store.inr(bank)).foregroundStyle(paper).fontWeight(.medium)) in the bank")
                     } else if store.totalOwedToMe > 0 {
                         Text("\(Text(store.inr(store.totalOwedToMe)).foregroundStyle(paper).fontWeight(.medium)) owed to you")
                     }
@@ -766,7 +765,7 @@ struct PayScreen: View {
                     .font(.system(size: 13.5)).foregroundStyle(Color(hex: 0xA2A2AA))
                 HStack(spacing: 7) {
                     PayMark().fill(tone).frame(width: 16, height: 12)
-                    Text(bank.map { "\(store.inr(max(0, $0 - amount))) left after this" } ?? "bank to bank, no fee")
+                    Text(bank.map { "\(bankIsEstimate ? "about " : "")\(store.inr(max(0, $0 - amount))) left after this" } ?? "bank to bank, no fee")
                 }
                 .font(.system(size: 13.5).monospacedDigit())
                 .foregroundStyle(tone)

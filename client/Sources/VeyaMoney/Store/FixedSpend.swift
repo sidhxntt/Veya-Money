@@ -49,16 +49,22 @@ extension AppStore {
         let day: Int
         let category: Category
         let kind: String
+        /// Its day has passed and it isn't paid: still counted until it's paid or skipped.
+        var overdue = false
     }
 
-    /// Bills, EMIs, subscriptions and your own monthly entries still due this month.
+    /// Bills, EMIs, subscriptions and your own monthly entries still due this month. A bill or EMI whose day has
+    /// passed unpaid stays in, as overdue, until it's paid or skipped; a quarterly, yearly or one-off bill is in only
+    /// in its own months.
     var upcomingFixed: [UpcomingFixed] {
         var out: [UpcomingFixed] = []
-        for bill in bills where !bill.paid && bill.due >= today && !bill.notSpending {
-            out.append(UpcomingFixed(id: "b\(bill.id)", title: bill.name, amount: bill.amount, day: bill.due, category: bill.category, kind: "Bill"))
+        for bill in bills where isOwed(bill) && !bill.notSpending {
+            out.append(UpcomingFixed(id: "b\(bill.id)", title: bill.name, amount: bill.amount, day: bill.due, category: bill.category, kind: "Bill",
+                                     overdue: isOverdue(bill)))
         }
-        for emi in planner.emis where !emi.paidThisMonth && emi.day >= today {
-            out.append(UpcomingFixed(id: "e\(emi.id)", title: "\(emi.name) EMI", amount: emi.amount, day: emi.day, category: .bills, kind: "EMI"))
+        for emi in planner.emis where emi.isOwed {
+            out.append(UpcomingFixed(id: "e\(emi.id)", title: "\(emi.name) EMI", amount: emi.amount, day: emi.day, category: .bills, kind: "EMI",
+                                     overdue: emi.isOverdue(today: today)))
         }
         for sub in subscriptions {
             guard let day = renewalDay(sub), day >= today else { continue }
@@ -78,18 +84,23 @@ extension AppStore {
 
     // MARK: - Month-end estimate
 
-    /// Fixed costs once (what's paid plus what's still due) and day-to-day spending at today's pace.
+    /// Fixed costs once (what's paid plus what's still due) and day-to-day spending at today's pace, or at last
+    /// month's before the 5th (`PlanMath.projectedFlexible`).
     var projectedMonthSpend: Int {
-        let fraction = Double(today) / Double(daysInMonth(ago: 0))
-        return fixedSpend(monthsAgo: 0) + fixedStillDue + Int(Double(flexibleSpend(monthsAgo: 0)) / max(0.01, fraction))
+        let last: Int? = pastLoggedMonths.contains(1) ? flexibleSpend(monthsAgo: 1) : nil
+        let flexible = PlanMath.projectedFlexible(spent: flexibleSpend(monthsAgo: 0), day: today, days: daysInMonth(ago: 0),
+                                                  lastMonth: last, lastMonthDays: daysInMonth(ago: 1))
+        return fixedSpend(monthsAgo: 0) + fixedStillDue + flexible
     }
 
     /// The same estimate for one category, for budgets.
     func projectedSpend(_ category: Category) -> Int {
-        let fraction = Double(today) / Double(daysInMonth(ago: 0))
         let spent = spendByCategory(monthsAgo: 0)[category] ?? 0
         let fixed = min(spent, fixedByCategory(monthsAgo: 0)[category] ?? 0)
         let due = upcomingFixed.filter { $0.category == category }.reduce(0) { $0 + $1.amount }
-        return fixed + due + Int(Double(spent - fixed) / max(0.01, fraction))
+        let lastSpent = spendByCategory(monthsAgo: 1)[category] ?? 0
+        let last: Int? = pastLoggedMonths.contains(1) ? max(0, lastSpent - (fixedByCategory(monthsAgo: 1)[category] ?? 0)) : nil
+        return fixed + due + PlanMath.projectedFlexible(spent: spent - fixed, day: today, days: daysInMonth(ago: 0),
+                                                        lastMonth: last, lastMonthDays: daysInMonth(ago: 1))
     }
 }

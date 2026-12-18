@@ -16,11 +16,15 @@ struct GlassChain: View {
         var a0: Double, a1: Double, first: Double
         var tilt: Double
 
-        /// The splash: a band of links arched over the dot board, under the wordmark.
-        static let splash = Arc(cx: 0, cy: -0.05, r: 0.72, s: 0.34, a0: -1.2, a1: 1.2, first: -1.4, tilt: 0.16)
+        /// Where the website's hero hangs it in a tall window (web/src/lib/chain.ts › arcFor). The sign-in screen's,
+        /// and the launch opening's, whose dots land on it.
+        static let site = Arc(cx: 0.1, cy: -0.2, r: 0.8, s: 0.43, a0: -1.1, a1: 1.0, first: -1.22, tilt: 0.16)
     }
 
-    var arc: Arc = .splash
+    /// While the launch opening plays, when it started: the chain turns on its clock, so its dots land on the links.
+    @MainActor static var started: Date?
+
+    var arc: Arc = .site
     var pace: Double = 1
 
     @State private var sim = ChainSim()
@@ -33,7 +37,7 @@ struct GlassChain: View {
         let arc = self.arc
         return GeometryReader { geo in
             TimelineView(.animation(minimumInterval: 1 / 60, paused: !visible || reduced)) { context in
-                let f = engine.step(to: context.date, arc: arc, pace: pace, still: reduced)
+                let f = engine.step(to: context.date, arc: arc, pace: pace, still: reduced, opening: Self.started)
                 Rectangle()
                     .colorEffect(ShaderLibrary.glassChain(
                         .float2(geo.size),
@@ -55,7 +59,7 @@ struct GlassChain: View {
 }
 
 /// The chain's clock, its pose and the glare. Not observed: the timeline reads it.
-private final class ChainSim {
+final class ChainSim {
     struct Frame {
         var centres: [Float]
         var turns: [Float]
@@ -76,7 +80,7 @@ private final class ChainSim {
     private var strength = 1.0
     private var last: Date?
 
-    func step(to now: Date, arc: GlassChain.Arc, pace: Double, still: Bool) -> Frame {
+    func step(to now: Date, arc: GlassChain.Arc, pace: Double, still: Bool, opening: Date? = nil) -> Frame {
         if still {
             clock = Self.t0
             glareClock = Self.t0
@@ -87,7 +91,7 @@ private final class ChainSim {
             last = now
             if dt > 0 {
                 let s = dt * max(0.2, pace)
-                clock += s
+                clock = opening.map { Self.t0 + max(0, now.timeIntervalSince($0)) } ?? clock + s
                 age += s
                 if age > 3 { glareClock += s }
                 let (to, lit) = Self.glare(at: glareClock)
@@ -97,7 +101,7 @@ private final class ChainSim {
                 strength += (lit - strength) * k
             }
         }
-        let (centres, turns) = Self.pose(arc, roll: 0.5 + clock * 0.24)
+        let (centres, turns) = Self.pose(arc, roll: Self.roll(at: clock))
         return Frame(centres: centres, turns: turns, glare: Self.point(arc, along), strength: strength, along: along)
     }
 
@@ -118,8 +122,12 @@ private final class ChainSim {
         return k * k * (3 - 2 * k)
     }
 
+    /// How far the chain has rolled about its own axis, and the same counted from its first frame.
+    static func roll(at clock: Double) -> Double { 0.5 + clock * 0.24 }
+    static func roll(after elapsed: Double) -> Double { roll(at: t0 + elapsed) }
+
     /// The links' places and turns: each on the arc, rolled `roll + i × 90°` about its own long axis.
-    private static func pose(_ a: GlassChain.Arc, roll: Double) -> ([Float], [Float]) {
+    static func pose(_ a: GlassChain.Arc, roll: Double) -> ([Float], [Float]) {
         let pitch: Double = 2 * (le + r1 - r2) * 0.93 * a.s
         let step: Double = 2 * asin(pitch / (2 * a.r))
         let cx = cos(a.tilt), sx = sin(a.tilt)

@@ -9,6 +9,7 @@ import { body } from '../lib/validate.js';
 import { me } from '../middleware/auth.js';
 import { aiLimiter } from '../middleware/rateLimit.js';
 import { wrenRequests, wrenTokens } from '../lib/metrics.js';
+import { storyText } from '../services/magazine.js';
 
 export const aiRouter = Router();
 
@@ -18,6 +19,7 @@ export const aiRouter = Router();
  */
 export const AI_ACTIONS = [
   'openGroups', 'openBudgets', 'openBills', 'openGoals', 'openPlan', 'openInvest', 'addGoal', 'openRecurring', 'openInsights',
+  'openPicture',
 ] as const;
 export type AIActionName = (typeof AI_ACTIONS)[number];
 
@@ -28,6 +30,9 @@ Only use the numbers in the context you are given. If something isn't there, say
 You may explain general ideas (what an emergency fund is, how equity differs from debt) and point to the
 app's Invest tab, but never recommend specific funds, stocks or products, and never give tax or legal advice;
 suggest a SEBI-registered adviser for those.
+The context's "picture" is the user's financial picture: net worth, cash, what they keep each month, card dues
+(carried or not), loans with what's left and their rates, and holdings by type. Use it for questions about where
+they stand, and offer openPicture for it.
 Always answer in text. When a screen in the app would help, also call open_screen once with it.`;
 
 const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [{
@@ -49,6 +54,10 @@ const chatInput = z.object({
    * month's spend by category, plan, goals, bills due. Never raw SMS or statements.
    */
   context: z.record(z.string(), z.unknown()).optional(),
+  /** The card in the app the question is about ("Pace in December") and the figures on it. */
+  about: z.object({ title: z.string().min(1).max(200), facts: z.string().max(4000) }).optional(),
+  /** A magazine story it is about, "<week>:<position>": read from the server's own copy. */
+  story: z.string().max(20).optional(),
 });
 
 /** Today's date in India, YYYY-MM-DD: the day Wren's cap counts against. */
@@ -93,7 +102,13 @@ async function prepare(userId: string, input: z.infer<typeof chatInput>) {
   if (!config.FEATURE_WREN) throw unavailable('Wren is taking a short break');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
   if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
-  const system = input.context ? `${SYSTEM}\n\nThe user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}` : SYSTEM;
+  const article = input.story ? await storyText(input.story) : null;
+  const system = [
+    SYSTEM,
+    input.context && `The user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}`,
+    input.about && `They are asking from this card in the app, so answer about it first. ${input.about.title}:\n${input.about.facts}`,
+    article && `They are asking about this story from the app's weekly magazine. Answer from it, and say so when something isn't in it:\n${article}`,
+  ].filter(Boolean).join('\n\n');
   const fallback = FALLBACK_MODELS.has(config.AI_MODEL);
   return {
     model: config.AI_MODEL,

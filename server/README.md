@@ -11,7 +11,7 @@ Stack: Node 22, Express 5, TypeScript, Prisma 7 and Postgres 16. BullMQ on Redis
 Most of the product runs on the phone. The iOS app is about 30,000 lines of Swift; this backend is about 2,000 lines of TypeScript (Nov 2026).
 
 **On the phone:**
-- Reading money: SMS, email and screenshot parsing, categories, rules, the review queue.
+- Reading money: SMS parsing, categories, rules, the review queue.
 - All money-plan maths: safe to spend, buckets, the 10 plan styles, goal schedules, debt payoff, sinking funds.
 - The Invest tab's risk profile and asset split.
 - Insights, statements, and how splits and balances are shown.
@@ -25,7 +25,7 @@ Most of the product runs on the phone. The iOS app is about 30,000 lines of Swif
 
 **Why it's built this way:**
 - Fast, and works offline.
-- Private: SMS and transaction details never leave the device, which keeps DPDP Act exposure small and trust high.
+- Private: your SMS never leave the iPhone (only a fingerprint of each syncs); the payments they describe do sync to your account. Keeps DPDP Act exposure small and trust high.
 - The server stays small and cheap.
 
 **The trade-offs:**
@@ -67,6 +67,7 @@ Other commands are listed by `make help`: `make test`, `make migration name=…`
 - **worker** runs BullMQ jobs:
   - `push` sends through APNs. Without APNs keys it only logs the push.
   - `reminders` runs daily at 09:00 IST and pushes for unpaid bills and EMIs due today or in 3 days.
+  - `magazine` runs hourly and writes the week's issue of the money magazine once (`src/services/magazine.ts`): the first run of the week that gets through does, later ones find it there, and a week gets at most 4 attempts.
   - `cleanup` runs daily at 03:30 IST. It deletes `Idempotency-Key` replies after 24 hours, expired sessions, and invites a week after they expire.
 - **postgres**, **redis**, **storage** (RustFS, a local S3; plus **storage-init**, which makes the `veyamoney-receipts` bucket).
 
@@ -135,9 +136,15 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `GET /v1/groups/:id/activity`
 
 **Invites**
-- `POST /v1/groups/:id/invites` → `{code, link: "veyamoney://invite/CODE"}`. Valid for 14 days.
-- `GET /v1/invites/:code`: group name and members, with who's unclaimed. The kitty and deleted accounts aren't listed.
-- `POST /v1/invites/:code/accept` `{memberId?}`: claim an existing member ("I'm Rohan") or join as someone new. A claimed guest becomes a member.
+- `POST /v1/groups/:id/invites` `{memberId?}` → `{code, link: "veyamoney://invite/CODE", expiresAt, memberId}`. Valid for 14 days.
+  - No body: the group's own link. Anyone holding it can join.
+  - `memberId`: a personal link for one person added by name who hasn't joined. It works once, for them; a new one ends the one before.
+- `POST /v1/groups/:id/invites/reset`: ends every group link at once and returns a new one. Personal links stay.
+- `GET /v1/invites/:code`: group name and members, with who's unclaimed. The kitty and deleted accounts aren't listed. A personal link adds `for: {id, name}` ("Is this you?") and `invitedBy`.
+- `POST /v1/invites/:code/accept` `{memberId?}`: claim an existing member ("I'm Rohan") or join as someone new. A personal link always joins as its person. The row takes the account's own name, and a claimed guest becomes a member.
+- `DELETE /v1/groups/deleted`: deletes for good every group you made and deleted (Recently deleted, emptied). `{removed}`.
+- `PATCH /v1/groups/:id/members/:memberId` also takes `role: "member"` (a one-off guest becomes a member). It never puts an account on a row: a place in a group is joined only from that group's own invite (its group link, or the personal link made for that place). Joining one group joins no other.
+- `POST /v1/groups/:id/members/:memberId/unclaim`: the owner undoes a join. The row goes back to "not joined yet" with its balance.
 - Opening and accepting share a limit of 30 per 15 minutes per user (`429 rate_limited`), so codes can't be guessed by trying them.
 
 **Other**
@@ -150,7 +157,11 @@ All `/v1` routes except `/v1/auth/*` need a bearer token.
 - `POST /v1/uploads` `{contentType, size}` → `{key, size, uploadUrl, method, headers, expiresIn}`. PUT the file to `uploadUrl` and save `key` on the expense.
   - `size` is the file's exact size in bytes, 1 byte to 10 MB. It's signed into the URL, so storage refuses a file of any other size.
 - `GET /v1/uploads/url?key=`: a 1-hour link to view a receipt. Works for your own receipts or ones in your groups.
-- `POST /v1/ai/chat` `{messages, context?}` → `{reply, actions}`.
+- `GET /v1/magazine` → `{status: "ready"|"none"|"off", issue}`: the newest weekly issue, the same for everyone. Only reads; the worker writes.
+  - Written by `AI_MODEL` with Anthropic's web search tool, limited to the sites in `DOMAINS`. Web search must be allowed for the organisation in the Claude Console, and is billed per search on top of tokens.
+  - A story is kept only if it cites a page the searches returned, is about India, and doesn't tell people what to buy. Fewer than three left: no issue, last week's stays.
+- `POST /v1/ai/chat` `{messages, context?, about?, story?}` → `{reply, actions}`.
+  - `about` `{title, facts}`: the card in the app the question is about and its figures. `story` `"<week>:<position>"`: a magazine story, read from the server's own copy.
   - Through Anthropic's SDK (two automatic retries): effort `low` (short chat answers), `max_tokens` 2,000, and Anthropic's default fallback model (`fallbacks: "default"`) when the model declines; a declined question gets a plain reply.
   - `actions` are screens Claude offers a button for (`openGoals`, `openInvest`, …).
   - `POST /v1/ai/chat/stream` is the same but streamed: `event: text` many times, then `event: done` with the actions.
@@ -190,6 +201,7 @@ Sync cursors use Postgres sequences. A write that commits slightly after a later
 - who can edit and remove members, receipts on expenses
 - settling up and leaving, account deletion
 - uploads, reminders and Wren's daily cap
+- the weekly magazine: what's kept, one issue a week, and Wren on a story
 - daily cleanup, receipts removed on account deletion, group ownership hand-over
 
 To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localhost:5432/veyamoney_test npm test`
@@ -204,10 +216,16 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
   `HEALTHCHECK` on it; run the worker from the same image with the health check off.
 - **Timeouts**: requests 90 s, headers 20 s, keep-alive 65 s (longer than a load balancer's usual 60 s).
 - **App config** (`GET /v1/app/config`, no sign-in): `MIN_APP_VERSION` makes older apps show "Update Veya Money"
-  (with `APP_STORE_URL` as the button); `FEATURE_WREN` and `FEATURE_INVITES` switch those off in the app and here.
+  (with `APP_STORE_URL` as the button); `FEATURE_WREN`, `FEATURE_INVITES` and `FEATURE_MAGAZINE` switch those off in the app and here.
+  `PARSER_WORDS` changes the bank SMS reader's word lists without a release (see `.env.example`; raise its version each time).
+- **Unread SMS** (`POST /v1/captures/unread`): the app counts bank SMS it couldn't read, by bank and reason, never the
+  text, amounts or names (`veyamoney_sms_unread_total`, alert "Bank SMS going unread").
+- **SMS sent in** (`POST /v1/captures/report`): one SMS someone chose to send after seeing it, every digit already X
+  (a digit is refused), not linked to the account, deleted after 90 days by the cleanup job.
 - **Admin** (needs `ADMIN_TOKEN`, as `Authorization: Bearer …`; every call is logged):
-  - `GET /admin/jobs?queue=push|reminders|cleanup&state=failed` lists background jobs, `POST /admin/jobs/:queue/:id/retry` runs one again.
+  - `GET /admin/jobs?queue=push|reminders|cleanup|magazine&state=failed` lists background jobs, `POST /admin/jobs/:queue/:id/retry` runs one again.
   - `GET /admin/users/:id`: one account at a glance (sign-ins, sessions, devices, synced records, groups and balances).
+  - `GET /admin/sms-reports?bank=hdfc`: SMS sent in because one was read wrong, newest first.
 - **CI**: `.github/workflows/ci.yml` runs the typecheck, the tests (as `make test` does) and `npm audit` on every push,
   and builds the website. Dependabot (`.github/dependabot.yml`) opens weekly update pull requests.
 
@@ -220,6 +238,7 @@ To run them outside Docker: `DATABASE_URL=postgres://veyamoney:veyamoney@localho
   - `db_pool_connections` (total, idle, waiting), `queue_jobs` (waiting, delayed, active, failed per queue)
   - `wren_requests_total` (answered, declined, error), `wren_tokens_total` (input, output)
   - `push_notifications_total`, `jobs_total`, `reminders_queued_total`, plus Node's own (memory, CPU, event loop lag)
+  - `sms_unread_total` (bank, reason, words: builtin, current or older), `sms_reports_total` (bank, problem)
 - **Locally**: `make observe` starts everything plus Prometheus, Loki, Alloy and Grafana, and opens the
   "Veya Money" dashboard on http://localhost:3001: requests, slow routes, errors, connections, queues, pushes,
   Wren, memory, and the API's and worker's logs (errors and warnings on their own). It sets `LOG_PRETTY=false`

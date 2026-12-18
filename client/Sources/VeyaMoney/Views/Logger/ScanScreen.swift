@@ -105,8 +105,9 @@ final class ScanCamera: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputS
     }
 
     let session = AVCaptureSession()
-    /// Each look at the frame: the page, if there is one, and the upright frame's size.
-    var onLook: (@MainActor @Sendable (ScanQuad?, CGSize) -> Void)?
+    typealias Look = @MainActor @Sendable (ScanQuad?, CGSize) -> Void
+    /// Each look at the frame: the page, if there is one, and the upright frame's size. Only touched on `queue`.
+    private var onLook: Look?
 
     private let queue = DispatchQueue(label: "veyamoney.scan.camera", qos: .userInitiated)
     private let output = AVCaptureVideoDataOutput()
@@ -126,6 +127,11 @@ final class ScanCamera: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputS
     static let sampleName = "ScanSample"
     static let sampleCorners = ScanQuad(tl: CGPoint(x: 0.3348, y: 0.7778), tr: CGPoint(x: 0.7667, y: 0.7479),
                                         br: CGPoint(x: 0.6652, y: 0.2827), bl: CGPoint(x: 0.2333, y: 0.3125))
+
+    /// On the camera's queue, where it's read: set from the main thread it could be freed in the middle of a look.
+    func watch(_ look: Look?) {
+        queue.async { self.onLook = look }
+    }
 
     func start(_ done: @escaping @MainActor @Sendable (Access) -> Void) {
         #if targetEnvironment(simulator)
@@ -309,7 +315,9 @@ final class ScanCamera: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputS
                 flatten.topRight = CGPoint(x: quad.tr.x * size.width, y: quad.tr.y * size.height)
                 flatten.bottomRight = CGPoint(x: quad.br.x * size.width, y: quad.br.y * size.height)
                 flatten.bottomLeft = CGPoint(x: quad.bl.x * size.width, y: quad.bl.y * size.height)
-                if let out = flatten.outputImage { page = out }
+                // A page seen nearly edge-on flattens to something huge (or endless): keep the plain frame then.
+                if let out = flatten.outputImage, !out.extent.isInfinite, !out.extent.isEmpty,
+                   out.extent.width <= size.width * 1.5, out.extent.height <= size.height * 1.5 { page = out }
             }
             let small = frame.transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
             guard let still = self.context.createCGImage(small, from: small.extent),
@@ -394,7 +402,7 @@ final class ScanFlow {
 
     func begin(_ kind: ScanKind) {
         self.kind = kind
-        camera.onLook = { [weak self] quad, size in self?.see(quad, size: size) }
+        camera.watch { [weak self] quad, size in self?.see(quad, size: size) }
         camera.start { [weak self] access in
             self?.access = access
             self?.searchStart = Date()
@@ -403,7 +411,7 @@ final class ScanFlow {
 
     func end() {
         ring?.cancel()
-        camera.onLook = nil
+        camera.watch(nil)
         camera.stop()
     }
 
@@ -723,12 +731,39 @@ private struct ScanQuadShape: Shape {
 /// "Choose a photo" on the no-camera screen. (A PhotosPicker label has to be a plain view.)
 private struct ScanPhotoLabel: View {
     let tone: Color
+    let busy: Bool
 
     var body: some View {
-        Label("Choose a photo", systemImage: "photo.on.rectangle")
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 18).frame(height: 40)
-            .background(Capsule().fill(tone))
+        HStack(spacing: 8) {
+            if busy { ProgressView().controlSize(.small).tint(.white) } else { Image(systemName: "photo.on.rectangle") }
+            Text(busy ? "Reading\u{2026}" : "Choose a photo")
+        }
+        .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+        .padding(.horizontal, 18).frame(height: 40)
+        .background(Capsule().fill(tone))
+    }
+}
+
+/// The library, beside the shutter.
+private struct ScanLibraryLabel: View {
+    let busy: Bool
+
+    var body: some View {
+        VStack(spacing: 5) {
+            ZStack {
+                if busy {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "photo.on.rectangle").font(.system(size: 18, weight: .semibold))
+                }
+            }
+            .frame(width: 48, height: 48)
+            .background(TillGlass(shape: Circle()))
+            Text(busy ? "Reading\u{2026}" : "Photos").font(.system(size: 11.5, weight: .semibold))
+        }
+        .foregroundStyle(.white)
+        .frame(width: 76, height: 72)
+        .contentShape(Rectangle())
     }
 }
 
@@ -742,8 +777,9 @@ struct ScanScreen: View {
     @Environment(\.openURL) private var openURL
     @State private var flow = ScanFlow()
     @State private var outline = ScanOutline()
-    /// A photo picked instead, when there's no camera.
+    /// A photo picked instead of taking one.
     @State private var photo: PhotosPickerItem?
+    @State private var readingPhoto = false
     @Namespace private var segment
 
     private let tone = Till.toneColor
@@ -762,6 +798,29 @@ struct ScanScreen: View {
         .preferredColorScheme(.dark)
         .onAppear { flow.begin(start) }
         .onDisappear { flow.end() }
+        .onChange(of: photo) { _, item in
+            if let item { read(item) }
+        }
+    }
+
+    /// A photo from the library goes through the same reading as a page from the camera.
+    private func read(_ item: PhotosPickerItem) {
+        readingPhoto = true
+        flow.camera.setLooking(false)
+        Task { @MainActor in
+            defer {
+                readingPhoto = false
+                photo = nil
+            }
+            guard let data = await PhotoIntake.load(item), let image = UIImage(data: data) else {
+                flow.retake()
+                store.showToast(PhotoIntake.failed)
+                return
+            }
+            let found = await ReceiptReader.read(data)
+            flow.end()
+            onFinish(ScanResult(image: image, data: data, found: found))
+        }
     }
 
     private func screen(size: CGSize, top: CGFloat, bottom: CGFloat) -> some View {
@@ -880,7 +939,8 @@ struct ScanScreen: View {
             Text(switchedOff ? "Camera is off for Veya Money" : "No camera to scan with").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
             Text(switchedOff ? "Turn it on in Settings, or pick a photo of the bill." : "Pick a photo of the bill instead.")
                 .font(.system(size: 14)).foregroundStyle(.white.opacity(0.6))
-            PhotosPicker(selection: $photo, matching: .images) { ScanPhotoLabel(tone: tone) }
+            PhotosPicker(selection: $photo, matching: .images) { ScanPhotoLabel(tone: tone, busy: readingPhoto) }
+                .disabled(readingPhoto)
                 .buttonStyle(.plain)
                 .padding(.top, 6)
             if switchedOff {
@@ -895,16 +955,6 @@ struct ScanScreen: View {
         }
         .multilineTextAlignment(.center)
         .frame(width: size.width, height: size.height)
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            Task { @MainActor in
-                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
-                    store.showToast("Couldn\u{2019}t open that photo")
-                    return
-                }
-                onFinish(ScanResult(image: image, data: data, found: await ReceiptReader.read(data)))
-            }
-        }
     }
 
     // MARK: Top
@@ -971,6 +1021,7 @@ struct ScanScreen: View {
         case .unknown: return "Starting the camera"
         default: break
         }
+        if readingPhoto { return "Reading your photo" }
         switch flow.phase {
         case .search: return flow.auto ? "Looking for a \(thing)" : flow.quad == nil ? "Tap to scan" : "Looking for a \(thing)"
         case .lock: return flow.auto ? "Hold still" : "Ready · tap to scan"
@@ -1103,7 +1154,17 @@ struct ScanScreen: View {
                 .position(x: size.width / 2, y: shutterY - 130 + (size.height - shutterY + 130) / 2)
                 .allowsHitTesting(false)
             modeRow(width: size.width).position(x: size.width / 2, y: shutterY - 73)
-            pageStack.position(x: 54, y: shutterY)
+            // The library until a page is taken (and again while looking for another), then the pages.
+            if flow.pages.isEmpty || flow.phase == .search {
+                PhotosPicker(selection: $photo, matching: .images) { ScanLibraryLabel(busy: readingPhoto) }
+                    .buttonStyle(.plain)
+                    .disabled(readingPhoto)
+                    .accessibilityLabel(readingPhoto ? "Reading the photo" : "Choose a photo")
+                    .position(x: 54, y: shutterY + 6)
+                    .opacity(flow.access == .denied ? 0 : 1)
+            } else {
+                pageStack.position(x: 54, y: shutterY)
+            }
             shutterButton.position(x: size.width / 2, y: shutterY)
             useButton.position(x: size.width - 28 - 44, y: shutterY)
         }
@@ -1344,7 +1405,8 @@ enum ReceiptReader {
         let hasRupee = line.contains("₹") || line.lowercased().contains("rs") || line.lowercased().contains("inr")
         return regex.matches(in: line, range: NSRange(location: 0, length: text.length)).compactMap { match in
             let whole = text.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: "")
-            guard let base = Double(whole) else { return nil }
+            // A long run of digits is a GSTIN, an invoice or a bank reference, never an amount (and is too big for one).
+            guard whole.count <= 9, let base = Double(whole) else { return nil }
             var fraction = 0.0
             let decimals = match.range(at: 2)
             if decimals.location != NSNotFound, let value = Double("0." + text.substring(with: decimals)) { fraction = value }
@@ -1405,7 +1467,7 @@ enum ReceiptReader {
                 any = true
             }
         }
-        return any && sum > 0 ? Int(sum.rounded()) : nil
+        return any && sum > 0 && sum < 1_000_000 ? Int(sum.rounded()) : nil
     }
 
     private nonisolated static let kinds: [(Category, [String])] = [

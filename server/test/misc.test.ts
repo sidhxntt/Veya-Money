@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { prisma } from '../src/lib/db.js';
 import { runDailyReminders } from '../src/worker/reminders.js';
 import { api, signIn } from './helpers.js';
 
@@ -75,6 +76,50 @@ describe('daily reminders', () => {
     // 11:00 pm UTC on 11 Nov is already 12 Nov in India.
     const due = (await runDailyReminders(new Date('2026-11-11T23:00:00Z'))).filter((d) => d.userId === s.userId);
     expect(due.map((d) => `${d.id}:${d.when}`).sort()).toEqual(['emi:soon', 'soon:soon', 'today:today']);
+  });
+
+  it('a bill paid last month is due again this month, and not again in the month it was paid', async () => {
+    const s = await signIn();
+    const paid = (forMonth?: string) => ({ name: 'Rent', amount: 100, due: 2, paid: true, ...(forMonth ? { forMonth } : {}) });
+    await api().post('/v1/sync/push').set(s.auth).send({
+      changes: [
+        { entity: 'bill', id: 'december', op: 'upsert', data: paid('2026-12') },
+        { entity: 'bill', id: 'january', op: 'upsert', data: paid('2027-01') },
+        { entity: 'bill', id: 'older-app', op: 'upsert', data: paid() },
+        { entity: 'emi', id: 'emi', op: 'upsert', data: { name: 'Bike', amount: 100, day: 2, monthsLeft: 2, paidThisMonth: true, forMonth: '2026-12' } },
+      ],
+    }).expect(200);
+    await prisma.record.updateMany({ where: { userId: s.userId, id: 'older-app' }, data: { updatedAt: new Date('2026-12-03T06:00:00Z') } });
+    const on = async (day: string) =>
+      (await runDailyReminders(new Date(`${day}T04:00:00Z`))).filter((d) => d.userId === s.userId).map((d) => `${d.id}:${d.when}`).sort();
+    expect(await on('2026-12-02')).toEqual([]);
+    // 30 December: what's due on 2 January is in January.
+    expect(await on('2026-12-30')).toEqual(['december:soon', 'emi:soon', 'older-app:soon']);
+    expect(await on('2027-01-02')).toEqual(['december:today', 'emi:today', 'older-app:today']);
+  });
+
+  it('a quarterly, yearly or one-off bill reminds only in its own months, and a skipped one not that month (S10, S6)', async () => {
+    const s = await signIn();
+    const bill = (repeats: string, extra: Record<string, unknown> = {}) => ({ name: repeats, amount: 100, due: 5, repeats, ...extra });
+    await api().post('/v1/sync/push').set(s.auth).send({
+      changes: [
+        { entity: 'bill', id: 'monthly', op: 'upsert', data: bill('Monthly') },
+        { entity: 'bill', id: 'quarterly', op: 'upsert', data: bill('Quarterly', { fromMonth: '2026-10' }) },
+        { entity: 'bill', id: 'yearly', op: 'upsert', data: bill('Yearly', { fromMonth: '2026-03' }) },
+        { entity: 'bill', id: 'once', op: 'upsert', data: bill('Once', { fromMonth: '2027-01' }) },
+        { entity: 'bill', id: 'older-app', op: 'upsert', data: bill('Yearly') },
+        { entity: 'bill', id: 'skipped', op: 'upsert', data: bill('Monthly', { skipped: true, forMonth: '2027-01' }) },
+        { entity: 'emi', id: 'holiday', op: 'upsert', data: { name: 'Bike', amount: 100, day: 5, monthsLeft: 4, skipped: true, forMonth: '2027-01' } },
+      ],
+    }).expect(200);
+    const on = async (day: string) =>
+      (await runDailyReminders(new Date(`${day}T04:00:00Z`))).filter((d) => d.userId === s.userId).map((d) => d.id).sort();
+    // January: October's quarterly is due again, the one-off is due, the skipped two aren't; March's yearly isn't.
+    expect(await on('2027-01-05')).toEqual(['monthly', 'older-app', 'once', 'quarterly']);
+    // February: neither the quarterly nor the one-off; the skips were for January.
+    expect(await on('2027-02-05')).toEqual(['holiday', 'monthly', 'older-app', 'skipped']);
+    // March: the yearly's month.
+    expect(await on('2027-03-05')).toEqual(['holiday', 'monthly', 'older-app', 'skipped', 'yearly']);
   });
 
   it('a bill due on the 31st reminds on the 30th in November', async () => {

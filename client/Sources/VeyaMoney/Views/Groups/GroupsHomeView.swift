@@ -123,7 +123,9 @@ struct GroupsHomeView: View {
 
     private func card(_ i: Int, width: CGFloat, height: CGFloat, space: OpenRoom) -> some View {
         let isOpen = open == i
-        return AlmanacCard(index: i, name: name(i), sub: sub(i), open: isOpen, width: width, height: height) {
+        // The Groups card carries Join beside its name: someone else's group, from the code in their invite.
+        return AlmanacCard(index: i, name: name(i), sub: sub(i), open: isOpen, width: width, height: height,
+                           join: i == 4 && AppConfig.shared.invites) {
             switch i {
             case 0: balanceDrawing(isOpen, width: width, space: space)
             case 1: personDrawing(isOpen, width: width, space: space)
@@ -142,14 +144,23 @@ struct GroupsHomeView: View {
 
     // MARK: Header and bar
 
-    /// The title, and on its right the way to who owes what across every group. A card folds back into
+    /// The title, and on its right everyone you share groups with, then who owes what across every group. A card folds back into
     /// the stack from its own chevron, or a tap on its top.
     private var header: some View {
         HStack(spacing: 0) {
             TabHeading(title: "Groups", font: Almanac.font(35, .bold))
             // Drawn like the back button: the same outlined circle.
-            IconCircleButton(systemName: "person.2", label: "Across groups") {
-                store.push(.acrossGroups)
+            HStack(spacing: 8) {
+                IconCircleButton(systemName: "person.2", label: "People") {
+                    store.push(.people)
+                }
+                IconCircleButton(systemName: "arrow.left.arrow.right", label: "Across all groups") {
+                    store.push(.acrossGroups)
+                }
+                // Groups you deleted in the last 30 days, to bring back (R5).
+                IconCircleButton(systemName: "clock.arrow.circlepath", label: "Recently deleted groups") {
+                    store.sheet = .deletedGroups
+                }
             }
             .environment(\.till, false)
             .padding(.trailing, 20)
@@ -160,7 +171,8 @@ struct GroupsHomeView: View {
     /// starts a new group.
     private var bar: some View {
         AlmanacPill(label: "Create a group", paused: paused) {
-            store.push(.newGroup)
+            // A drawer: make a new group, or join someone's with their code. With invites paused, straight to New group.
+            if AppConfig.shared.invites { store.sheet = .startGroup } else { store.push(.newGroup) }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 56)
@@ -578,18 +590,22 @@ private struct AlmanacListRow<Leading: View, Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             leading()
+            // Nothing is cut short: a long name or line wraps, and the row grows to hold it.
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Almanac.font(17, .semibold))
                     .tracking(-0.17)
                     .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(detail)
                     .font(Almanac.font(13, .medium))
                     .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .lineLimit(1)
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The button keeps its size; the words take what's left.
             trailing()
+                .fixedSize()
         }
         .padding(.vertical, 12)
         .frame(minHeight: 62)
@@ -626,19 +642,38 @@ private struct AlmanacCard<Content: View>: View {
     let open: Bool
     let width: CGFloat
     let height: CGFloat
+    /// Join with a code, beside the name (the Groups card).
+    var join = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Almanac.radius, style: .continuous)
         ZStack(alignment: .topLeading) {
             content()
-            Text(name)
-                .font(Almanac.font(26, .bold))
-                .tracking(-0.57)
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .padding(.leading, 24)
-                .padding(.top, 17)
+            HStack(spacing: 6) {
+                Text(name)
+                    .font(Almanac.font(26, .bold))
+                    .tracking(-0.57)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if join {
+                    // Asks for the code (or the link pasted), then the join sheet opens.
+                    InviteCodeEntry {
+                        // The icon alone, in a round glass button; a 44 pt place to tap round it.
+                        Image(systemName: "ticket")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(.white.opacity(0.16)))
+                            .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .accessibilityLabel("Join a group with a code")
+                }
+            }
+            .padding(.leading, 24)
+            .padding(.top, join ? 10 : 17)
             Text(sub)
                 .font(Almanac.font(14, .medium))
                 .tracking(-0.04)

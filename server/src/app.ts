@@ -17,8 +17,9 @@ import { httpMetrics } from './lib/metrics.js';
 import { authRouter } from './routes/auth.js';
 import { capturesRouter } from './routes/captures.js';
 import { devicesRouter } from './routes/devices.js';
-import { groupsRouter, invitesRouter } from './routes/groups.js';
+import { groupsRouter, invitesRouter, peopleRouter } from './routes/groups.js';
 import { healthRouter } from './routes/health.js';
+import { magazineRouter } from './routes/magazine.js';
 import { meRouter } from './routes/me.js';
 import { syncRouter } from './routes/sync.js';
 import { linksRouter } from './routes/links.js';
@@ -73,9 +74,11 @@ export function createApp() {
   app.use('/v1/sync', authed, syncRouter);
   app.use('/v1/groups', authed, groupsRouter);
   app.use('/v1/invites', authed, invitesRouter);
+  app.use('/v1/people', authed, peopleRouter);
   app.use('/v1/devices', authed, devicesRouter);
   app.use('/v1/uploads', authed, uploadsRouter);
   app.use('/v1/ai', authed, aiRouter);
+  app.use('/v1/magazine', authed, magazineRouter);
   app.use('/v1/upi', authed, upiRouter);
   app.use('/v1/captures', authed, capturesRouter);
 

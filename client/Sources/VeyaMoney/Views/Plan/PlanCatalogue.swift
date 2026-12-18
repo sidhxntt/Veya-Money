@@ -17,11 +17,25 @@ struct PlanCatalogue: View {
 
     private var noPlanCard: some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        // Recommended from your financial picture: card debt or heavy EMIs, uneven credits, a household group.
+        let recommended = store.recommendedStyle
         return VStack(alignment: .leading, spacing: 6) {
             Text("No money plan yet").font(Knead.font(20, .bold))
-            Text("A plan tells every rupee where to go and works out what's safe to spend each day. Not sure? Split by percent suits most people.")
+            Text("A plan tells every rupee where to go and works out what's safe to spend each day.")
                 .font(Knead.font(14)).foregroundStyle(Theme.ink.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 12) {
+                PlanStyleIcon(style: recommended.style, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recommended: \(recommended.style.name)").font(Knead.font(15, .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(recommended.reason).font(Knead.font(12)).foregroundStyle(Theme.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                SmallButton(title: "Set up", style: .outline, height: 32) { store.push(.planStyle(recommended.style)) }
+            }
+            .padding(.top, 8)
         }
         .foregroundStyle(Theme.ink)
         .padding(20)
@@ -170,7 +184,7 @@ struct MoneyPlansDeck: ViewModifier {
         content.fullScreenCover(isPresented: $isPresented) {
             AuraDeck(title: "Money plans", kicker: store.plan == nil ? "Pick one to start with" : "Switch to another",
                      pickTitle: "Set up", sets: [("Plans", PlanStyle.allCases.map(card))],
-                     startID: store.planStyle?.rawValue) { id, _ in
+                     startID: store.planStyle?.rawValue ?? store.recommendedStyle.style.rawValue) { id, _ in
                 if let style = PlanStyle(rawValue: id) { store.push(.planStyle(style)) }
             }
         }
@@ -180,7 +194,8 @@ struct MoneyPlansDeck: ViewModifier {
     private func card(_ style: PlanStyle) -> DeckCard {
         let sign = signature(style)
         return DeckCard(id: style.rawValue, name: style.name,
-                        state: store.planStyle == style ? "Your plan" : "Suits \(style.suits.lowercased())",
+                        state: store.planStyle == style ? "Your plan"
+                            : store.recommendedStyle.style == style ? "Recommended for you" : "Suits \(style.suits.lowercased())",
                         note: style.tagline + ".", color: style.color, amount: nil, months: 12,
                         available: true, custom: false, figure: sign.figure, cap: sign.cap, opens: false)
     }

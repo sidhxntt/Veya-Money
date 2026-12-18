@@ -135,6 +135,12 @@ struct SinkingFund: Codable, Identifiable, Hashable, Sendable {
     /// Month it's due, 1–12.
     var month: Int
     var on = false
+    /// What's been put aside so far. Paying the bill it's tied to draws on it (PlanFollowThrough.swift).
+    var saved: Int? = nil
+    /// The bill it saves for (`Bill.id`), or "sub:<id>" for a yearly subscription.
+    var billID: String? = nil
+    /// The month this month's amount was put aside, "2026-12", so it goes in once.
+    var setAsideIn: String? = nil
 }
 
 /// What each kind of plan remembers. Kept per kind, so switching plans and back keeps your answers.
@@ -183,7 +189,7 @@ extension Planner {
     /// Kakeibo's usual home for each category.
     static func defaultPillar(_ category: Category) -> KakeiboPillar {
         switch category {
-        case .groceries, .bills, .health, .fuel, .travel: return .survival
+        case .groceries, .bills, .health, .fuel, .travel, .family: return .survival
         case .food, .drinks, .shopping: return .optional
         case .fun: return .culture
         case .gifts, .stay, .other: return .extra
@@ -218,8 +224,9 @@ extension AppStore {
         return gap == 0 ? 12 : gap
     }
 
+    /// What's still needed (the amount less what's put aside), over the months left.
     func fundPerMonth(_ fund: SinkingFund) -> Int {
-        Int((Double(fund.amount) / Double(monthsUntil(fund.month))).rounded(.up))
+        Int((Double(fundStillNeeded(fund)) / Double(monthsUntil(fund.month))).rounded(.up))
     }
 
     /// Turns rupee amounts into whole percents of income that add up to exactly 100.
@@ -249,38 +256,29 @@ extension AppStore {
     /// The leanest month of money in, or your planned income if nothing's logged yet.
     var leanIncome: Int { incomeHistory.map { $0.amount }.min() ?? monthlyIncome }
 
-    /// EMIs in the order a payoff method would clear them.
-    func debtOrder(_ method: DebtMethod, rates: [String: Double]) -> [EMI] {
-        let open = planner.emis.filter { $0.monthsLeft > 0 }
-        switch method {
-        case .snowball: return open.sorted { $0.leftToPay < $1.leftToPay }
-        case .avalanche: return open.sorted { (rates[$0.id] ?? 0) > (rates[$1.id] ?? 0) }
-        }
-    }
-
-    /// Months until every EMI is paid off, with an extra amount each month going to the first in line
-    /// and each cleared EMI's payment rolling on to the next. Interest isn't modelled.
+    /// Months until every debt is paid off (loans, and carried card dues), with an extra amount each month going
+    /// to the first in line, and what a debt doesn't need in the month it's cleared going to the next. A loan whose amount
+    /// outstanding you gave grows by its rate each month; one known only by EMIs left already has interest in it.
     func monthsToDebtFree(extra: Int, method: DebtMethod, rates: [String: Double]) -> Int {
-        var balances = debtOrder(method, rates: rates).map { (amount: $0.amount, left: $0.leftToPay) }
-        guard !balances.isEmpty else { return 0 }
+        var debts = payoffOrder(method, rates: rates).map { (pay: $0.payment, left: Double($0.balance),
+                                                             rate: $0.bearsInterest ? ($0.rate ?? 0) / 1200 : 0) }
+        guard !debts.isEmpty else { return 0 }
         var months = 0
-        while balances.contains(where: { $0.left > 0 }) && months < 600 {
+        while debts.contains(where: { $0.left > 0.5 }) && months < 600 {
             months += 1
-            var spare = extra
-            for index in balances.indices where balances[index].left > 0 {
-                let pay = min(balances[index].amount, balances[index].left)
-                balances[index].left -= pay
-                spare += balances[index].amount - pay
+            var spare = Double(extra)
+            for index in debts.indices where debts[index].left > 0.5 {
+                debts[index].left += debts[index].left * debts[index].rate
+                let pay = min(Double(debts[index].pay), debts[index].left)
+                debts[index].left -= pay
+                spare += Double(debts[index].pay) - pay
             }
-            for index in balances.indices where balances[index].left > 0 && spare > 0 {
-                let pay = min(spare, balances[index].left)
-                balances[index].left -= pay
+            for index in debts.indices where debts[index].left > 0.5 && spare > 0 {
+                let pay = min(spare, debts[index].left)
+                debts[index].left -= pay
                 spare -= pay
             }
-            // Cleared EMIs free up their payment from next month.
-            for index in balances.indices where balances[index].left == 0 && balances[index].amount > 0 {
-                balances[index].amount = 0
-            }
+            for index in debts.indices where debts[index].left <= 0.5 { debts[index].left = 0 }
         }
         return months
     }

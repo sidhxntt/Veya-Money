@@ -53,19 +53,27 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardUp = false
         }
-        .sheet(item: $store.sheet) { sheet in
+        .drawer(item: $store.sheet) { sheet in
             SheetHost(sheet: sheet)
-                .sheetDetents(sheet.detents)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
+                .drawerSize(for: sheet)
                 .environment(store)
         }
         .alert(store.confirm?.title ?? "", isPresented: $store.confirmPresented, presenting: store.confirm) { request in
-            Button(request.actionLabel, role: .destructive) {
-                request.action()
-                store.confirm = nil
+            if request.readOnly {
+                Button(request.actionLabel, role: .cancel) { store.confirm = nil }
+            } else {
+                Button(request.actionLabel, role: request.otherLabel == nil ? .destructive : nil) {
+                    request.action()
+                    store.confirm = nil
+                }
+                if let otherLabel = request.otherLabel, let other = request.other {
+                    Button(otherLabel) {
+                        other()
+                        store.confirm = nil
+                    }
+                }
+                Button("Cancel", role: .cancel) { store.confirm = nil }
             }
-            Button("Cancel", role: .cancel) { store.confirm = nil }
         } message: { request in
             Text(request.message)
         }
@@ -79,10 +87,11 @@ struct RootView: View {
 
 extension AppSheet {
     /// Nil means the sheet fits its own content (see `fitsSheetToContent`).
-    var detents: Set<PresentationDetent>? {
+    /// The split sheets open halfway and drag up to full; the rest fit themselves or open large.
+    var opensHalfway: Bool {
         switch self {
-        case .splitTransaction, .splitSubscription: return [.medium, .large]
-        default: return nil
+        case .splitTransaction, .splitSubscription: return true
+        default: return false
         }
     }
 }
@@ -185,10 +194,13 @@ struct RouteView: View {
         case .acrossGroups: AcrossGroupsView()
         case .settle(let target): SettleUpView(target: target)
         case .newGroup: NewGroupView()
+        case .newGroupWith(let person): NewGroupView(with: person)
+        case .people: PeopleView()
         case .groupSettings(let id): GroupSettingsView(groupID: id)
         case .bill(let id): BillDetailView(billID: id)
         case .goals: GoalsView()
         case .goal(let id): GoalTillView(goalID: id)
+        case .picture: PictureGateView()
         case .editGoal(let id):
             ScrollView {
                 GoalComposer(editing: store.goals.first { $0.id == id })
@@ -211,6 +223,8 @@ struct RouteView: View {
         case .settingsProfile: ProfileSettingsView()
         case .stats: StatsHaloView()
         case .veyaMoneyAI: VeyaMoneyAIView()
+        case .askWren(let topic): VeyaMoneyAIView(topic: topic)
+        case .magazine: MagazineView()
         case .moneyPlan: MoneyPlanSetupView()
         }
     }
@@ -267,11 +281,24 @@ struct SheetHost: View {
         case .myQR(let groupID): MyQRSheet(groupID: groupID)
         case .inviteQR(let id): InviteQRSheet(groupID: id)
         case .joinGroup(let code): JoinGroupSheet(code: code)
+        case .startGroup: StartGroupSheet()
         case .balanceCard(let id): BalanceCardSheet(groupID: id)
         case .moneyMove(let move): MoneyMoveSheet(move: move)
         case .refund(let id): RefundSheet(expenseID: id)
         case .income(let id): IncomeSheet(incomeID: id).environment(\.till, true)
         case .emi(let id): EMISheet(emiID: id).environment(\.till, true)
+        case .holdings: HoldingsSheet().environment(\.till, true)
+        case .loanDetail(let id): LoanDetailSheet(emiID: id).environment(\.till, true)
+        case .correctFigure(let figure): CorrectFigureSheet(figure: figure).environment(\.till, true)
+        case .reportSMS(let draft): SMSReportSheet(draft: draft)
+        case .groupHistory(let id): GroupHistorySheet(groupID: id)
+        case .deletedGroups: DeletedGroupsSheet()
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder func drawerSize(for sheet: AppSheet) -> some View {
+        if sheet.opensHalfway { drawerHeight(.medium, expandable: true) } else { self }
     }
 }

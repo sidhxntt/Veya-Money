@@ -76,6 +76,10 @@ enum Route: Hashable, Sendable {
     case acrossGroups
     case settle(SettleTarget)
     case newGroup
+    /// A new group with this person already picked.
+    case newGroupWith(String)
+    /// Everyone you've been in a group with.
+    case people
     case groupSettings(String)
     // Goals & plans
     case bill(String)
@@ -84,6 +88,8 @@ enum Route: Hashable, Sendable {
     case goal(String)
     /// Change an existing goal: its name, amount, date and who it's shared with.
     case editGoal(String)
+    /// Your financial picture: what you have, owe, earn, spend and keep.
+    case picture
     // Profile
     case profile
     case help
@@ -99,6 +105,10 @@ enum Route: Hashable, Sendable {
     /// Your stats, from the Profile screen.
     case stats
     case veyaMoneyAI
+    /// Wren, already asking about one insight or a magazine story.
+    case askWren(WrenTopic)
+    /// The weekly money magazine.
+    case magazine
     case moneyPlan
 }
 
@@ -118,6 +128,8 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case inviteQR(String)
     /// An invite link opened: its code.
     case joinGroup(String)
+    /// Create a group: make a new one, or join one with a code.
+    case startGroup
     case balanceCard(String)
     case moneyMove(MoneyMove)
     case refund(String)
@@ -125,6 +137,18 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case income(String?)
     /// Add (nil) or edit an EMI.
     case emi(String?)
+    /// What you hold, by type of asset.
+    case holdings
+    /// A loan's amount outstanding and rate, by EMI id.
+    case loanDetail(String)
+    /// Put your own figure in place of one the picture worked out.
+    case correctFigure(PictureFigure)
+    /// "Send this SMS?": one message someone chose to send because it was read wrong.
+    case reportSMS(SMSReportDraft)
+    /// A group's history and its recently deleted expenses.
+    case groupHistory(String)
+    /// Groups you deleted in the last 30 days.
+    case deletedGroups
 
     var id: String {
         switch self {
@@ -140,11 +164,18 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .myQR(let id): return "qr-\(id ?? "none")"
         case .inviteQR(let id): return "invite-qr-\(id)"
         case .joinGroup(let code): return "join-\(code)"
+        case .startGroup: return "start-group"
         case .balanceCard(let id): return "balance-card-\(id)"
         case .moneyMove(let move): return "move-\(move.groupID)-\(move.kind.rawValue)"
         case .refund(let id): return "refund-\(id)"
         case .income(let id): return "income-\(id ?? "new")"
         case .emi(let id): return "emi-\(id ?? "new")"
+        case .holdings: return "holdings"
+        case .loanDetail(let id): return "loan-\(id)"
+        case .correctFigure(let figure): return "correct-\(figure.rawValue)"
+        case .reportSMS(let draft): return "report-sms-\(Txn.alertHash(draft.text))"
+        case .groupHistory(let id): return "history-\(id)"
+        case .deletedGroups: return "deleted-groups"
         }
     }
 }
@@ -156,4 +187,9 @@ struct ConfirmRequest: Identifiable {
     let message: String
     let actionLabel: String
     let action: @MainActor () -> Void
+    /// A second, gentler answer besides the main one and Cancel ("Add it anyway").
+    var otherLabel: String? = nil
+    var other: (@MainActor () -> Void)? = nil
+    /// Only something to read: one button, `actionLabel`, that closes it (`AppStore.tell`).
+    var readOnly = false
 }

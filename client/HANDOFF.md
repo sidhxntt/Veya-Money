@@ -4,6 +4,49 @@ Last updated: 2 Dec 2026 (sections 0 and 2; the rest is from 15 Nov). Read this 
 
 ---
 
+## TestFlight round (15 Dec 2026): what changed, and where older notes below are out of date
+
+- **Bank SMS is the only way payments log themselves.** Alert emails, the screenshot share action and their switches,
+  guides and intents are gone (`CaptureLog.Channel` and `AutoLogState.Way` have SMS only). A photo or a pasted alert still
+  fills in a form by hand. `LogBankAlertIntent` keeps `fromEmail` only to turn away automations people still have.
+- **Opening** (`App/LaunchOpening.swift`, `Design/Shaders/Opening.metal`): the website's intro, its shaders ported line by
+  line from `web/src/components/Intro.tsx` with the same points, clock and chain. 3.65 s on every cold launch, a tap skips
+  it. Change the website's and this one together. Still the app's plain first screen with Reduce Motion or without Metal.
+- **Face ID** asks every time the app comes back, with no 30-second grace.
+- **Pocket and Home open on the phone's saved copy** and then load from the server (`SyncEngine.start`). `loaded` and
+  `lostConnection` say which; a lost connection shows a "No internet" toast.
+- **One payment, two SMS**: `Store/AlertPrints.swift` (reference, wording, biller's thank-you) and `LoggerStore.duplicate`.
+  Card bills, transfers and wallet loads are left to `pairOtherSide`.
+- **Card bills**: `AlertParser.billerWords` keeps electricity, phone and the rest from reading as one; a credit on a credit
+  card with no shop named is a card bill. They stay out of spending.
+- **Photos** go through `Store/PhotoIntake.swift` (made smaller off the main thread) before anything reads them.
+- **People** (`Views/Groups/PeopleView.swift`, `GET /v1/people`): everyone with the app you've shared a group with, each
+  once. `Person.accountID` is their account. Someone with one is added to a new group straight away. Anyone else is added
+  by name (`Store/GroupPeople.swift`, `AddByNameField`): a full member with no account, shown only in that group until
+  they get the app and join. A name never matches a person to their place; the link does.
+- **Joining is per group**: a group link joins its group, a personal link joins one person's place in one group, and
+  neither joins anything else. `AppStore.notJoinedIn` (from the member rows, on load) says whose place in a group is
+  still unjoined, so the same person can be in one group and only a name in another; ask `hasJoined(_:in:)`.
+- **App sounds** is one switch (`AppSettings.appSounds`), checked in `Blip`.
+- **Wren on every insight**: `FormCard(title:wren:)` or `AskWrenCard`, given a `WrenTopic` (the line, the question, the
+  card's figures in words). Figures use `inrShown`, the line uses `inr`. A new insight card needs one. A tap opens Wren
+  asking about that card (`.askWren`); the server gets the figures as `about`, and offline Wren says it only has the card.
+- **The Money Edit** (`Store/MoneyMagazine.swift`, `Views/Magazine/MagazineView.swift`, server `src/services/magazine.ts`):
+  one issue a week, kept on the phone; the newspaper on Profile shows once there is one. "For you" is worked out here from
+  the topics; `TOPICS` on the server and `magazineReason(topic:)` go together.
+- Tests for all of this: `Tests/VeyaMoneyTests/TestFlightTests.swift`.
+
+## Shared groups and the month change (15 Dec 2026): read before editing sync
+
+- **Person ids are private to a phone.** "me" is whoever holds it, and contacts have their own ids on each phone.
+  Anything in a shared row (group, expense) that names a person goes out with `who` (that id → the member row) and
+  is read back through `Sync/SharedPeople.swift`. Payers and splits use member rows and are the truth about who
+  paid. Never read a person id straight out of a group's `extra`.
+- **"Paid" is only true of one month.** Bills, EMIs, incomes, skipped entries, savings, subscriptions and the cash a
+  month started with sync with `forMonth`, and `Store/MonthRoll.swift` starts them over on the first load of a new
+  month. A new "this month" flag on a synced record needs a line there. The server's 9 am reminders read it too.
+- Un-ticking a bill or EMI, or removing an EMI, only takes back this month's payment.
+
 ## Performance (2 Dec 2026, evening): read before editing the store or sync
 
 - `Design/Formatters.swift`: number and date formatters made once. `store.inr` and the month names use it; use it
@@ -41,7 +84,7 @@ The repo moved to `~/Desktop/Code/Products/VeyaStudio/VeyaMoney`. The backend is
 ## 1. What the app is
 
 - **Veya Money** (the name people see; the project and targets are VeyaMoney, the bundle ID is `in.veyastudio.veyamoney` and links are `veyamoney://`; the assistant is **Wren**): an iOS-only personal finance + Splitwise-style app for India. **No money movement in the app**: UPI is only a deep-link handoff to GPay/PhonePe/Paytm/BHIM, then "Did the payment go through?".
-- The moat is **auto-logging** (bank SMS, Apple Pay, screenshots → Logger).
+- The moat is **auto-logging** (bank SMS → Logger).
 - Three tabs (floating tab bar): **Goals & plans** (Plan), **Logger** (home), **Groups**.
 - **All data comes from the backend** (`../server`, `make up` from the repo root). There is no data in the app: `Sync/SyncEngine.swift` signs in, loads everything into `AppStore`, then saves each change back. The last copy from the server is kept on the phone (`Sync/OfflineCache.swift`), so offline the app opens on it, with a "You're offline" toast; personal changes made offline go up when it's back (group changes only while the app stays open).
 - The sign-in buttons are still a prototype: they sign in to the backend's **demo account** (+91 98765 43210, dev OTP `123456`), which the backend seeds with the sample data (`server/prisma/seed-data.json`): "Aarav Kapoor" (`me`, UPI `aarav@okhdfc`), 10 groups, Oct+Nov history.
@@ -66,7 +109,7 @@ Most of the product runs on the phone. The iOS app is about 30,000 lines of Swif
 
 **Why it's built this way:**
 - Fast, and works offline.
-- Private: SMS and transaction details never leave the device, which keeps DPDP Act exposure small and trust high.
+- Private: your SMS never leave the iPhone (only a fingerprint of each syncs); the payments they describe do sync to your account. Keeps DPDP Act exposure small and trust high.
 - The server stays small and cheap.
 
 **The trade-offs:**
@@ -141,15 +184,17 @@ Design canvas (claude.ai artifact, Design type): `60304827-c499-42ec-9418-aad003
 **Group screen**: pattern hero (name, members, Trip/Simplify badges, net), Add expense / Settle up / ⚙. **Collapsible header** (drawer handle; collapsed shows a black name pill centre and badges top-right). Tabs: **Activity · Balances · Insights**.
 - **Activity**: day-grouped timeline. Expense rows show the category icon with the payer's avatar badge, "you lent / you borrowed". Settle-up / loan / kitty / on-behalf rows; **tap one to undo**.
 - **Balances**: your balances (DebtRow), kitty card, Everyone (guests tagged, kitty "holds ₹"), Between others with **"I'll pay"** (pay on behalf), **Lend money**, **Across groups**.
-- **Insights** with a floating bar: **Overview** (stat tiles, month vs last month, spend by day (tap to select), running total, where it went, who paid, top places, whose turn to pay, paid vs used, share radar, who joins in, what you spent on, your share + "Of your Nov" gauge, biggest expense, **Settling up**: person-to-person plan *only when simplify is off*, who's up/down, settled so far, your balance, how long open). **Trip mode** page (pace, budget, budget burn, shareable trip wrap; off-state card with "Turn on"). **Simplify debts** page (savings dots + simplified payments; off-state card with "Turn on").
+- **Insights** with a floating bar: **Overview**, kept to what answers a question (group spend and your share, month vs last month, spend by day (tap to select), where it went, who paid, whose turn to pay, one Ask Wren). Who owes whom is the Balances tab's, not repeated here. **Trip mode** page (pace, budget, budget burn, shareable trip wrap; off-state card with "Turn on"). **Simplify debts** page (savings dots + simplified payments; off-state card with "Turn on").
 
-**Group settings**: live preview, name, subtitle, background; Simplify, Default split, Count in my spending, **Group kitty**; Trip mode + budget + **who was there when** (per-member date range); Members (balance, remove when settled, add contacts); **Invite & share** (invite link from the server (`veyamoney://invite/<code>`, https once there is a domain), invite QR sheet, **balance card** sheet (image + text), CSV export); Delete group (sticker button).
+**Group settings** (four parts on its own floating bar, `GroupSettingsBar`: Details, Splitting, Members, Share): live preview, name, subtitle, background; Simplify, Default split, Count in my spending, **Group kitty**; Trip mode + budget + **who was there when** (per-member date range); Members (balance, remove when settled, add contacts); **Invite & share** (invite link from the server (`veyamoney://invite/<code>`, https once there is a domain), invite QR sheet, **balance card** sheet (image + text), CSV export); Delete group (sticker button).
 
 **Add / edit expense** (`AddGroupExpenseView(groupID:expenseID:)`): duplicate warning banner; amount card on the group pattern (category icon, description, big amount, **currency picker + editable rate**, date chips + app calendar sheet); scan receipt (VisionKit; device only) / from photo (PhotosPicker) with on-device OCR (`ReceiptReader`) filling amount + title; 12-category icon grid; Paid by (avatars, **+ Someone else** guest, kitty) or **Several payments** (person, ₹, method, label); Paid with (UPI/Cash/Card/Bank); Split: Equally / Exact ₹ / % / Shares / **Items** (prices, who had it, tax %, tip, discount), "One person owes it all", + Guest, presence-aware equal split; Note; bottom bar with your share + what's missing.
 
 **Expense detail**: payments, details (method, currency, refunded, note), items, receipt (share), split, category, **Edit**, **Record a refund**, Delete.
 
-**Across groups** (`.acrossGroups`): People tab (net per person, per-group breakdown, settle all) and Insights tab (totals, person by person, group by group, who owes you donut, settled so far, open the longest, groups in your month).
+**Insights are kept lean** (18 Dec 2026): a card stays only if it answers a question someone acts on, and each figure shows once. Before adding a chart, check the same figure isn't already on that screen, its neighbour or the tab it belongs to.
+
+**Across groups** (`.acrossGroups`): People tab (net per person, per-group breakdown, settle all) and Insights tab (totals, person by person, group by group, open the longest).
 
 **Settle up**: chips per debt; pay via UPI apps / copy UPI / cash; receive: show my QR (group pattern) / copy / remind / mark received.
 

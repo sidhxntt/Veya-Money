@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Shared layout for form sheets: header, fields, primary button, cancel.
 struct SheetForm<Fields: View>: View {
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     var title: String
     var subtitle: String? = nil
     var primary: String
@@ -72,23 +72,40 @@ struct AddBillSheet: View {
     @State private var name = ""
     @State private var amountText = ""
     @State private var day = 20
+    /// How often: a subscription is monthly or yearly, a bill any of the four.
+    @State private var every: BillEvery = .monthly
+    /// Months from this one to the first due month, for anything that isn't monthly.
+    @State private var monthsAhead = 0
 
     var body: some View {
         let amount = rupees(amountText)
         let valid = !name.trimmingCharacters(in: .whitespaces).isEmpty && amount > 0
+        let month = store.monthIndex + monthsAhead
+        let options: [BillEvery] = isSubscription ? [.monthly, .yearly] : BillEvery.allCases
         SheetForm(title: isSubscription ? "Add subscription" : "Add bill",
-                  subtitle: isSubscription ? "Tracked every month" : "You'll get a reminder 3 days before",
+                  subtitle: isSubscription ? (every == .yearly ? "Renews once a year" : "Tracked every month") : "You'll get a reminder 3 days before",
                   primary: isSubscription ? "Add subscription" : "Add bill", enabled: valid,
                   error: (!name.isEmpty || !amountText.isEmpty) && !valid ? "Add a name and an amount" : nil,
                   onSave: {
                       let clean = name.trimmingCharacters(in: .whitespaces)
-                      if isSubscription { store.addSubscription(name: clean, amount: amount, renewsDay: day) }
-                      else { store.addBill(name: clean, amount: amount, due: day) }
+                      if isSubscription { store.addSubscription(name: clean, amount: amount, renewsDay: day, yearly: every == .yearly, month: month) }
+                      else { store.addBill(name: clean, amount: amount, due: day, every: every, from: month) }
                   }) {
             SheetTextField(label: "Name", text: $name, placeholder: isSubscription ? "YouTube Premium" : "Water bill")
             SheetTextField(label: "Amount (₹)", text: $amountText, placeholder: "0", numeric: true)
-            StepperRow(label: isSubscription ? "Renews on" : "Due on", value: "\(day) \(store.monthShort)",
+            Text(isSubscription ? "Renews" : "Repeats").font(Knead.font(13)).foregroundStyle(Theme.subtle)
+            FlowLayout {
+                ForEach(options, id: \.self) { option in
+                    ChipButton(label: option.rawValue, selected: every == option) { every = option }
+                }
+            }
+            StepperRow(label: isSubscription ? "Renews on" : "Due on",
+                       value: "\(day) \(every == .monthly ? store.monthShort : store.monthLabel(month))",
                        minus: { day = max(1, day - 1) }, plus: { day = min(30, day + 1) })
+            if every != .monthly {
+                StepperRow(label: every == .once ? "In" : "Next in", value: store.monthLabel(month),
+                           minus: { monthsAhead = max(0, monthsAhead - 1) }, plus: { monthsAhead = min(11, monthsAhead + 1) })
+            }
         }
     }
 }
@@ -178,35 +195,80 @@ struct LentSheet: View {
 
 // MARK: - Goals
 
+/// Add money to a goal, take some out, or tie it to a bill, SIP or RD whose payment fills it.
 struct ContributeSheet: View {
+    enum Mode: Hashable { case add, takeOut, bill }
     @Environment(AppStore.self) private var store
     let goalID: String
     @State private var amountText = ""
+    @State private var mode: Mode = .add
 
     var body: some View {
         let goal = store.goals.first { $0.id == goalID }
         let amount = rupees(amountText)
         let schedule = goal.flatMap { store.goalSchedule($0) }
         let quick = [schedule.map { max(0, $0.perMonth - $0.thisMonth) } ?? 0, 500, 1000, 2000, 5000].filter { $0 > 0 }
-        SheetForm(title: "Add to \(goal?.name ?? "goal")",
+        let saved = goal?.saved ?? 0
+        SheetForm(title: mode == .takeOut ? "Take out of \(goal?.name ?? "goal")" : mode == .bill ? "Fill \(goal?.name ?? "goal") from a bill" : "Add to \(goal?.name ?? "goal")",
                   subtitle: goal.map { "\(store.inr($0.saved)) of \(store.inr($0.target)) saved" },
-                  primary: "Add money", enabled: amount > 0 && goal != nil,
-                  onSave: { store.addToGoal(goalID, amount: amount) }) {
-            SheetTextField(label: "Amount (₹)", text: $amountText, placeholder: "0", numeric: true)
-            Text("Quick amounts").font(Knead.font(13)).foregroundStyle(Theme.subtle)
+                  primary: mode == .takeOut ? "Take money out" : mode == .bill ? "Done" : "Add money",
+                  enabled: goal != nil && (mode == .bill || (amount > 0 && (mode == .add || amount <= saved))),
+                  error: mode == .takeOut && amount > saved ? "Only \(store.inr(saved)) is in it" : nil,
+                  onSave: {
+                      switch mode {
+                      case .add: store.addToGoal(goalID, amount: amount)
+                      case .takeOut: store.takeOut(goalID, amount: amount)
+                      case .bill: break
+                      }
+                  }) {
             FlowLayout {
-                ForEach(Array(Set(quick)).sorted(), id: \.self) { value in
-                    ChipButton(label: store.inr(value), selected: amount == value) { amountText = String(value) }
-                }
+                ChipButton(label: "Add", selected: mode == .add) { mode = .add }
+                if saved > 0 { ChipButton(label: "Take out", selected: mode == .takeOut) { mode = .takeOut } }
+                ChipButton(label: "From a bill or SIP", selected: mode == .bill) { mode = .bill }
             }
-            if let schedule, schedule.perMonth > schedule.thisMonth {
-                Text("\(store.inr(schedule.perMonth - schedule.thisMonth)) more this month keeps it on track for \(Planner.monthYear(schedule.date)).")
+            if mode == .bill {
+                billPicker(goal)
+            } else {
+                SheetTextField(label: "Amount (₹)", text: $amountText, placeholder: "0", numeric: true)
+                if mode == .add {
+                    Text("Quick amounts").font(Knead.font(13)).foregroundStyle(Theme.subtle)
+                    FlowLayout {
+                        ForEach(Array(Set(quick)).sorted(), id: \.self) { value in
+                            ChipButton(label: store.inr(value), selected: amount == value) { amountText = String(value) }
+                        }
+                    }
+                    if let schedule, schedule.perMonth > schedule.thisMonth {
+                        Text("\(store.inr(schedule.perMonth - schedule.thisMonth)) more this month keeps it on track for \(Planner.monthYear(schedule.date)).")
+                            .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Text(mode == .takeOut
+                     ? "For money you spent from it or moved back. It comes off what you saved this month first."
+                     : "This money moves in your own bank or UPI app. Typed in, it's marked as self-reported and counts as saved this month.")
                     .font(Knead.font(12)).foregroundStyle(Theme.subtle)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("This money moves in your own bank or UPI app. Adding it here counts it as saved this month.")
-                .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+        }
+    }
+
+    /// Bills, SIPs and RDs to tie the goal to: when the bank SMS says one's paid, its amount goes in.
+    @ViewBuilder
+    private func billPicker(_ goal: Goal?) -> some View {
+        let linked = goal?.billID
+        if store.bills.isEmpty {
+            Text("Add your SIP, RD or the bill as a bill first (Bills › +). Its bank SMS will then fill this goal.")
+                .font(Knead.font(13)).foregroundStyle(Theme.body)
                 .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("When the bank SMS says it's paid, its amount goes into the goal.").font(Knead.font(13)).foregroundStyle(Theme.subtle)
+                .fixedSize(horizontal: false, vertical: true)
+            FlowLayout {
+                ChipButton(label: "None", selected: linked == nil) { store.linkGoal(goalID, bill: nil) }
+                ForEach(store.bills) { bill in
+                    ChipButton(label: "\(bill.name) · \(store.inr(bill.amount))", selected: linked == bill.id) { store.linkGoal(goalID, bill: bill.id) }
+                }
+            }
         }
     }
 }
@@ -220,6 +282,8 @@ struct IncomeSheet: View {
     @State private var amountText = ""
     @State private var day = 1
     @State private var frequency: IncomeFrequency = .monthly
+    /// The month quarterly or yearly money lands in, 1 to 12.
+    @State private var month = Calendar(identifier: .gregorian).component(.month, from: Date())
     @State private var loaded = false
 
     var body: some View {
@@ -231,18 +295,27 @@ struct IncomeSheet: View {
                   subtitle: "Take-home pay, after tax",
                   primary: incomeID == nil ? "Add income" : "Save", enabled: valid,
                   error: (!name.isEmpty || !amountText.isEmpty) && !valid ? "Add a name and an amount" : nil,
-                  onSave: { store.saveIncome(id: incomeID, name: clean, amount: amount, day: day, frequency: frequency) },
+                  onSave: { store.saveIncome(id: incomeID, name: clean, amount: amount, day: day, frequency: frequency, month: month) },
                   secondary: remove) {
             SheetTextField(label: "Name", text: $name, placeholder: "Salary")
             SheetTextField(label: "Amount (₹)", text: $amountText, placeholder: "0", numeric: true)
             Text("How often").font(Knead.font(13)).foregroundStyle(Theme.subtle)
             ChipPicker(options: IncomeFrequency.allCases.map { ($0, $0.rawValue) }, selection: $frequency)
-            if frequency != .weekly {
+            if frequency.landsInSomeMonths {
+                StepperRow(label: frequency == .quarterly ? "First lands in" : "Lands in", value: Planner.monthNames[month - 1],
+                           minus: { month = month == 1 ? 12 : month - 1 }, plus: { month = month == 12 ? 1 : month + 1 })
+            }
+            if frequency != .weekly && frequency != .fortnightly {
                 StepperRow(label: "Usually lands on the", value: Planner.ordinalDay(day),
                            minus: { day = max(1, day - 1) }, plus: { day = min(31, day + 1) })
             }
-            if frequency == .weekly && amount > 0 {
-                Text("About \(store.inr(amount * 52 / 12)) a month.").font(Knead.font(12)).foregroundStyle(Theme.subtle)
+            if (frequency == .weekly || frequency == .fortnightly) && amount > 0 {
+                Text("About \(store.inr(amount * (frequency == .weekly ? 52 : 26) / 12)) a month.").font(Knead.font(12)).foregroundStyle(Theme.subtle)
+            }
+            if frequency.landsInSomeMonths {
+                Text("Counted only in the month\(frequency == .quarterly ? "s" : "") it lands, not spread over the year.")
+                    .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear {
@@ -253,6 +326,7 @@ struct IncomeSheet: View {
             amountText = String(income.amount)
             day = income.day
             frequency = income.frequency
+            if let lands = income.month, (1...12).contains(lands) { month = lands }
         }
     }
 }
@@ -288,6 +362,12 @@ struct EMISheet: View {
             if amount > 0 {
                 Text("About \(store.inr(amount * monthsLeft)) still to pay. Interest isn't split out.")
                     .font(Knead.font(12)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let emi = store.planner.emis.first(where: { $0.id == emiID }), !emi.paidThisMonth, emi.monthsLeft > 0 {
+                // A payment holiday, or paid some other way: it stops counting as due (and reminding) this month.
+                ToggleRow(label: "Skip this month", subtitle: emi.isOverdue(today: store.today) ? "It's overdue. Skipped, it stops counting as due" : "It stops counting as due until next month",
+                          isOn: Binding(get: { emi.skipped == true }, set: { store.skipEMI(emi.id, $0) }))
             }
         }
         .onAppear {

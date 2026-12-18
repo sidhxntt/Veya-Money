@@ -89,7 +89,7 @@ private struct LedgerCurve: Shape {
 /// The chart and its ranges, in the space the tank had.
 struct TillLedger: View {
     @Environment(AppStore.self) private var store
-    /// All payments, only shared ones, or only repeats: the tiles under the chart pick.
+    /// All payments, only repeats, or money in instead of spending: the tiles under the chart pick.
     let lens: TillLens
     /// The month's plan, drawn as a dashed line on the month when it's in reach.
     let planLimit: Int
@@ -112,7 +112,10 @@ struct TillLedger: View {
 
     var body: some View {
         let line = makeLine()
-        let hasPlan = range == .month && planLimit > 0 && Double(planLimit) <= Double(max(line.total, 1)) * 1.6
+        let incoming = lens == .moneyIn
+        // The plan is a spending level: it has no place on the money-in line.
+        let hasPlan = !incoming && range == .month && planLimit > 0 && Double(planLimit) <= Double(max(line.total, 1)) * 1.6
+        let span: String = range == .week ? "past week" : range == .month ? store.monthName : range == .quarter ? "past 3 months" : "past year"
         let stamp = stamper()
         VStack(spacing: 10) {
             LedgerChart(points: line.running.indices.map { k in
@@ -120,8 +123,9 @@ struct TillLedger: View {
                         },
                         reference: hasPlan ? (value: planLimit, label: "Plan \(store.inr(planLimit))") : nil,
                         marks: line.marks,
-                        empty: (title: "Every payment draws this line", detail: "It climbs with what you spend. Slide below to log one."),
-                        accessibilityName: "Spending chart, \(range == .week ? "past week" : range == .month ? store.monthName : range == .quarter ? "past 3 months" : "past year")") {
+                        empty: incoming ? (title: "Nothing has come in yet", detail: "Salary and other money in draw this line.")
+                            : (title: "Every payment draws this line", detail: "It climbs with what you spend. Slide below to log one."),
+                        accessibilityName: "\(incoming ? "Money in" : "Spending") chart, \(span)") {
                 store.inr($0)
             }
             ranges
@@ -154,16 +158,23 @@ struct TillLedger: View {
         days.reverse()
         let oldest = days.first?.ago ?? 0
         var spent: [Int: Int] = [:]
-        // The same entries as the Logger's total, so the line ends where the total says.
-        for ago in 0...oldest {
-            for entry in store.spendEntries(monthsAgo: ago) {
-                let t = entry.txn
-                switch lens {
-                case .all: break
-                case .shared: if t.groupID == nil { continue }
-                case .repeats: if t.recurringID == nil && t.billID == nil { continue }
+        if lens == .moneyIn {
+            // Money in, by the same rule as the Money in tile and `moneyIn(monthsAgo:)`.
+            for t in store.txns where t.monthsAgo <= oldest && store.isIncome(t) {
+                spent[t.monthsAgo * 100 + t.day, default: 0] += t.total
+            }
+        } else {
+            // The same entries as the Logger's total, so the line ends where the total says.
+            for ago in 0...oldest {
+                for entry in store.spendEntries(monthsAgo: ago) {
+                    let t = entry.txn
+                    switch lens {
+                    case .all, .moneyIn: break
+                    case .shared: if t.groupID == nil { continue }
+                    case .repeats: if t.recurringID == nil && t.billID == nil { continue }
+                    }
+                    spent[ago * 100 + t.day, default: 0] += entry.amount
                 }
-                spent[ago * 100 + t.day, default: 0] += entry.amount
             }
         }
         var running = [0]
@@ -172,7 +183,7 @@ struct TillLedger: View {
         let dates = (0..<days.count).map { calendar.date(byAdding: .day, value: -(days.count - 1 - $0), to: store.todayDate) ?? store.todayDate }
         // This month's three biggest repeating payments sit on the line, like Ledger's recurring buys.
         var marks: [(index: Int, amount: Int)] = []
-        if range == .month && lens != .shared {
+        if range == .month && lens != .shared && lens != .moneyIn {
             let repeats = store.txns
                 .filter { $0.monthsAgo == 0 && $0.share > 0 && store.isCounted($0) && ($0.recurringID != nil || $0.billID != nil) }
                 .sorted { $0.share > $1.share }

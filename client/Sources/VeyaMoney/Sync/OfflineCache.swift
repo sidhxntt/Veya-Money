@@ -18,19 +18,28 @@ enum OfflineCache {
         return (try? JSONSerialization.jsonObject(with: data)) as? JSON
     }
 
-    static func write(_ snapshot: JSON, userID: String) {
+    /// True once it's on disk.
+    @discardableResult
+    static func write(_ snapshot: JSON, userID: String) -> Bool {
         guard JSONSerialization.isValidJSONObject(snapshot),
-              let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
+              let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return false }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var url = file(for: userID)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
-            try url.setResourceValues(values)
+            try? url.setResourceValues(values)
+            return true
         } catch {
             Log.sync.error("Couldn't keep the offline copy: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
+            return false
         }
+    }
+
+    /// One account's copy.
+    static func remove(userID: String) {
+        try? FileManager.default.removeItem(at: file(for: userID))
     }
 
     /// Every account's copy (sign-out, account deleted).

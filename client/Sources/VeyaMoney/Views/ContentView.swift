@@ -12,13 +12,21 @@ struct ContentView: View {
             } else if didOnboard {
                 RootView()
                     .overlay(alignment: .top) { SyncStatusBanner() }
-                    .task { if sync.phase == .signedOut { await sync.start() } }
+                    // An invite link opened before signing in or during onboarding opens now.
+                    .onAppear { AppStore.shared.openPendingInvite() }
+                    // Not loaded yet, or opened on this iPhone's copy for an automation. Only in front: started in
+                    // the background for an automation, the app doesn't wait on the server (and before the first
+                    // unlock it can't read the session); coming to the front loads (VeyaMoneyApp's scenePhase).
+                    .task {
+                        guard UIApplication.shared.applicationState != .background else { return }
+                        if sync.phase == .signedOut || sync.phase == .onCopy { await sync.start() }
+                    }
                     // The server can't be reached: an error toast with Retry, which stays up with the
                     // reason if it still can't.
                     .onChange(of: sync.phase) { _, phase in
                         guard case .failed(let message) = phase else { return }
                         Toasts.shared.show(Toast(
-                            id: "sync", tone: .error, title: "Can't load your data", body: message, action: "Retry",
+                            id: "sync", tone: .error, title: sync.lostConnection ? "No internet" : "Can't load your data", body: message, action: "Retry",
                             perform: {
                                 await SyncEngine.shared.start()
                                 if case .failed(let reason) = SyncEngine.shared.phase { throw SyncRetryFailed(reason: reason) }
@@ -41,6 +49,7 @@ struct ContentView: View {
             // Captures an automation counted but couldn't send before it finished, and the "gone quiet" nudges.
             await CaptureLog.shared.flush()
             await CaptureLog.shared.reconcileNudges(AppStore.shared.settings)
+            await MoneyMagazine.shared.refresh()
         }
     }
 }
@@ -58,9 +67,10 @@ private struct SyncStatusBanner: View {
     var body: some View {
         Group {
             switch sync.phase {
-            case .loading:
+            // Nothing to show yet (the first time on this iPhone). Otherwise it refreshes quietly.
+            case .loading where !sync.loaded:
                 label(Text("Loading your data…"))
-            case .signedOut, .ready, .failed:
+            case .signedOut, .loading, .ready, .onCopy, .failed:
                 EmptyView()
             }
         }

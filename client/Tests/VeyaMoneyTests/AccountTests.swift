@@ -254,10 +254,15 @@ struct AccountTests {
 
     @Test func h15TransferBetweenTwoBanks() throws {
         let own: OwnAccounts = [OwnAccount(bank: .hdfc, digits: "0937"), OwnAccount(bank: .icici, digits: "4411")]
-        let both = read("Rs 5,000 transferred from A/c XX0937 to A/c XX4411 via IMPS on 02-12-26. -HDFC Bank", own)
+        // The other bank is named with its digits (F5: digits alone could be a stranger's).
+        let both = read("Rs 5,000 transferred from A/c XX0937 to ICICI Bank A/c XX4411 via IMPS on 02-12-26. -HDFC Bank", own)
         #expect(both.own.map(\.id) == ["hdfc-0937", "icici-4411"])
-        let alert = try #require(AlertParser.parse("Rs 5,000 transferred from A/c XX0937 to A/c XX4411 via IMPS on 02-12-26. -HDFC Bank", ownDigits: own))
+        let alert = try #require(AlertParser.parse("Rs 5,000 transferred from A/c XX0937 to ICICI Bank A/c XX4411 via IMPS on 02-12-26. -HDFC Bank", ownDigits: own))
         #expect(alert.isSelfTransfer)
+        // Digits alone, at another bank: only maybe yours.
+        let digitsOnly = read("Rs 5,000 transferred from A/c XX0937 to A/c XX4411 via IMPS on 02-12-26. -HDFC Bank", own)
+        #expect(digitsOnly.own.map(\.id) == ["hdfc-0937"])
+        #expect(digitsOnly.maybeOwn?.id == "icici-4411")
 
         // Only your side known: not called a transfer of yours.
         let one = read("Rs 5,000 transferred from A/c XX0937 to A/c XX9999 via IMPS on 02-12-26. -HDFC Bank", own)
@@ -265,7 +270,7 @@ struct AccountTests {
         #expect(one.counterpartyDigits == "9999")
 
         // An SBI alert naming no digits of its own, sending to your known HDFC account: both are yours.
-        let fromSBI = read("Rs 5,000 transferred to A/c XX0937 on 02-12-26 via IMPS. -SBI", own)
+        let fromSBI = read("Rs 5,000 transferred to HDFC Bank A/c XX0937 on 02-12-26 via IMPS. -SBI", own)
         #expect(fromSBI.own.map(\.id) == ["sbi", "hdfc-0937"])
     }
 

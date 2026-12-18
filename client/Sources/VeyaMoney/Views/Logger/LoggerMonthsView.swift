@@ -23,11 +23,14 @@ struct LoggerMonthsView: View {
                             MonthsTrendCard(months: months)
                             PastMonthsOverview(months: months)
                             FixedTrendCard(months: months)
+                            if let topic = store.pastMonthsTopic(months) { AskWrenCard(topic: topic) }
                         case .categories:
                             CategoryHeatmap(months: months)
                             CategoryMovers(months: months)
+                            if let topic = store.pastCategoriesTopic(months) { AskWrenCard(topic: topic) }
                         case .cashFlow:
                             PastCashFlow(months: months)
+                            if let topic = store.pastCashFlowTopic(months) { AskWrenCard(topic: topic) }
                         case .months:
                             FormCard(title: "Months") {
                                 ForEach(months, id: \.self) { ago in
@@ -414,11 +417,6 @@ private struct PastCashFlow: View {
     var body: some View {
         let shown = recentMonths(months) + [0]
         let rows = shown.map { ago in (ago: ago, moneyIn: store.moneyIn(monthsAgo: ago), spent: store.monthTotal(ago: ago)) }
-        var income: [IncomeType: Int] = [:]
-        for ago in recentMonths(months) {
-            for (type, amount) in store.incomeByType(monthsAgo: ago) { income[type, default: 0] += amount }
-        }
-        let incomeRows = income.sorted { $0.value > $1.value }
         return VStack(spacing: 18) {
             FormCard(title: "Money in and spent") {
                 VStack(alignment: .leading, spacing: 12) {
@@ -450,17 +448,6 @@ private struct PastCashFlow: View {
                           short: { $0 == 0 ? "0" : ($0 > 0 ? "" : "−") + shortINR(abs($0)) })
                     .accessibilityLabel("Kept each month")
                     .padding(.vertical, 12)
-            }
-
-            if !incomeRows.isEmpty {
-                FormCard(title: "Where money in came from") {
-                    DialDonut(title: "Where money in came from",
-                              slices: incomeRows.enumerated().map { index, item in
-                                  DialDonut.Slice(label: item.key.label, value: item.value, color: ChartTone.seriesAlt[index % ChartTone.seriesAlt.count])
-                              },
-                              money: { store.inr($0) })
-                        .padding(.vertical, 14)
-                }
             }
         }
     }

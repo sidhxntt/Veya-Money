@@ -9,6 +9,8 @@ extension AppStore {
         guard let bank, bank.isBank else { return }
         let when = alert.date ?? Date()
         let kind = OwnAccount.Kind(rawValue: alert.instrument?.rawValue ?? "")
+        // A FASTag, wallet or prepaid card's message: its digits and balance aren't a savings account's.
+        let side = AlertParser.isSideBalance(alert.raw.lowercased())
 
         var account: OwnAccount?
         if let digits = alert.lastFour {
@@ -17,6 +19,8 @@ extension AppStore {
             } else if accountDigits.account(nil, digits: digits) != nil {
                 // Digits already yours at another bank: likely someone else's alert on this phone, or a mix-up.
                 // Neither is worth remembering, and its balance can't be trusted to either account.
+                return
+            } else if side, kind == nil || kind == .savings {
                 return
             } else {
                 let new = OwnAccount(bank: bank, digits: digits, kind: kind ?? .savings)
@@ -36,6 +40,9 @@ extension AppStore {
             return
         }
         guard let amount = alert.balance else { return }
+        // "Avl bal Rs 415" after a toll is the FASTag's, not the savings account's: only a savings account it
+        // already knows by its digits takes the balance (a wallet load from savings).
+        if side, alert.lastFour == nil || account?.kind != .savings { return }
         // A debit card spends from the account it's linked to: with one account at the bank, that's the one.
         if account?.kind == .debitCard {
             let saved = accountDigits.at(bank).filter { $0.kind == .savings }
@@ -82,6 +89,44 @@ extension AppStore {
         limits.date = when
         card.card = limits
         accountDigits.update(card)
+    }
+
+    /// A card bill payment comes off what the card's last statement said was due (and its minimum), so the due
+    /// isn't stuck at the reminder's figure until the next statement (G6). The card: the one the alert names, or
+    /// the other side's digits, or the only card with something due at that bank (or at all). Once per payment.
+    func payOffDue(_ alert: ParsedAlert, when: Date) {
+        let cards = accountDigits.list.filter { $0.kind == .creditCard && ($0.card?.due ?? 0) > 0 }
+        let named = [alert.lastFour, alert.counterpartyDigits].compactMap { $0 }
+            .compactMap { digits in cards.first { $0.digits == digits } }.first
+        let atBank = cards.filter { $0.bank == alert.account }
+        guard var card = named ?? (atBank.count == 1 ? atBank[0] : nil) ?? (cards.count == 1 ? cards[0] : nil),
+              var limits = card.card, let due = limits.due else { return }
+        // Paid before that statement: it's already in the figure.
+        if let stated = limits.date, stated > when { return }
+        limits.due = max(0, due - alert.amount)
+        if let minimum = limits.minimumDue { limits.minimumDue = max(0, minimum - alert.amount) }
+        limits.date = when
+        card.card = limits
+        accountDigits.update(card)
+    }
+
+    /// A card replaced or renewed with new digits (F7): its payments move to the new card (`into`), or with no new
+    /// card it's retired. Either way it leaves the list with its old dues and limit; its payments stay logged.
+    func retireAccount(_ id: String, into newID: String? = nil) {
+        guard let old = accountDigits.account(id: id) else { return }
+        if let newID, newID != id, accountDigits.account(id: newID) != nil {
+            for i in txns.indices where txns[i].accountID == id { txns[i].accountID = newID }
+        }
+        accountDigits.list.removeAll { $0.id == id }
+        balances[id] = nil
+        let replaced = newID.flatMap { accountDigits.account(id: $0) }
+        showToast(replaced.map { "\(old.name) merged into \($0.name)" } ?? "\(old.name) removed. Its payments stay logged")
+    }
+
+    /// Cards and accounts an old one could have been replaced by: the same kind at the same bank.
+    func replacements(for id: String) -> [OwnAccount] {
+        guard let old = accountDigits.account(id: id) else { return [] }
+        return accountDigits.list.filter { $0.id != id && $0.bank == old.bank && $0.kind == old.kind }
     }
 
     // MARK: Accounts & sources

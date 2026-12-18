@@ -13,9 +13,19 @@ export interface PushJob {
   collapseId?: string;
   /** Which switch in the app's notification settings governs this push (e.g. "Groups" → notifyGroups). */
   topic?: 'Groups' | 'Bills';
+  /** The group it's about, so someone who muted that one group doesn't get it (settings `mutedGroups`). */
+  groupId?: string;
 }
 
-export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup' } as const;
+/**
+ * What a push may say in the logs: its ids and kind, never its title or body (they name people, groups and
+ * amounts).
+ */
+export function pushLog(job: PushJob) {
+  return { users: job.userIds, topic: job.topic ?? null, collapseId: job.collapseId ?? null };
+}
+
+export const QUEUES = { push: 'push', reminders: 'reminders', cleanup: 'cleanup', magazine: 'magazine' } as const;
 
 export const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: null }) : null;
 const pushQueue = redis ? new Queue<PushJob>(QUEUES.push, { connection: redis }) : null;
@@ -37,7 +47,7 @@ const JOB_OPTIONS = { removeOnComplete: 1000, removeOnFail: 1000, attempts: 3, b
 export async function enqueuePush(job: PushJob): Promise<void> {
   if (job.userIds.length === 0) return;
   if (!pushQueue) {
-    logger.debug({ job }, 'push skipped (no Redis)');
+    logger.debug(pushLog(job), 'push skipped (no Redis)');
     return;
   }
   await pushQueue.add('send', job, JOB_OPTIONS);

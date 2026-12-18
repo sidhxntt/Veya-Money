@@ -178,9 +178,29 @@ struct LoggerHomeView: View {
             Text("Spent in \(store.monthName)")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Till.ink2)
-            // the same weight as the Goals & plans total: not bold
-            TillMoney(text: store.inr(spend), size: 66, value: Double(spend), weight: .medium)
-                .padding(.top, 2)
+            HStack(alignment: .center, spacing: 3) {
+                // the same weight as the Goals & plans total: not bold
+                TillMoney(text: store.inr(spend), size: 66, value: Double(spend), weight: .medium)
+                    .layoutPriority(1)
+                // A small arrow beside the total: the month's insights. Drawn 30 pt wide, pressable over 44.
+                Button {
+                    store.push(.monthInsights)
+                } label: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Till.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Till.tile))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.07), lineWidth: 0.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TillPress(scale: 0.9))
+                .accessibilityLabel("\(store.monthName) insights")
+                .accessibilityHint("Opens this month's insights")
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
             Group {
                 if limit > 0 {
                     let pct = Int((Double(spend) / Double(limit) * 100).rounded())
@@ -222,22 +242,30 @@ struct LoggerHomeView: View {
     private func lenses(width: CGFloat) -> some View {
         let unit = max(0, (width - 16) / 3.24)
         let month = store.txns.filter { $0.monthsAgo == 0 && store.isCounted($0) }
-        let shared = month.filter { $0.groupID != nil }
+        // Repeats are counted over the month.
         let repeats = month.filter { $0.recurringID != nil || $0.billID != nil }
-        let perDay = store.totalSpend / max(1, store.today)
-        let lastPerDay = store.monthTotal(ago: 1) / max(1, store.daysInMonth(ago: 1))
-        let change: Int? = lastPerDay > 0 ? Int((Double(perDay - lastPerDay) / Double(lastPerDay) * 100).rounded()) : nil
-        let lastMonth = String(store.monthFullName(ago: 1).prefix(3))
-        let sharedTotal = shared.reduce(0) { $0 + $1.share }
+        // Money in is counted over the last seven days, like This week.
+        let incoming = store.weekIncome
+        let cameIn = incoming.reduce(0) { $0 + $1.total }
+        // The last seven days against the seven before, as This week counts them. (The month is the big figure above.)
+        let days = store.weekOrdinals
+        let week = store.spend(inOrdinals: days)
+        let weekBefore = store.spend(inOrdinals: days.map { $0 - 7 })
+        let change: Int? = weekBefore > 0 ? Int((Double(week - weekBefore) / Double(weekBefore) * 100).rounded()) : nil
         let repeatTotal = repeats.reduce(0) { $0 + $1.share }
         return HStack(spacing: 8) {
-            TillLensTile(title: "Per day", mark: .none, value: store.inr(perDay), amount: Double(perDay),
-                         detail: change.map { $0 == 0 ? "Same as \(lastMonth)" : $0 < 0 ? "↓ \(-$0)% vs \(lastMonth)" : "↑ \($0)% vs \(lastMonth)" } ?? "Your share, a day",
+            TillLensTile(title: "This week", mark: .none, value: store.inr(week), amount: Double(week),
+                         detail: change.map { $0 == 0 ? "Same as last" : $0 < 0 ? "↓ \(-$0)% vs last" : "↑ \($0)% vs last" } ?? "Last 7 days",
                          detailColor: change.map { $0 <= 0 ? Till.good : Till.bad } ?? Till.ink2,
-                         selected: lens == .all, outlined: true, width: unit * 1.24) { pick(.all) }
-            TillLensTile(title: "Shared", mark: .ring, value: "\(shared.count)", amount: Double(shared.count),
-                         detail: shared.isEmpty ? "None this month" : "\(store.inr(sharedTotal)) yours",
-                         selected: lens == .shared, width: unit) { pick(.shared) }
+                         selected: lens == .all, outlined: true, width: unit * 1.14) {
+                // Already showing everything: open the week.
+                if lens == .all { store.push(.weeklySummary) } else { pick(.all) }
+            }
+            .accessibilityHint(lens == .all ? "Opens this week" : "Shows every payment")
+            TillLensTile(title: "Money in", mark: .arrowIn, value: store.inr(cameIn), amount: Double(cameIn),
+                         detail: incoming.isEmpty ? "None this week" : "Last 7 days",
+                         selected: lens == .moneyIn, width: unit * 1.1) { pick(.moneyIn) }
+            .accessibilityHint(lens == .moneyIn ? "Shows spending again" : "Draws the line from money in")
             TillLensTile(title: "Repeats", mark: .tone, value: "\(repeats.count)", amount: Double(repeats.count),
                          detail: repeats.isEmpty ? "None yet" : "\(store.inr(repeatTotal)) fixed",
                          selected: lens == .repeats, width: unit) { pick(.repeats) }
@@ -251,7 +279,7 @@ struct LoggerHomeView: View {
         let hasPlan = planLimit > 0
         let today = store.spendByDay(monthsAgo: 0)[store.today] ?? 0
         let amount = hasPlan ? store.safePerDay : today
-        let next = store.bills.filter { !$0.paid && $0.due >= store.today }.min { $0.due < $1.due }
+        let next = store.billsOwed.filter { $0.due >= store.today }.min { $0.due < $1.due }
         return VStack(spacing: 14) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -281,6 +309,16 @@ struct LoggerHomeView: View {
             }
             .padding(.horizontal, 8)
 
+            // Over the plan, review rows counted, money friends owe you: said under it, never taken from it.
+            if hasPlan, let note = store.safeToSpendNote {
+                Text(note)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(store.overspent > 0 ? Till.bad : Till.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+            }
+
             TillSlide(title: "Slide to log a payment", doneText: "Opening a new payment") {
                 store.push(.addExpense)
             }
@@ -296,7 +334,7 @@ struct LoggerHomeView: View {
 
     private func below(filter: Binding<LoggerFilter>) -> some View {
         let reviewCount = store.reviewTxns.count
-        let week = store.bills.filter { !$0.paid && $0.due >= store.today && $0.due <= store.today + 6 }
+        let week = store.billsOwed.filter { $0.due >= store.today && $0.due <= store.today + 6 }
         let emis = store.planner.emis.filter { !$0.paidThisMonth && $0.day >= store.today && $0.day <= store.today + 6 }
         let billsDue = week.reduce(0) { $0 + $1.amount } + emis.reduce(0) { $0 + $1.amount }
         let nextDue = (week.map(\.due) + emis.map(\.day)).min()
@@ -774,44 +812,31 @@ private struct LoggerEmptyState: View {
         }
     }
 
-    /// The three ways payments log themselves, with whether each is on and has come through yet.
+    /// How payments log themselves, and whether it's on and has come through yet.
     private var sources: some View {
-        let s = store.settings
-        let seen = CaptureLog.shared.seen
+        let on = store.settings.smsCapture
+        let working = AutoLogState.Way.sms.delivered(CaptureLog.shared.seen)
         return Button {
             store.push(.settingsAutoLogging)
         } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Logs itself from").font(.system(size: 13, weight: .semibold)).foregroundStyle(Till.ink2)
-                    Spacer()
-                    Text("Set up").font(.system(size: 13, weight: .semibold)).foregroundStyle(Till.toneColor)
+            HStack(spacing: 12) {
+                Image(systemName: "message.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(on ? .white : Till.ink2)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(on ? Till.toneColor : .white.opacity(0.08)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Logs itself from bank SMS").font(.system(size: 14, weight: .semibold)).foregroundStyle(Till.ink)
+                    Text(!on ? "Off" : working ? "Working" : "Nothing yet")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(on && working ? Till.good : Till.ink2)
                 }
-                HStack(spacing: 8) {
-                    source("message.fill", "Bank SMS", s.smsCapture, AutoLogState.Way.sms.delivered(seen))
-                    source("envelope.fill", "Email", s.emailCapture, AutoLogState.Way.email.delivered(seen))
-                    source("photo", "Screenshots", s.screenshotCapture, AutoLogState.Way.screenshot.delivered(seen))
-                }
+                Spacer(minLength: 8)
+                Text("Set up").font(.system(size: 13, weight: .semibold)).foregroundStyle(Till.toneColor)
             }
             .padding(.top, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(TillPress(scale: 0.98))
-        .accessibilityLabel("Logs itself from bank SMS, alert emails and screenshots. Set up")
-    }
-
-    private func source(_ symbol: String, _ label: String, _ on: Bool, _ working: Bool) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(on ? .white : Till.ink2)
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(on ? Till.toneColor : .white.opacity(0.08)))
-            Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(Till.ink).lineLimit(1).minimumScaleFactor(0.85)
-            Text(!on ? "Off" : working ? "Working" : "Not seen yet")
-                .font(.system(size: 10, weight: .medium)).foregroundStyle(on && working ? Till.good : Till.ink3)
-                .lineLimit(1).minimumScaleFactor(0.85)
-        }
-        .frame(maxWidth: .infinity)
+        .accessibilityLabel("Logs itself from bank SMS. Set up")
     }
 }

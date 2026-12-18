@@ -391,6 +391,13 @@ enum MerchantNames {
         return isRun(rule, in: named) || isRun(rule + "s", in: named)
     }
 
+    /// The gateway, when a cleaned-up name is only a payment gateway's ("Razorpay", "BillDesk", "PayU"): no shop
+    /// is named (`PayeeKey`, row H6).
+    static func gatewayOnly(_ name: String) -> String? {
+        let named = key(name)
+        return Set(gateways.values).first { key($0) == named }
+    }
+
     /// A best guess at the category for a cleaned-up name, if it's a merchant we know.
     static func category(for name: String) -> Category? {
         guard let match = lookup(name), match.category != .other else { return nil }

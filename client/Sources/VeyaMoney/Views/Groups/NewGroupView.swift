@@ -1,40 +1,51 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Start a group: name and look, who's in it, and how it should work, with a live preview of
-/// the card at the top and the create button pinned at the bottom.
+/// the card at the top and the create button pinned at the bottom. People you've been in a group with are
+/// suggested and go straight in; everyone else joins from the invite link, which opens as soon as it's made.
 struct NewGroupView: View {
     @Environment(AppStore.self) private var store
     @State private var name = ""
     @State private var colorIndex = 3
-    @State private var members: Set<String> = []
-    /// People added by name who aren't in your contacts.
-    @State private var newPeople: [String] = []
+    @State private var members: Set<String>
+    /// People typed by name who aren't on the app. They're made when the group is, so nothing is left behind if it isn't.
+    @State private var typed: [String] = []
     @State private var tripMode = false
     @State private var simplify = true
     @State private var defaultSplit: SplitDefault = .equal
     @State private var budgetText = ""
-    @State private var showNewPerson = false
-    @State private var newPersonName = ""
+    @State private var search = ""
     @FocusState private var nameFocused: Bool
+    /// Moving over from Splitwise (R10): its CSV export, then which column is you.
+    @State private var importing = false
+    @State private var imported: SplitwiseExport?
+    @State private var importName = ""
+    @State private var importError: String?
+
+    /// `with`: someone already picked (from the People list).
+    init(with person: String? = nil) {
+        _members = State(initialValue: person.map { [$0] } ?? [])
+    }
 
     private var cleanName: String { name.trimmingCharacters(in: .whitespaces) }
 
-    /// Picked people in a steady order: contacts first, then anyone added by name.
-    private var picked: [String] {
-        store.contacts.map(\.id).filter { members.contains($0) } + newPeople.filter { members.contains($0) }
-    }
+    /// Picked people in a steady order.
+    private var picked: [String] { store.contacts.map(\.id).filter { members.contains($0) } }
 
-    private var missing: String? {
-        cleanName.isEmpty ? "Name the group" : members.isEmpty ? "Add at least one person" : nil
-    }
+    /// Everyone going in besides you: picked people, and those typed by name.
+    private var count: Int { members.count + typed.count }
+
+    private var missing: String? { cleanName.isEmpty ? "Name the group" : nil }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 preview
                 section("Name & look") { detailsCard }
-                section("People", trailing: members.isEmpty ? "" : "\(members.count) added") { peopleCard }
+                section("People", trailing: count == 0 ? "" : "\(count) picked") { peopleCard }
                 section("How it works") { optionsCard }
+                splitwiseImport
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -44,13 +55,64 @@ struct NewGroupView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .almanacScreen("New group")
-        .alert("Add someone", isPresented: $showNewPerson) {
-            TextField("Their name", text: $newPersonName)
-            Button("Add") { addNewPerson() }
-            Button("Cancel", role: .cancel) { newPersonName = "" }
-        } message: {
-            Text("For someone who isn't in your contacts yet.")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            readExport(result)
         }
+        .confirmationDialog("Which one is you?", isPresented: Binding(get: { imported != nil }, set: { if !$0 { imported = nil } }),
+                            titleVisibility: .visible) {
+            ForEach(Array((imported?.names ?? []).enumerated()), id: \.offset) { index, who in
+                Button(who) { finishImport(me: index) }
+            }
+            Button("Cancel", role: .cancel) { imported = nil }
+        } message: {
+            Text("The people, expenses and balances come in as they are in Splitwise. Everyone else can claim their name from the invite link.")
+        }
+    }
+
+    // MARK: Splitwise
+
+    private var splitwiseImport: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { importing = true } label: {
+                Label("Import a group from Splitwise", systemImage: "square.and.arrow.down")
+                    .font(Almanac.font(15, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Capsule().fill(Theme.card))
+                    .sticker(Capsule())
+            }
+            .buttonStyle(.plain)
+            Text(importError ?? "In Splitwise, open the group, then Export as spreadsheet, and pick that file here.")
+                .font(Almanac.font(12, .medium))
+                .foregroundStyle(importError == nil ? Theme.subtle : Theme.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func readExport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            importError = "Couldn't read that file."
+            return
+        }
+        do {
+            imported = try SplitwiseExport.parse(text)
+            importError = nil
+            let file = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
+            importName = cleanName.isEmpty ? (file.isEmpty ? "From Splitwise" : file) : cleanName
+        } catch {
+            importError = "That doesn't look like a Splitwise export. Use Export as spreadsheet in the Splitwise group."
+        }
+    }
+
+    private func finishImport(me: Int) {
+        guard let export = imported else { return }
+        imported = nil
+        let id = store.importSplitwise(export, me: me, name: importName)
+        store.pop()
+        store.push(.group(id))
     }
 
     // MARK: Preview
@@ -66,7 +128,7 @@ struct NewGroupView: View {
                     Text(cleanName.isEmpty ? "Your new group" : cleanName)
                         .font(Almanac.font(15, .bold)).tracking(-0.2)
                         .foregroundStyle(cleanName.isEmpty ? Theme.subtle : Theme.ink)
-                    Text(members.isEmpty ? "Just you so far" : "You + \(members.count) \(members.count == 1 ? "person" : "people")")
+                    Text(count == 0 ? "Just you so far" : "You + \(count) \(count == 1 ? "person" : "people")")
                         .font(Almanac.font(12, .semibold))
                         .foregroundStyle(Theme.subtle)
                 }
@@ -87,8 +149,8 @@ struct NewGroupView: View {
                     PersonAvatar(personID: person, size: 32)
                         .transition(.scale.combined(with: .opacity))
                 }
-                if members.count + 1 > shown.count {
-                    Text("+\(members.count + 1 - shown.count)")
+                if count + 1 > shown.count {
+                    Text("+\(count + 1 - shown.count)")
                         .font(Almanac.font(11, .bold))
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Theme.card))
@@ -96,6 +158,7 @@ struct NewGroupView: View {
                 }
             }
             .animation(.snappy, value: members)
+            .animation(.snappy, value: typed)
         }
         .padding(.leading, 12)
         .padding(.trailing, 14)
@@ -150,43 +213,101 @@ struct NewGroupView: View {
     // MARK: People
 
     private var peopleCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            FlowLayout(spacing: 8) {
-                ForEach(store.contacts.map(\.id) + newPeople, id: \.self) { person in
-                    personChip(person)
-                }
-                Button {
-                    showNewPerson = true
-                } label: {
-                    Label("Someone new", systemImage: "plus")
-                        .font(Almanac.font(13, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 14)
-                        .frame(height: 40)
-                        .background(Capsule().strokeBorder(Theme.tabIdle, style: StrokeStyle(lineWidth: 1.5, dash: [4])))
-                }
-                .buttonStyle(.plain)
-            }
-            if store.contacts.count > 1 {
-                Button(members.count == store.contacts.count + newPeople.count ? "Clear all" : "Add everyone") {
-                    withAnimation(.snappy) {
-                        if members.count == store.contacts.count + newPeople.count {
-                            members = []
-                        } else {
-                            members = Set(store.contacts.map(\.id) + newPeople)
-                        }
+        let known = store.knownPeople
+        let wanted = search.trimmingCharacters(in: .whitespaces)
+        let shown = wanted.isEmpty ? known : known.filter { $0.name.localizedCaseInsensitiveContains(wanted) }
+        return VStack(alignment: .leading, spacing: 14) {
+            if !known.isEmpty {
+                Text("People you\u{2019}ve been in a group with").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                if known.count > 8 {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.subtle)
+                        TextField("Search", text: $search).font(Almanac.font(15, .medium)).autocorrectionDisabled()
                     }
+                    .padding(.horizontal, 14)
+                    .frame(height: 42)
+                    .background(Capsule().strokeBorder(Theme.softLine, lineWidth: 1.5))
                 }
-                .font(Almanac.font(13, .semibold))
-                .foregroundStyle(Theme.ink)
-                .underline()
-                .buttonStyle(.plain)
+                FlowLayout(spacing: 8) {
+                    ForEach(shown) { person in personChip(person.id) }
+                }
+                if shown.isEmpty {
+                    Text("Nobody called \u{201C}\(wanted)\u{201D} in your People. Add them by name below, or send the link.")
+                        .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                RowDivider()
+            }
+            byNameBlock
+            RowDivider()
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "link")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 34, height: 34)
+                    .overlay(Circle().strokeBorder(Theme.softLine, lineWidth: 1.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Or let people join with the group\u{2019}s link")
+                        .font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("You\u{2019}ll get it as soon as the group is made. Anyone with the link can join.")
+                        .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(card.fill(Theme.card))
         .sticker(card)
+    }
+
+    /// People who aren't on the app: add them by name and they're full members from the start. The ones you've
+    /// added by name before are offered again, so the same person isn't made twice.
+    private var byNameBlock: some View {
+        let before = store.contacts.filter { $0.accountID == nil }
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Not on Veya Money? Add them by name").font(Almanac.font(15, .semibold)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("They\u{2019}re in every split from the start. Send them their own link whenever you like, and their share becomes theirs when they join.")
+                    .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            AddByNameField(taken: members, typed: typed) { name, existing in
+                withAnimation(.snappy) {
+                    if let existing { members.insert(existing) } else { typed.append(name) }
+                }
+            }
+            if !before.isEmpty || !typed.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(before) { person in personChip(person.id) }
+                    ForEach(typed, id: \.self) { name in typedChip(name) }
+                }
+            }
+        }
+    }
+
+    /// A name typed just now: tap to take it off.
+    private func typedChip(_ name: String) -> some View {
+        Button {
+            withAnimation(.snappy) { typed.removeAll { $0 == name } }
+        } label: {
+            HStack(spacing: 7) {
+                Text(name).font(Almanac.font(14, .bold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(Theme.onHighlight)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 40)
+            .background(Capsule().fill(Theme.highlight))
+            .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name), added by name")
+        .accessibilityHint("Takes them off")
     }
 
     /// Avatar and name; picked people go lime with a tick.
@@ -214,17 +335,6 @@ struct NewGroupView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(store.name(person))
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func addNewPerson() {
-        let trimmed = newPersonName.trimmingCharacters(in: .whitespaces)
-        newPersonName = ""
-        guard !trimmed.isEmpty else { return }
-        let id = store.addGuest(named: trimmed)
-        withAnimation(.snappy) {
-            newPeople.append(id)
-            members.insert(id)
-        }
     }
 
     // MARK: How it works
@@ -271,7 +381,7 @@ struct NewGroupView: View {
                     .foregroundStyle(missing == nil ? Theme.subtle : Theme.red)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Text(members.isEmpty ? "Just you" : "You + \(members.count)")
+                Text(count == 0 ? "Just you" : "You + \(count)")
                     .font(Almanac.font(18, .bold)).tracking(-0.3)
                     .foregroundStyle(Theme.ink)
             }
@@ -311,9 +421,18 @@ struct NewGroupView: View {
 
     private func create() {
         guard missing == nil else { return }
-        store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked, tripMode: tripMode,
+        // People typed by name are made now, as full members who haven't joined yet.
+        let named: [String] = typed.map { store.addPerson(named: $0) }
+        let id = store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked + named, tripMode: tripMode,
                           budget: tripMode && rupees(budgetText) > 0 ? rupees(budgetText) : nil,
                           simplify: simplify, defaultSplit: defaultSplit)
         store.pop()
+        store.push(.group(id))
+        // The way in for everyone else.
+        guard AppConfig.shared.invites else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            store.sheet = .inviteQR(id)
+        }
     }
 }

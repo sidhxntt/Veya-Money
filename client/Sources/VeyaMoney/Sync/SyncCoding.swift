@@ -193,6 +193,10 @@ struct PlanDoc: Codable {
     var style: PlanStyle
     var styleSettings: PlanStyleSettings
     var invest: InvestAnswers?
+    var planStarted: Date?
+    var goalsRanked: Bool?
+    var idleCashSeen: String?
+    var monthEnd: MonthEndChoice?
 
     init(_ planner: PlannerState) {
         plan = planner.plan
@@ -203,6 +207,10 @@ struct PlanDoc: Codable {
         style = planner.style
         styleSettings = planner.styleSettings
         invest = planner.invest
+        planStarted = planner.planStarted
+        goalsRanked = planner.goalsRanked
+        idleCashSeen = planner.idleCashSeen
+        monthEnd = planner.monthEnd
     }
 
     func apply(to planner: inout PlannerState) {
@@ -214,6 +222,10 @@ struct PlanDoc: Codable {
         planner.style = style
         planner.styleSettings = styleSettings
         planner.invest = invest
+        planner.planStarted = planStarted
+        planner.goalsRanked = goalsRanked
+        planner.idleCashSeen = idleCashSeen
+        planner.monthEnd = monthEnd
     }
 }
 
@@ -239,6 +251,12 @@ struct SettingsExtras: Codable {
     var groupOrder: [String] = []
     /// Alerts whose rows you deleted (hash → when), so no iPhone logs them again. Capped (`AppStore.capped`).
     var deletedAlerts: [String: Date]? = nil
+    /// Wallets whose top-ups count as spending (`AppStore.walletsSpentOnTopUp`).
+    var walletsSpentOnTopUp: [String]? = nil
+    /// Account digits you said aren't yours (`AppStore.notOwnDigits`).
+    var notOwnDigits: [String]? = nil
+    /// Names and UPI IDs that are someone from your groups (`AppStore.personAliases`).
+    var personAliases: [String: String]? = nil
 
     init() {}
 
@@ -256,6 +274,9 @@ struct SettingsExtras: Codable {
         dismissedRecurring = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedRecurring) ?? []
         groupOrder = try c.decodeIfPresent([String].self, forKey: .groupOrder) ?? []
         deletedAlerts = try? c.decodeIfPresent([String: Date].self, forKey: .deletedAlerts)
+        walletsSpentOnTopUp = try? c.decodeIfPresent([String].self, forKey: .walletsSpentOnTopUp)
+        notOwnDigits = try? c.decodeIfPresent([String].self, forKey: .notOwnDigits)
+        personAliases = try? c.decodeIfPresent([String: String].self, forKey: .personAliases)
     }
 }
 
@@ -318,6 +339,10 @@ struct GroupExtra: Codable {
     var presence: [String: DayRange] = [:]
     /// Members in the order the app shows them (contact ids, "me" for you).
     var memberOrder: [String] = []
+    /// The member row of each person named above: their ids are the writing phone's own (see `SharedPeople`).
+    var who: [String: String]? = nil
+    /// The default split's percentages or shares by person (`FinGroup.defaultValues`). Older versions leave it out.
+    var defaults: [String: Int]? = nil
 }
 
 /// Who a group member is in the app: the contact id, avatar and initials.
@@ -325,6 +350,9 @@ struct MemberExtra: Codable {
     var personId: String?
     var initials: String?
     var gender: Gender?
+    /// The row of whoever made the group. Older versions wrote `personId: "me"` instead, which every other phone
+    /// in the group took for itself.
+    var creator: Bool?
 }
 
 /// Expense fields beyond title, amount, payers and splits. Money here is in paise, like the rest of the row.
@@ -337,6 +365,12 @@ struct ExpenseExtra: Codable {
     var foreignAmount: Double?
     var reimbursed = false
     var refunded = 0
+    /// Repeats monthly, and the expense a month's copy repeats (R4). Older apps ignore both.
+    var repeatMonthly: Bool? = nil
+    var repeatOf: String? = nil
+    /// The member row of each person named in `paidBy`, `payments` and the items: their ids are the writing
+    /// phone's own (see `SharedPeople`).
+    var who: [String: String]? = nil
 }
 
 /// Settle-up fields beyond who paid whom: the kind and the day.
@@ -344,4 +378,6 @@ struct SettlementExtra: Codable {
     var kind: SettlementKind = .settle
     var day = 1
     var monthsAgo = 0
+    /// Seen in a bank SMS (`Settlement.bankConfirmed`). Older versions leave it out.
+    var bankConfirmed: Bool? = nil
 }

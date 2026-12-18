@@ -76,6 +76,9 @@ struct AddGroupExpenseView: View {
     @State private var showGuestPrompt = false
     @State private var guestName = ""
     @State private var guestPays = false
+    /// "Same Rahul?": the typed name is someone you already know, and the name as typed.
+    @State private var sameAs: Person?
+    @State private var sameName = ""
     @State private var skipModeReset = false
     @FocusState private var focus: Field?
 
@@ -225,13 +228,25 @@ struct AddGroupExpenseView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(computed) }
         .almanacScreen(expenseID == nil ? "Add to \(group?.name ?? "group")" : "Edit expense")
-        .alert("Someone outside the group", isPresented: $showGuestPrompt) {
+        .alert("Add someone to the group", isPresented: $showGuestPrompt) {
             TextField("Their name", text: $guestName)
+                .textInputAutocapitalization(.words)
             Button("Add") { addGuest() }
             Button("Cancel", role: .cancel) { guestName = "" }
         } message: {
-            Text(guestPays ? "They paid for this. They'll show up in the group's balances."
-                 : "They'll share this expense and show up in the group's balances.")
+            Text("They join \(group?.name ?? "the group") as a member, for this expense and the ones after. They don\u{2019}t need the app.")
+        }
+        .confirmationDialog("Same \(sameName)?", isPresented: Binding(get: { sameAs != nil }, set: { if !$0 { sameAs = nil } }),
+                            titleVisibility: .visible) {
+            if let person = sameAs {
+                Button("Yes, the same \(person.name)") { addToExpense(store.addByName(sameName, as: person.id, to: groupID)) }
+                Button("No, someone else") { addToExpense(store.addByName(sameName, to: groupID)) }
+            }
+            Button("Cancel", role: .cancel) { sameAs = nil }
+        } message: {
+            if let person = sameAs {
+                Text("You know a \(person.name) \(store.whereKnown(person)). Is this the same person, or someone else with the same name?")
+            }
         }
         .onAppear {
             guard !loaded else { return }
@@ -242,8 +257,14 @@ struct AddGroupExpenseView: View {
                 date = store.todayDate
                 included = Set(members.filter(present))
                 for m in members { values[m] = "" }
-                // Start on the group's default split.
-                if let preset = group.flatMap({ SplitMode(rawValue: $0.defaultSplit.rawValue) }) { mode = preset }
+                // Start on the group's default split, with its remembered numbers (a couple at 60/40).
+                if let preset = group.flatMap({ SplitMode(rawValue: $0.defaultSplit.rawValue) }) {
+                    if let kept = group.flatMap({ store.defaultSplitValues($0.id, members: members) }) {
+                        if preset != mode { skipModeReset = true }
+                        values = kept
+                    }
+                    mode = preset
+                }
             }
         }
         .onChange(of: mode) { _, newMode in
@@ -462,10 +483,8 @@ struct AddGroupExpenseView: View {
             dateChip(picked ? store.shortDate(dateOrdinal) : "Pick date", symbol: "calendar", selected: picked) { showDatePicker = true }
             Spacer(minLength: 0)
         }
-        .sheet(isPresented: $showDatePicker) {
+        .drawer(isPresented: $showDatePicker) {
             DatePickerSheet(date: $date, range: dateRange)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
         }
     }
 
@@ -580,17 +599,31 @@ struct AddGroupExpenseView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Add someone outside the group")
+        .accessibilityLabel("Add someone to the group")
     }
 
+    /// A typed name joins the group as a member (not a one-off guest), so they're offered on the next expense too
+    /// and have one balance. Someone of that name already here is that person; someone you know elsewhere is asked about.
     private func addGuest() {
-        let name = guestName.trimmingCharacters(in: .whitespaces)
+        let name = AppStore.tidyName(guestName)
         guestName = ""
         guard !name.isEmpty else { return }
-        let id = store.addGuest(named: name)
+        let key = AppStore.nameKey(name)
+        if let here = members.first(where: { $0 != "me" && !store.isKitty($0) && AppStore.nameKey(store.name($0)) == key }) {
+            addToExpense(here)
+        } else if let known = store.contact(named: name, excluding: Set(members)) {
+            sameName = name
+            sameAs = known
+        } else {
+            addToExpense(store.addByName(name, to: groupID))
+        }
+    }
+
+    private func addToExpense(_ id: String) {
+        sameAs = nil
         withAnimation(.snappy) {
-            guests.append(id)
-            values[id] = mode == .shares ? "1" : ""
+            if !guests.contains(id) { guests.append(id) }
+            if values[id] == nil { values[id] = mode == .shares ? "1" : "" }
             if guestPays {
                 if multiPay { payments.append(PaymentRow(id: UUID().uuidString, person: id)) } else { paidBy = id }
             } else {
@@ -639,10 +672,10 @@ struct AddGroupExpenseView: View {
                     HStack(spacing: 8) {
                         Menu {
                             ForEach(PayMethod.allCases, id: \.self) { option in
-                                Button { row.method = option } label: { Label(option.rawValue, systemImage: option.symbol) }
+                                Button { row.method = option } label: { Label(option.label, systemImage: option.symbol) }
                             }
                         } label: {
-                            Label(row.method.rawValue, systemImage: row.method.symbol)
+                            Label(row.method.label, systemImage: row.method.symbol)
                                 .font(Almanac.font(13, .semibold))
                                 .foregroundStyle(Theme.onHighlight)
                                 .padding(.horizontal, 12)
@@ -712,18 +745,12 @@ struct AddGroupExpenseView: View {
                 }
                 .buttonStyle(.plain)
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    QuickFillLabel(title: "From photo", symbol: "photo.on.rectangle")
+                    QuickFillLabel(title: reading ? "Reading\u{2026}" : "From photo", symbol: "photo.on.rectangle", busy: reading)
                 }
                 .buttonStyle(.plain)
             }
             .disabled(reading)
-            if reading {
-                HStack(spacing: 8) {
-                    ProgressView().tint(Theme.ink)
-                    Text("Reading the receipt…").font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
-                }
-                .padding(.horizontal, 4)
-            } else if let receipt, let image = UIImage(data: receipt) {
+            if !reading, let receipt, let image = UIImage(data: receipt) {
                 HStack(spacing: 12) {
                     Image(uiImage: image)
                         .resizable()
@@ -757,9 +784,15 @@ struct AddGroupExpenseView: View {
         }
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
+            withAnimation(.snappy) { reading = true }
             Task {
-                let data = try? await item.loadTransferable(type: Data.self)
+                let data = await PhotoIntake.load(item)
                 photoItem = nil
+                guard let data else {
+                    withAnimation(.snappy) { reading = false }
+                    store.showToast(PhotoIntake.failed)
+                    return
+                }
                 readReceipt(data)
             }
         }
@@ -812,7 +845,7 @@ struct AddGroupExpenseView: View {
                 } label: {
                     VStack(spacing: 5) {
                         Image(systemName: option.symbol).font(.system(size: 17, weight: .semibold))
-                        Text(option.rawValue).font(Almanac.font(12, selected ? .bold : .medium))
+                        Text(option.label).font(Almanac.font(12, selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .foregroundStyle(selected ? Theme.onHighlight : Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 64)
@@ -821,7 +854,7 @@ struct AddGroupExpenseView: View {
                         .strokeBorder(selected ? Theme.ink : Theme.softLine, lineWidth: selected ? 2 : 1.5))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Paid with \(option.rawValue)")
+                .accessibilityLabel("Paid with \(option.label)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -878,7 +911,7 @@ struct AddGroupExpenseView: View {
                     guestPays = false
                     showGuestPrompt = true
                 } label: {
-                    smallChip("Guest", symbol: "plus")
+                    smallChip("Add person", symbol: "plus")
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
@@ -1196,6 +1229,10 @@ struct AddGroupExpenseView: View {
             draft.foreignAmount = entered
         }
         draft.reimbursed = reimbursed
+        // A split by percent or shares, the group's default kind, becomes the group's default numbers.
+        if let kind = SplitDefault(rawValue: mode.rawValue) {
+            store.rememberDefaultSplit(group.id, kind: kind, values: values.compactMapValues { Int($0) })
+        }
         if let expenseID {
             store.updateGroupExpense(expenseID, draft: draft)
         } else {
@@ -1241,10 +1278,15 @@ struct CategoryIcon: View {
 private struct QuickFillLabel: View {
     let title: String
     let symbol: String
+    var busy = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            if busy {
+                ProgressView().controlSize(.small).tint(Theme.ink)
+            } else {
+                Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            }
             Text(title).font(Almanac.font(14, .semibold))
         }
         .foregroundStyle(Theme.ink)
@@ -1256,7 +1298,7 @@ private struct QuickFillLabel: View {
 
 /// Date sheet in the app's style: header, the calendar card, and a Done button.
 struct DatePickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     @Binding var date: Date
     let range: ClosedRange<Date>
     @State private var month: Date
@@ -1397,6 +1439,9 @@ enum PayMethod: String, CaseIterable, Hashable {
     case cash = "Cash"
     case card = "Card"
     case bank = "Bank"
+
+    /// What people see. What's stored stays "Bank", as rows already have it.
+    var label: String { self == .bank ? "Bank transfer" : rawValue }
 
     var symbol: String {
         switch self {

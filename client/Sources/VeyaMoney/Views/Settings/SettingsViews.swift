@@ -102,7 +102,8 @@ struct SettingsView: View {
     /// The switches Settings › Notifications shows, and how many are on ("6 on").
     private var notificationsOn: Int {
         let s = store.settings
-        return [s.notifyReview, s.notifyIncome, s.notifyBills, s.notifyBudgets, notifyQuiet, s.notifyGroups, s.notifyWeekly]
+        return [s.notifyReview, s.notifyIncome, s.notifyBills, s.notifyBudgets, notifyQuiet, s.notifyPlan, s.notifyGoals,
+                s.notifyGroups, s.notifyWeekly]
             .filter { $0 }.count
     }
 
@@ -138,6 +139,8 @@ struct SettingsView: View {
                     store.push(.settingsPrivacy)
                 }
                 SettingDivider()
+                soundsRow
+                SettingDivider()
                 SettingRow(symbol: "number", tint: Color(hex: 0xB9A1FF), title: "Numbers",
                            value: s.indianFormat ? "1,00,000" : "100,000") {
                     store.push(.settingsFormat)
@@ -146,14 +149,28 @@ struct SettingsView: View {
         }
     }
 
+    /// One switch for every sound the app makes. The haptics stay.
+    private var soundsRow: some View {
+        @Bindable var store = store
+        return HStack(spacing: 16) {
+            SettingIcon(symbol: store.settings.appSounds ? "speaker.wave.2" : "speaker.slash")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("App sounds").font(.ember(18)).tracking(-0.05)
+                Text("Taps, clicks and chimes").font(.ember(13)).foregroundStyle(Ember.dim)
+            }
+            Spacer(minLength: 8)
+            StretchSwitch(isOn: $store.settings.appSounds, label: "App sounds")
+        }
+        .foregroundStyle(.white)
+        .frame(minHeight: 62)
+    }
+
     /// Auto-logging at a glance, on Ember's glow; opens its setup. It says "On" only once something has come
     /// through on this iPhone (the app can't see Shortcuts): until then, "Set up".
     private var autoLoggingHero: some View {
         let s = store.settings
         let seen = CaptureLog.shared.seen
         let state = AutoLogState(s, seen: seen)
-        let working = AutoLogState.working(s, seen: seen).count
-        let total = AutoLogState.Way.allCases.count
         // Worked once, nothing lately: say so before anything else.
         let quiet = CaptureLog.shared.quiet(s).first
         let headline: String = if quiet != nil { "Quiet" } else {
@@ -163,9 +180,9 @@ struct SettingsView: View {
             case .paused: "Off"
             }
         }
-        let detail: String = if let quiet { quiet == .email ? "No emails lately" : "No SMS lately" } else {
+        let detail: String = if quiet != nil { "No SMS lately" } else {
             switch state {
-            case .live: "\(working) of \(total) working"
+            case .live: "Logging bank SMS"
             case .setUp: "Nothing yet"
             case .paused: "Turn one on"
             }
@@ -192,10 +209,11 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.top, 26)
                     .padding(.trailing, 26)
+                // One chip for each of the four words its automations watch for.
                 HStack(spacing: 8) {
-                    sourceChip("message", "SMS", .sms, s, seen)
-                    sourceChip("photo", "Screens", .screenshot, s, seen)
-                    sourceChip("envelope", "Email", .email, s, seen)
+                    ForEach(SetupGuide.allCases) { guide in
+                        wordChip(guide.word, on: s.smsCapture && seen.contains(guide.channel.rawValue))
+                    }
                 }
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.horizontal, 20)
@@ -208,32 +226,27 @@ struct SettingsView: View {
         }
         .buttonStyle(EmberPress(scale: 0.98))
         .accessibilityLabel(quiet != nil ? "Auto-logging has gone quiet: nothing has come through lately. Check it"
-                            : state == .live ? "Auto-logging is on, \(working) of \(total) working. Set up"
+                            : state == .live ? "Auto-logging is on. Set up"
                             : state == .setUp ? "Auto-logging: nothing has come through yet. Set up" : "Auto-logging is off. Set up")
     }
 
-    /// A source on the pale part of the glow: dark ink once it has caught something, faint until then or when off.
-    private func sourceChip(_ symbol: String, _ label: String, _ way: AutoLogState.Way, _ settings: AppSettings,
-                            _ seen: Set<String>) -> some View {
-        let on = way.isOn(settings) && way.delivered(seen)
-        let state = !way.isOn(settings) ? "off" : on ? "working" : "not seen yet"
-        return VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .regular))
-            Text(label).font(.ember(11.5, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .foregroundStyle(on ? Color.white : Ember.paleInk.opacity(0.55))
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(on ? Ember.paleInk : Ember.paleInk.opacity(0.08)))
-        .accessibilityLabel("\(label) \(state)")
+    /// A trigger word on the pale part of the glow: dark ink once an SMS with it has come through, faint until then.
+    private func wordChip(_ word: String, on: Bool) -> some View {
+        Text(word)
+            .font(.ember(14, .semibold))
+            .foregroundStyle(on ? Color.white : Ember.paleInk.opacity(0.55))
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(on ? Ember.paleInk : Ember.paleInk.opacity(0.08)))
+            .accessibilityLabel("SMS with \(word), \(on ? "working" : "not seen yet")")
     }
 }
 
 // MARK: - Auto-logging
 
-/// How payments log themselves: a flow that runs a payment from alert to your log (Construct's
-/// flow-canvas), the three sources on stretch switches with what each caught this month, the
-/// Shortcuts automations to set up, and ways to try it.
+/// How payments log themselves: the bank SMS switch first, then, while it's on, a flow that runs a payment from
+/// alert to your log (Construct's flow-canvas), the Shortcuts automations to set up, and a way to try it. With the
+/// switch off nothing shows but the switch.
 struct AutoLoggingSettingsView: View {
     @Environment(AppStore.self) private var store
     /// The step-by-step Shortcuts guide on screen, if any.
@@ -255,12 +268,6 @@ struct AutoLoggingSettingsView: View {
         Source(symbol: "message", title: "Bank SMS", how: "Via Shortcuts", on: \.smsCapture,
                match: { $0.contains("SMS") },
                trigger: .init(title: "Bank SMS", sub: "\u{201C}₹450 debited\u{201D}", next: "Read it")),
-        Source(symbol: "photo", title: "Screenshots", how: "Share a UPI receipt", on: \.screenshotCapture,
-               match: { $0 == "Screenshot" },
-               trigger: .init(title: "Screenshot", sub: "UPI receipt shared", next: "Read it")),
-        Source(symbol: "envelope", title: "Alert emails", how: "Via Mail rules", on: \.emailCapture,
-               match: { $0.contains("Email") },
-               trigger: .init(title: "Alert email", sub: "Card spend alert", next: "Read it")),
     ]
 
     private func caught(_ source: Source) -> Int {
@@ -270,59 +277,59 @@ struct AutoLoggingSettingsView: View {
     var body: some View {
         let s = store.settings
         let live = sources.filter { s[keyPath: $0.on] }
+        let on = !live.isEmpty
         // "Working" only once something has come through on this iPhone.
         let state = AutoLogState(s, seen: CaptureLog.shared.seen)
         let review = store.reviewTxns.count
         SettingsScroll(title: "Auto-logging") {
-            quietCard(s)
-            setupCard(s)
-
-            VStack(spacing: 12) {
-                FlowCanvas(
-                    name: "From alert to your log",
-                    triggers: (live.isEmpty ? sources : live).map(\.trigger),
-                    check: .init(title: "Read it", sub: "Pull out the details", chips: ["amount", "shop", "day"], next: "Sure?"),
-                    branch: .init(title: "Sure?", sub: "Category match", next: "Logged"),
-                    actions: (.init(title: "Logged", sub: "Filed on its own", next: "Home"),
-                              .init(title: "To review", sub: "You pick one", next: "Logged")),
-                    branchLabels: ("sure", "not sure"),
-                    status: state == .paused ? "Off" : state == .setUp ? "Waiting for the first alert"
-                        : review > 0 ? "Working · \(review) to review" : "Working",
-                    busy: "Logging…",
-                    statusTone: state == .live ? Ember.good : Ember.note,
-                    accent: Ember.toneColor,
-                    running: !live.isEmpty)
-                HStack(spacing: 8) {
-                    statTile("\(sources.reduce(0) { $0 + caught($1) })", "caught")
-                    Button { store.push(.review) } label: { statTile("\(review)", "to review", lit: review > 0) }
-                        .buttonStyle(EmberPress(scale: 0.96))
-                    statTile("\(live.count) of \(sources.count)", "sources on")
-                }
-            }
-
-            FormCard(title: "Sources") {
+            // The switch comes first and never moves. Everything else here depends on it, so it's all hidden while
+            // bank SMS is off: the setup card, the flow, the Shortcuts automations and Try it.
+            FormCard(title: "Source") {
                 ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
                     sourceRow(source)
                     if index < sources.count - 1 { RowDivider() }
                 }
             }
 
-            shortcutsCard(s)
+            if on {
+                Group {
+                    quietCard(s)
+                    setupCard(s)
 
-            if s.emailCapture {
-                FormCard(title: "Alert emails") {
-                    guideRow(.email, label: "Email automation")
-                    RowDivider()
-                    NoteRow(text: "It only sees accounts in Apple\u{2019}s Mail app. For Gmail or Outlook, add the account to Mail (Settings → Apps → Mail → Mail Accounts), or forward your bank\u{2019}s alerts to your iCloud Mail.")
-                        .padding(.bottom, 6)
+                    VStack(spacing: 12) {
+                        FlowCanvas(
+                            name: "From alert to your log",
+                            triggers: (live.isEmpty ? sources : live).map(\.trigger),
+                            check: .init(title: "Read it", sub: "Pull out the details", chips: ["amount", "shop", "day"], next: "Sure?"),
+                            branch: .init(title: "Sure?", sub: "Category match", next: "Logged"),
+                            actions: (.init(title: "Logged", sub: "Filed on its own", next: "Home"),
+                                      .init(title: "To review", sub: "You pick one", next: "Logged")),
+                            branchLabels: ("sure", "not sure"),
+                            status: state == .paused ? "Off" : state == .setUp ? "Waiting for the first alert"
+                                : review > 0 ? "Working · \(review) to review" : "Working",
+                            busy: "Logging…",
+                            statusTone: state == .live ? Ember.good : Ember.note,
+                            accent: Ember.toneColor,
+                            running: !live.isEmpty)
+                        HStack(spacing: 8) {
+                            statTile("\(sources.reduce(0) { $0 + caught($1) })", "caught")
+                            Button { store.push(.review) } label: { statTile("\(review)", "to review", lit: review > 0) }
+                                .buttonStyle(EmberPress(scale: 0.96))
+                            statTile(live.isEmpty ? "Off" : "On", "bank SMS")
+                        }
+                    }
+
+                    shortcutsCard(s)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionLabel("Try it")
+                        tryTile("doc.on.clipboard", "Paste an alert", "A bank SMS you copied") { store.logClipboardAlert() }
+                    }
                 }
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                SectionLabel("Try it")
-                tryTile("doc.on.clipboard", "Paste an alert", "A bank SMS or alert email you copied") { store.logClipboardAlert() }
+                .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.25), value: on)
         .fullScreenCover(item: $guide) { guide in
             SetupGuideView(guide, then: SetupGuide.allCases.filter { $0.isOn(store.settings) })
         }
@@ -339,22 +346,18 @@ struct AutoLoggingSettingsView: View {
     /// alert that comes through.
     @ViewBuilder private func quietCard(_ s: AppSettings) -> some View {
         if let way = CaptureLog.shared.quiet(s).first, let since = CaptureLog.shared.lastArrived(way) {
-            let what = way == .email ? "Alert emails" : "Bank SMS"
             // The guide for the automation that was working (re-adding it is the last resort).
             let fix: SetupGuide = SetupGuide.allCases.first { $0.way == way && CaptureLog.shared.has($0.channel) }
-                ?? (way == .email ? .email : .smsRs)
+                ?? .smsRs
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 15))
                         .foregroundStyle(Theme.amber)
-                    Text("\(what) quiet since \(since.formatted(.dateTime.day().month(.abbreviated)))")
+                    Text("Bank SMS quiet since \(since.formatted(.dateTime.day().month(.abbreviated)))")
                         .font(.ember(17, .semibold)).foregroundStyle(.white)
                 }
-                Text((way == .email
-                      ? "Nothing has come through for two weeks. If your bank has emailed since, an iOS update or a change in Shortcuts may have switched the automation off."
-                      : "Nothing has come through for a week. If you\u{2019}ve paid since, an iOS update or a change in Shortcuts may have switched the automation off.")
-                     + " Open Shortcuts and check it\u{2019}s still there and on. Only if it\u{2019}s gone, set it up again.")
+                Text("Nothing has come through for a week. If you\u{2019}ve paid since, an iOS update or a change in Shortcuts may have switched the automation off. Open Shortcuts and check it\u{2019}s still there and on. Only if it\u{2019}s gone, set it up again.")
                     .font(.ember(14)).foregroundStyle(Ember.dim)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
@@ -519,11 +522,11 @@ struct AutoLoggingSettingsView: View {
     private func shortcutsCard(_ s: AppSettings) -> some View {
         // Lit once something has actually come through that way on this iPhone (the app can't see Shortcuts).
         let rows: [(guide: SetupGuide, label: String)] = [
-            // Three broad words, in nearly every bank alert however it's worded; what isn't a payment is ignored.
+            // Four broad words, in nearly every bank alert however it's worded; what isn't a payment is ignored.
             (.smsRs, "SMS with \u{201C}Rs\u{201D}"),
             (.smsINR, "SMS with \u{201C}INR\u{201D}"),
             (.smsAccount, "SMS with \u{201C}A/c\u{201D}"),
-            (.screenshot, "Share sheet"),
+            (.smsRupee, "SMS with \u{201C}\u{20B9}\u{201D}"),
         ]
         let working = rows.filter { $0.guide.isOn(s) && $0.guide.status == .working }.count
         return FormCard(title: "Shortcuts") {
@@ -557,7 +560,7 @@ struct AutoLoggingSettingsView: View {
                 guideRow(row.guide, label: row.label)
             }
             RowDivider()
-            NoteRow(text: "Banks word amounts differently, so it takes three SMS automations: one each for \u{201C}Rs\u{201D}, \u{201C}INR\u{201D} and \u{201C}A/c\u{201D}. Between them they catch nearly every bank alert. Tap one to set it up, step by step.")
+            NoteRow(text: "Banks word amounts differently, so it takes four SMS automations: one each for \u{201C}Rs\u{201D}, \u{201C}INR\u{201D}, \u{201C}A/c\u{201D} and \u{201C}\u{20B9}\u{201D}. Between them they catch nearly every bank alert. Tap one to set it up, step by step.")
                 .padding(.top, 6)
             NoteRow(text: "OTPs, offers and chats are ignored. If an alert still doesn\u{2019}t show up, add one more automation with a word from it, like \u{20B9}.")
             NoteRow(text: "Bank only alerts in its app or on WhatsApp? Turn on SMS alerts with your bank: iOS doesn\u{2019}t let apps read other apps\u{2019} notifications.")
@@ -599,6 +602,18 @@ private struct AccountRowView: View {
             .tint(Ember.toneColor)
             .padding(.vertical, 15)
             .frame(minHeight: 68)
+            .contentShape(Rectangle())
+            .contextMenu {
+                // A card renewed or replaced with new digits: its payments move to the new one (F7).
+                ForEach(store.replacements(for: row.id)) { newer in
+                    Button("Replaced by \(newer.name)", systemImage: "arrow.triangle.merge") {
+                        store.retireAccount(row.id, into: newer.id)
+                    }
+                }
+                Button(row.kind.isCard ? "Remove card" : "Remove account", systemImage: "trash", role: .destructive) {
+                    store.retireAccount(row.id)
+                }
+            }
         } else {
             details
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -680,7 +695,23 @@ struct SourcesSettingsView: View {
                         if row.id != rows.last?.id { RowDivider() }
                     }
                 }
-                NoteRow(text: "Learnt from your own alerts. Balances and card limits are as the latest alert gave them. Turn one off to leave it out, like a spouse\u{2019}s add-on card.")
+                NoteRow(text: "Learnt from your own alerts. Balances and card limits are as the latest alert gave them. Turn one off to leave it out, like a spouse\u{2019}s add-on card. Got a new card? Press and hold the old one to merge it into the new one, or remove it.")
+                    .padding(.horizontal, 4)
+                    .padding(.top, -22)
+            }
+            // Wallets, FASTags and prepaid cards you've topped up: count the top-up, or what's paid from it.
+            let wallets = store.toppedUpWallets
+            if !wallets.isEmpty {
+                FormCard(title: "Wallets and cards you top up") {
+                    ForEach(wallets, id: \.self) { wallet in
+                        ToggleRow(label: wallet, subtitle: "Count top-ups as spending", isOn: Binding(
+                            get: { store.walletsSpentOnTopUp.contains(wallet) },
+                            set: { store.setTopUpsSpent(wallet, $0) }
+                        ))
+                        if wallet != wallets.last { RowDivider() }
+                    }
+                }
+                NoteRow(text: "Off: a top-up only moves your money, and what you pay from it is the spending. On, for one that sends no SMS when you pay: the top-up counts, and its payments don\u{2019}t.")
                     .padding(.horizontal, 4)
                     .padding(.top, -22)
             }
@@ -703,7 +734,8 @@ struct RulesSettingsView: View {
                 ForEach($store.rules) { $rule in
                     Toggle(isOn: $rule.enabled) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\u{201C}\(rule.match)\u{201D} → \(rule.category.label)").font(.ember(16.5))
+                            // A payee you named: what it's matched by, and the name it gets.
+                            Text("\u{201C}\(rule.match)\u{201D} → \(rule.name.map { "\($0) · " } ?? "")\(rule.category.label)").font(.ember(16.5))
                             Text((rule.groupID.flatMap { store.groups[$0]?.name }.map { (rule.autoConfirm ? "Split with " : "Suggest ") + $0 } ?? "Personal")
                                  + (rule.autoConfirm ? " · no review" : ""))
                                 .font(.ember(13)).foregroundStyle(Ember.dim)
@@ -755,6 +787,11 @@ struct NotificationSettingsView: View {
                 RowDivider()
                 ToggleRow(label: "Auto-logging stopped", subtitle: "When no bank SMS has logged for a week", isOn: $notifyQuiet)
             }
+            FormCard(title: "Goals & plans") {
+                ToggleRow(label: "Money plan", subtitle: "On payday, and when a bucket runs ahead of its pace", isOn: $store.settings.notifyPlan)
+                RowDivider()
+                ToggleRow(label: "Goals", subtitle: "On the 20th, when a goal is behind for the month", isOn: $store.settings.notifyGoals)
+            }
             FormCard(title: "Groups & recaps") {
                 ToggleRow(label: "Groups", subtitle: "Expenses and settlements", isOn: $store.settings.notifyGroups)
                 RowDivider()
@@ -797,7 +834,7 @@ struct PrivacySettingsView: View {
                 InfoRow(label: "Bank logins", value: "None kept")
                 RowDivider()
                 ActionRow(label: "Clear review inbox", color: Theme.red) {
-                    store.ask("Clear review inbox?", "Payments waiting for review will be removed. Logged history is kept.", action: "Clear inbox") {
+                    store.ask("Clear review inbox?", "Payments already counted stay logged as they are. Money in and anything not yet counted is removed. You can undo straight after.", action: "Clear inbox") {
                         store.clearReviewInbox()
                     }
                 }
@@ -852,7 +889,6 @@ struct ShortcutsSettingsView: View {
         ("Log an expense", "\u{201C}Log an expense in Veya Money\u{201D}", "plus.circle"),
         ("Log money in", "\u{201C}Add income to Veya Money\u{201D}", "arrow.down.circle"),
         ("Log bank alert", "For SMS automations", "message"),
-        ("Log screenshot", "From the share sheet", "photo"),
     ]
 
     var body: some View {
@@ -1272,9 +1308,9 @@ private let legalUpdated = "2 December 2026"
 struct HelpView: View {
     var body: some View {
         LegalScreen(title: "Help", updated: legalUpdated, sections: [
-            ("Bank SMS", "Tap Set up (Live, once it works) at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself, even with the app closed. Make three Message automations, for messages containing Rs, INR and A/c: between them they catch alerts that say sent, paid, debited, credited, spent, charged, deducted, withdrawn or transferred. Anything that isn\u{2019}t a payment is ignored. Choose Run Immediately, and turn off Notify When Run so nothing shows on your lock screen."),
+            ("Bank SMS", "Tap Set up (Live, once it works) at the top of Home (or open Auto-logging in Settings) and follow the Shortcuts steps. A Shortcuts automation hands each bank SMS to Veya Money as it arrives, and the payment logs itself, even with the app closed. Make four Message automations, for messages containing Rs, INR, A/c and \u{20B9}: between them they catch alerts that say sent, paid, debited, credited, spent, charged, deducted, withdrawn or transferred. Anything that isn\u{2019}t a payment is ignored. Choose Run Immediately, and turn off Notify When Run so nothing shows on your lock screen."),
             ("An alert didn\u{2019}t show up", "Check its automation is set to Run Immediately and that you\u{2019}re signed in. An alert that arrives while you\u{2019}re signed out is kept on your iPhone and logged once you sign in. If your bank only alerts in its app or on WhatsApp, turn on SMS alerts with your bank: iOS doesn\u{2019}t let apps read other apps\u{2019} notifications."),
-            ("Screenshots and alert emails", "Share a UPI payment screenshot to Veya Money from the share sheet. For alert emails, add an Email automation in Shortcuts with Log bank alert and From an email on. It only sees accounts in Apple\u{2019}s Mail app: add Gmail or Outlook to Mail, or forward your bank\u{2019}s alerts to iCloud Mail. You can also copy any alert and paste it in To review."),
+            ("Receipts and screenshots", "Log a payment by hand and tap Photo to fill it in from a UPI screenshot or a bill, or Scan bill to use the camera. You can also copy a bank SMS and paste it in To review."),
             ("A payment looks wrong", "Open it to change the name, the amount or the category. Anything Veya Money wasn't sure about waits in To review, and Rules can sort payments like it for you next time."),
             ("Log faster", "Say \u{201C}Log an expense in Veya Money\u{201D} to Siri, or add a widget to your home or lock screen to log in one tap."),
             ("Privacy settings", "In Settings, Privacy: lock the app with Face ID, hide amounts (they show as \u{20B9} \u{2022}\u{2022}\u{2022}\u{2022}), or clear Wren's chat."),

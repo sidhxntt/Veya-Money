@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { prisma } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 import { pushesSent } from '../lib/metrics.js';
-import type { PushJob } from '../lib/queue.js';
+import { pushLog, type PushJob } from '../lib/queue.js';
 
 type Env = 'sandbox' | 'production';
 const providers = new Map<Env, apn.Provider>();
@@ -27,15 +27,24 @@ function provider(env: Env): apn.Provider | null {
   return p;
 }
 
-/** People who switched this kind of notification off in the app's settings. */
-async function mutedUsers(userIds: string[], topic: PushJob['topic']): Promise<Set<string>> {
-  if (!topic) return new Set();
+/**
+ * Whether someone's settings turn this push off: the switch for its kind (notifyGroups, notifyBills), or, for a
+ * group's push, that one group muted (`mutedGroups`, a list of group ids; older apps don't send it).
+ */
+export function mutes(settings: Record<string, unknown>, topic: PushJob['topic'], groupId?: string): boolean {
+  if (topic && settings[`notify${topic}`] === false) return true;
+  const muted = settings.mutedGroups;
+  return !!groupId && Array.isArray(muted) && muted.includes(groupId);
+}
+
+/** People who switched this kind of notification, or this group, off in the app's settings. */
+async function mutedUsers(userIds: string[], topic: PushJob['topic'], groupId?: string): Promise<Set<string>> {
+  if (!topic && !groupId) return new Set();
   const rows = await prisma.record.findMany({
     where: { userId: { in: userIds }, entity: 'settings', id: 'me', deleted: false },
     select: { userId: true, data: true },
   });
-  const flag = `notify${topic}`;
-  return new Set(rows.filter((r) => (r.data as Record<string, unknown>)[flag] === false).map((r) => r.userId));
+  return new Set(rows.filter((r) => mutes(r.data as Record<string, unknown>, topic, groupId)).map((r) => r.userId));
 }
 
 /**
@@ -49,7 +58,7 @@ export function remindsItself(device: { localReminders: boolean; updatedAt: Date
 }
 
 export async function sendPush(job: PushJob): Promise<{ sent: number; failed: number }> {
-  const muted = await mutedUsers(job.userIds, job.topic);
+  const muted = await mutedUsers(job.userIds, job.topic, job.groupId);
   const devices = (await prisma.device.findMany({ where: { userId: { in: job.userIds.filter((u) => !muted.has(u)) } } }))
     .filter((d) => !remindsItself(d, job.topic));
   if (devices.length === 0) return { sent: 0, failed: 0 };
@@ -61,7 +70,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
     if (tokens.length === 0) continue;
     const p = provider(env);
     if (!p) {
-      logger.info({ title: job.title, body: job.body, devices: tokens.length }, 'push (APNs not set up, logged only)');
+      logger.info({ ...pushLog(job), devices: tokens.length }, 'push (APNs not set up, logged only)');
       continue;
     }
     const note = new apn.Notification();
@@ -81,7 +90,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
       .map((f) => f.device);
     if (dead.length) await prisma.device.deleteMany({ where: { token: { in: dead } } });
     for (const f of result.failed) logger.warn({ status: f.status, reason: f.response?.reason, error: f.error?.message }, 'push failed');
-    logger.info({ title: job.title, environment: env, sent: result.sent.length, failed: result.failed.length }, 'push sent');
+    logger.info({ ...pushLog(job), environment: env, sent: result.sent.length, failed: result.failed.length }, 'push sent');
     pushesSent.inc({ environment: env, result: 'sent' }, result.sent.length);
     pushesSent.inc({ environment: env, result: 'failed' }, result.failed.length);
   }

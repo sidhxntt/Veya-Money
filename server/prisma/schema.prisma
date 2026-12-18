@@ -46,12 +46,19 @@ model User {
 }
 
 /// One row per signed-in device. The refresh token is stored hashed and rotated on every use; the one
-/// before it is kept too, so replaying an old token is spotted (and signs every device out).
+/// before it is kept too, so replaying an old token after the grace period is spotted (and signs every
+/// device out).
 model Session {
   id           String    @id @default(uuid()) @db.Uuid
   userId       String    @map("user_id") @db.Uuid
   refreshHash  String    @unique @map("refresh_hash")
   previousHash String?   @map("previous_hash")
+  /// When the refresh token was last rotated: the previous one is taken again for a short grace period after
+  /// it, so a phone whose reply was lost (iOS suspended it) can retry without signing every device out.
+  rotatedAt    DateTime? @map("rotated_at") @db.Timestamptz
+  /// The refresh token issued at that rotation (sealed), handed back as it was to a retry in the grace
+  /// period: a retry mints nothing new, so a phone and a copy of its token can't drift apart unseen.
+  graceRefresh String?   @map("grace_refresh")
   deviceName  String?   @map("device_name")
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
@@ -251,6 +258,16 @@ model Settlement {
   @@map("settlements")
 }
 
+/// The weekly money magazine: one issue a week, the same for everyone (src/services/magazine.ts).
+model MagazineIssue {
+  /// The Monday it's for, in India.
+  week      DateTime @id @db.Date
+  content   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("magazine_issues")
+}
+
 /// What happened in a group, for the activity feed and push.
 model GroupEvent {
   id        String   @id @default(uuid()) @db.Uuid
@@ -269,13 +286,36 @@ model GroupEvent {
 model Invite {
   code      String   @id
   groupId   String   @map("group_id") @db.Uuid
+  /// A personal invite: the one member (someone added by name who hasn't joined) this link is for. It works once,
+  /// for that person. Null: the group's own link, which anyone holding it can join with.
+  memberId  String?  @map("member_id") @db.Uuid
   createdBy String?  @map("created_by") @db.Uuid
   expiresAt DateTime @map("expires_at") @db.Timestamptz
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
+  @@index([memberId])
   @@map("invites")
+}
+
+/// An SMS someone chose to send because the app read it wrong (`POST /v1/captures/report`). Every digit was
+/// replaced on the phone before it went, and it isn't linked to anyone's account. Deleted after 90 days.
+model SmsReport {
+  id         String   @id @default(uuid()) @db.Uuid
+  /// The message as the person saw it before sending: digits replaced with X.
+  text       String
+  /// The bank's key (`AccountKey`), "other" or "unknown".
+  bank       String
+  /// What was wrong: missed, amount, direction, name, kind, date or other.
+  problem    String
+  /// The word lists' version it was read with (0: the app's own).
+  words      Int      @default(0)
+  appVersion String?  @map("app_version")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@map("sms_reports")
 }
 
 // ---------------------------------------------------------------- plumbing

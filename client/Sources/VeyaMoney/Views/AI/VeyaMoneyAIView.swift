@@ -5,9 +5,13 @@ import SwiftUI
 /// out, and the answer settles into a card you can keep (the tray) or act on. On the app's black. See
 /// WrenKit.swift for the drop and the request's timing.
 struct VeyaMoneyAIView: View {
+    /// Opened from an insight or a magazine story: it asks about that straight away.
+    var topic: WrenTopic? = nil
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var model = WrenModel()
+    /// The topic's question has gone (coming back to this screen doesn't ask it again).
+    @State private var asked = false
     @State private var visible = false
     @State private var pressing = false
     /// True while a finger is on the drop or the pill; SwiftUI resets it when the system takes the touch
@@ -37,10 +41,13 @@ struct VeyaMoneyAIView: View {
             let dropTop = top + 28
             ZStack(alignment: .top) {
                 stage(dropCenter: dropTop + 152, height: geo.size.height)
+                // Typing, the keyboard takes half the screen: the drop draws in and the flow moves up under it.
                 orb(width: geo.size.width)
+                    .scaleEffect(typing ? Self.smallDrop : 1, anchor: .top)
                     .padding(.top, dropTop)
+                    .allowsHitTesting(!typing)
                 flow
-                    .padding(.top, dropTop + 306)
+                    .padding(.top, dropTop + 306 * (typing ? Self.smallDrop : 1))
                     .padding(.bottom, bottom + 68 + 8)
                 topRow
                     .padding(.top, top)
@@ -49,19 +56,28 @@ struct VeyaMoneyAIView: View {
                     .padding(.bottom, bottom)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .animation(Wren.spring(0.4), value: typing)
         }
         .ignoresSafeArea(.container)
         .environment(\.colorScheme, .dark)
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $trayOpen) {
-            WrenTray { question in model.ask(question, replay: false) }
+        .drawer(isPresented: $trayOpen) {
+            WrenTray { question in
+                model.topic = nil
+                model.ask(question, replay: false)
+            }
         }
         .onAppear {
-            model.answerer = { [store] question in await store.askAI(question) }
+            model.answerer = { [store, weak model = model] question in await store.askAI(question, about: model?.topic) }
             model.onKeep = { [store] reply in store.aiKept.append(reply) }
             model.reduced = reduced
             visible = true
             model.resume()
+            if let topic, !asked {
+                asked = true
+                model.topic = topic
+                model.ask(topic.question, replay: false)
+            }
         }
         .onDisappear {
             visible = false
@@ -76,6 +92,9 @@ struct VeyaMoneyAIView: View {
         .sensoryFeedback(trigger: model.phase) { _, new in new == .done ? .success : nil }
         .sensoryFeedback(trigger: model.held) { _, new in new ? .impact(weight: .light) : nil }
     }
+
+    /// The drop's size while you type.
+    private static let smallDrop: CGFloat = 0.4
 
     // MARK: Stage
 
@@ -198,7 +217,13 @@ struct VeyaMoneyAIView: View {
     private var flow: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                said
+                if let topic = model.topic {
+                    topicTag(topic)
+                        .padding(.bottom, 12)
+                        .transition(.opacity)
+                }
+                // "Hold and say what you need" is no help while typing.
+                if !(typing && model.phase == .idle) { said }
                 if model.phase == .idle {
                     ideasList
                         .padding(.top, 6)
@@ -220,9 +245,35 @@ struct VeyaMoneyAIView: View {
             .animation(Wren.spring(0.45), value: model.phase)
         }
         .scrollIndicators(.hidden)
-        .scrollClipDisabled()
+        // It can run past its edges on the open screen, but not behind the bar you're typing in.
+        .scrollClipDisabled(!typing)
         .defaultScrollAnchor(.top, for: .alignment)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
+    }
+
+    /// What the questions are about, with a cross to talk about anything else.
+    private func topicTag(_ topic: WrenTopic) -> some View {
+        Button {
+            withAnimation(Wren.spring(0.32)) { model.topic = nil }
+        } label: {
+            HStack(spacing: 7) {
+                Text("About \(topic.title)")
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Wren.ink3)
+            }
+            .font(Wren.font(13, .semibold))
+            .foregroundStyle(Wren.ink2)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Capsule().fill(Wren.tile))
+            .overlay(Capsule().strokeBorder(Wren.line, lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(WrenPress(scale: 0.95))
+        .accessibilityLabel("Asking about \(topic.title)")
+        .accessibilityHint("Takes it off, so you can ask about anything")
     }
 
     /// What you said: 26 pt while it listens, 17 pt in ink-2 once it works on it.
@@ -444,6 +495,7 @@ struct VeyaMoneyAIView: View {
             } else {
                 Button {
                     Blip.shared.play([.init(f: 1500, d: 0.015, g: 0.025, noise: true)])
+                    model.clearHint()
                     typing = true
                     fieldFocused = true
                 } label: {
@@ -765,7 +817,7 @@ private struct WrenBadge: View {
 /// it; Clear all empties the chats.
 private struct WrenTray: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let ask: (String) -> Void
     @State private var confirmClear = false
 
@@ -868,9 +920,8 @@ private struct WrenTray: View {
         .environment(\.defaultMinListRowHeight, 0)
         .background(Till.ground)
         .environment(\.colorScheme, .dark)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Till.ground)
+        .drawerHeight(.medium, expandable: true)
+        .drawerBackground(Till.ground)
         .confirmationDialog("Clear all chats?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear all", role: .destructive) {
                 withAnimation(Wren.spring(0.4)) { store.clearChats() }
