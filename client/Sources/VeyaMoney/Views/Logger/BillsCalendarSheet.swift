@@ -7,7 +7,7 @@ import SwiftUI
 /// Next month shows what's coming round again.
 struct BillsCalendarSheet: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     /// The day the Bills screen is showing; set when you pick one this month.
     @Binding var filterDay: Int?
     /// 0 for this month, -1 for next month.
@@ -117,8 +117,8 @@ struct BillsCalendarSheet: View {
             .animation(.snappy, value: monthsAgo)
             .animation(.snappy, value: picked)
         }
-        .presentationDetents([.large])
-        .presentationBackground(Till.tile)
+        .drawerHeight(.large)
+        .drawerBackground(Till.tile)
         .onChange(of: monthsAgo) { _, _ in picked = nil }
     }
 

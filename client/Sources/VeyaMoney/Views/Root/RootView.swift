@@ -53,11 +53,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardUp = false
         }
-        .sheet(item: $store.sheet) { sheet in
+        .drawer(item: $store.sheet) { sheet in
             SheetHost(sheet: sheet)
-                .sheetDetents(sheet.detents)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
+                .drawerSize(for: sheet)
                 .environment(store)
         }
         .alert(store.confirm?.title ?? "", isPresented: $store.confirmPresented, presenting: store.confirm) { request in
@@ -89,10 +87,11 @@ struct RootView: View {
 
 extension AppSheet {
     /// Nil means the sheet fits its own content (see `fitsSheetToContent`).
-    var detents: Set<PresentationDetent>? {
+    /// The split sheets open halfway and drag up to full; the rest fit themselves or open large.
+    var opensHalfway: Bool {
         switch self {
-        case .splitTransaction, .splitSubscription: return [.medium, .large]
-        default: return nil
+        case .splitTransaction, .splitSubscription: return true
+        default: return false
         }
     }
 }
@@ -294,5 +293,11 @@ struct SheetHost: View {
         case .groupHistory(let id): GroupHistorySheet(groupID: id)
         case .deletedGroups: DeletedGroupsSheet()
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder func drawerSize(for sheet: AppSheet) -> some View {
+        if sheet.opensHalfway { drawerHeight(.medium, expandable: true) } else { self }
     }
 }

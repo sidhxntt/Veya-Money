@@ -900,7 +900,7 @@ struct SplitWithGroupSheet: View {
     }
 
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let mode: Mode
 
     var body: some View {
@@ -948,9 +948,7 @@ struct SplitWithGroupSheet: View {
         }
         .scrollIndicators(.hidden)
         .environment(\.colorScheme, .dark)
-        .presentationBackground(Till.ground)
-        .presentationCornerRadius(28)
-        .presentationDragIndicator(.visible)
+        .drawerBackground(Till.ground)
     }
 
     /// A group as it is in the Groups tab: its own colour card, with who's in it and your share.

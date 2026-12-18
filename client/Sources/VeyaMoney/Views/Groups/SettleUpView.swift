@@ -188,7 +188,7 @@ struct SettleUpView: View {
 
 struct UPIHandoffSheet: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let handoff: UPIHandoff
 
     var body: some View {

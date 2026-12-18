@@ -61,7 +61,7 @@ struct VeyaMoneyAIView: View {
         .ignoresSafeArea(.container)
         .environment(\.colorScheme, .dark)
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $trayOpen) {
+        .drawer(isPresented: $trayOpen) {
             WrenTray { question in
                 model.topic = nil
                 model.ask(question, replay: false)
@@ -817,7 +817,7 @@ private struct WrenBadge: View {
 /// it; Clear all empties the chats.
 private struct WrenTray: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let ask: (String) -> Void
     @State private var confirmClear = false
 
@@ -920,9 +920,8 @@ private struct WrenTray: View {
         .environment(\.defaultMinListRowHeight, 0)
         .background(Till.ground)
         .environment(\.colorScheme, .dark)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Till.ground)
+        .drawerHeight(.medium, expandable: true)
+        .drawerBackground(Till.ground)
         .confirmationDialog("Clear all chats?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear all", role: .destructive) {
                 withAnimation(Wren.spring(0.4)) { store.clearChats() }

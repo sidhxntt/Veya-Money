@@ -483,10 +483,8 @@ struct AddGroupExpenseView: View {
             dateChip(picked ? store.shortDate(dateOrdinal) : "Pick date", symbol: "calendar", selected: picked) { showDatePicker = true }
             Spacer(minLength: 0)
         }
-        .sheet(isPresented: $showDatePicker) {
+        .drawer(isPresented: $showDatePicker) {
             DatePickerSheet(date: $date, range: dateRange)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
         }
     }
 
@@ -1300,7 +1298,7 @@ private struct QuickFillLabel: View {
 
 /// Date sheet in the app's style: header, the calendar card, and a Done button.
 struct DatePickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     @Binding var date: Date
     let range: ClosedRange<Date>
     @State private var month: Date

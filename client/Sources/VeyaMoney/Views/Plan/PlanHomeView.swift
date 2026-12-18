@@ -406,7 +406,7 @@ struct PlanHomeView: View {
             }
         }
         .padding(.top, 10)
-        .sheet(isPresented: $showRank) { GoalRankSheet() }
+        .drawer(isPresented: $showRank) { GoalRankSheet() }
     }
 
     private var emergencySuggestion: some View {

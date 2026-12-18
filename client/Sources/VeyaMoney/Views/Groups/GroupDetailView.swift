@@ -2002,10 +2002,8 @@ private struct GroupSettingsTab: View {
                 presenceList
             }
         }
-        .sheet(item: $presenceEdit) { edit in
+        .drawer(item: $presenceEdit) { edit in
             DatePickerSheet(date: presenceBinding(edit), range: presenceRange)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
         }
         .animation(.snappy, value: group.tripMode)
         .onChange(of: budgetText) { _, value in
@@ -2522,7 +2520,7 @@ extension AppStore {
 /// The app's sheet layout for sharing: header, the thing being shared, then a black
 /// share button, an outlined secondary button and Done.
 struct ShareSheetLayout<Preview: View, Share: View>: View {
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let title: String
     let subtitle: String
     let secondary: (label: String, symbol: String, action: () -> Void)

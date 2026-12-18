@@ -3,7 +3,7 @@ import SwiftUI
 /// Drag goals into the order money should go to them. The Invest tab funds them top first.
 struct GoalRankSheet: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     @State private var order: [Goal] = []
 
     var body: some View {
@@ -58,7 +58,7 @@ struct GoalRankSheet: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .presentationDetents([.medium, .large])
+        .drawerHeight(.medium, expandable: true)
         .onAppear { if order.isEmpty { order = store.rankedGoals } }
     }
 }

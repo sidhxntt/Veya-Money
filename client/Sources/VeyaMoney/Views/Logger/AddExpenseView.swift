@@ -553,10 +553,8 @@ struct AddExpenseView: View {
                 showDatePicker = true
             }
         }
-        .sheet(isPresented: $showDatePicker) {
+        .drawer(isPresented: $showDatePicker) {
             DatePickerSheet(date: $date, range: dateRange)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
         }
     }
 

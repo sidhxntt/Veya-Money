@@ -42,10 +42,8 @@ struct BillsView: View {
             .animation(.snappy, value: day)
         }
         .tillScreen("Bills")
-        .sheet(isPresented: $showCalendar) {
+        .drawer(isPresented: $showCalendar) {
             BillsCalendarSheet(filterDay: $day)
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
         }
         .toolbar { AddBillToolbarItem() }
     }

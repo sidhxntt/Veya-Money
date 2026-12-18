@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Shared layout for form sheets: header, fields, primary button, cancel.
 struct SheetForm<Fields: View>: View {
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     var title: String
     var subtitle: String? = nil
     var primary: String

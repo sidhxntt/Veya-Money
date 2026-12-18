@@ -775,7 +775,7 @@ func rupees(_ text: String) -> Int {
 
 // MARK: - Sheets that fit their content
 
-/// Sizes a sheet to its content, so short sheets don't open with empty space underneath.
+/// Sizes a sheet or drawer to its content, so short ones don't open with empty space underneath.
 /// The content scrolls if it's ever taller than the screen, and the sheet grows with the keyboard.
 extension EnvironmentValues {
     /// True when a sheet's form is shown inside a screen (like Add to your plan) instead of a sheet,
@@ -785,6 +785,7 @@ extension EnvironmentValues {
 
 private struct FitSheetToContent: ViewModifier {
     @Environment(\.embeddedForm) private var embedded
+    @Environment(\.closeDrawer) private var drawer
     @State private var contentHeight: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
 
@@ -792,6 +793,14 @@ private struct FitSheetToContent: ViewModifier {
     func body(content: Content) -> some View {
         if embedded {
             content
+        } else if drawer != nil {
+            // In one of the app's drawers: it takes its height from here.
+            ScrollView {
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .preference(key: DrawerFitKey.self, value: contentHeight > 0 ? contentHeight : nil)
         } else {
             sized(content)
         }
@@ -819,9 +828,4 @@ private struct FitSheetToContent: ViewModifier {
 extension View {
     /// Make the presented sheet exactly as tall as this content.
     func fitsSheetToContent() -> some View { modifier(FitSheetToContent()) }
-
-    /// Fixed detents when given; otherwise the sheet sets its own height.
-    @ViewBuilder func sheetDetents(_ detents: Set<PresentationDetent>?) -> some View {
-        if let detents { presentationDetents(detents) } else { self }
-    }
 }

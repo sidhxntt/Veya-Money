@@ -4,7 +4,7 @@ import SwiftUI
 /// "which one is you?" from the people nobody has joined as yet, or join as someone new.
 struct JoinGroupSheet: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @DismissDrawer private var dismiss
     let code: String
     @State private var preview: SyncEngine.InvitePreview?
     @State private var failed: String?
