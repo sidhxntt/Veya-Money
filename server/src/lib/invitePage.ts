@@ -39,9 +39,9 @@ const STYLE = `
   .vm-line{margin:8px 0 0;font-size:14px;color:rgba(255,255,255,.82)}
   .vm-who{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:16px}
   .vm-faces{display:flex;align-items:center}
-  .vm-faces span,.vm-faces svg{flex:none;display:block;width:46px;height:46px;margin-right:-16px;background:center/cover no-repeat}
+  .vm-faces span,.vm-faces svg{flex:none;display:block;width:48px;height:48px;margin-right:-14px;background-position:center;background-size:cover;background-repeat:no-repeat}
   .vm-faces>:last-child{margin-right:0}
-  .vm-more{flex:none;margin-left:22px;font-size:13px;font-weight:600;color:rgba(255,255,255,.82)}
+  .vm-more{flex:none;margin-left:20px;font-size:13px;font-weight:600;color:rgba(255,255,255,.82)}
   .vm-count{font-size:14px;font-weight:600;color:#fff}
   .vm-btn{display:flex;align-items:center;justify-content:center;min-height:54px;padding:10px 20px;border-radius:999px;font-size:16px;font-weight:600;text-align:center;text-decoration:none}
   .vm-pill{color:#0A0A0C;background:#F5F5F7}
@@ -161,7 +161,7 @@ export interface InvitePage {
 }
 
 /** The app's two avatars, as the ground of a class each. */
-const FACES = `.vm-m{background-image:url(${AVATARS.male})}.vm-f{background-image:url(${AVATARS.female})}`;
+const FACES = `.vm-faces .vm-m{background-image:url("${AVATARS.male}")}.vm-faces .vm-f{background-image:url("${AVATARS.female}")}`;
 
 /** The plain avatar, for someone with no picture of their own. */
 const PLAIN = '<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="14" fill="rgba(255,255,255,.22)"/><circle cx="22" cy="18.6" r="4.4" fill="#fff"/><path d="M13.8 30.2c1.3-3.9 4.4-5.8 8.2-5.8s6.9 1.9 8.2 5.8" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg>';
