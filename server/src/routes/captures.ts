@@ -2,9 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { prisma } from '../lib/db.js';
-import { captures, iosVersion, smsReports, smsUnread } from '../lib/metrics.js';
+import { captures, iosVersion, smsUnread } from '../lib/metrics.js';
 import { body } from '../lib/validate.js';
-import { captureLimiter, smsReportLimiter } from '../middleware/rateLimit.js';
+import { captureLimiter } from '../middleware/rateLimit.js';
 
 export const capturesRouter = Router();
 
@@ -57,27 +57,10 @@ capturesRouter.post('/unread', captureLimiter, (req, res) => {
   res.status(204).end();
 });
 
-/** What was wrong with an SMS someone sends in. */
-export const reportProblems = ['missed', 'amount', 'direction', 'name', 'kind', 'date', 'other'] as const;
-
 /**
- * One SMS someone chose to send because it was read wrong (or not at all): the text with every digit already
- * replaced on the phone, the bank, what was wrong, and the word lists and app version it was read with. The
- * person saw exactly this before tapping Send. Kept apart from their account (no user id), for 90 days, for
- * fixing the reader; read with /admin/sms-reports.
+ * Sending an SMS in was removed: no SMS leaves the iPhone, not even by choice. App versions that still offer it get
+ * this answer; the body isn't read, and nothing is kept or logged.
  */
-capturesRouter.post('/report', smsReportLimiter, async (req, res) => {
-  const report = body(req, z.object({
-    // Digits are masked on the phone; one that slips through is refused rather than kept.
-    text: z.string().trim().min(1).max(1200).refine((t) => !/\p{Nd}/u.test(t), 'Digits must be masked'),
-    bank: z.enum(smsBanks).default('unknown'),
-    problem: z.enum(reportProblems),
-    words: z.number().int().min(0).default(0),
-  }));
-  const appVersion = /^\d+(\.\d+){0,2}$/.exec(req.header('x-app-version') ?? '')?.[0] ?? null;
-  await prisma.smsReport.create({
-    data: { text: report.text, bank: report.bank, problem: report.problem, words: report.words, appVersion },
-  });
-  smsReports.inc({ bank: report.bank, problem: report.problem });
-  res.status(204).end();
+capturesRouter.post('/report', (_req, res) => {
+  res.status(410).json({ error: { code: 'gone', message: 'SMS stay on your iPhone, so they can no longer be sent.' } });
 });

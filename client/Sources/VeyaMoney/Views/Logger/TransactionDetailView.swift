@@ -145,11 +145,6 @@ struct TransactionDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 12)
                             .textSelection(.enabled)
-                        RowDivider()
-                        // Only ever this one message, and only after the sheet shows what goes (P11).
-                        ActionRow(label: "Read wrong? Send us this SMS") {
-                            store.sheet = .reportSMS(SMSReportDraft(text: raw))
-                        }
                     }
                 } else if let parts = store.savedParts(of: txn) {
                     // The message stays on the iPhone that read it; what it said about the payment is kept here.

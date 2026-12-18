@@ -299,25 +299,6 @@ model Invite {
   @@map("invites")
 }
 
-/// An SMS someone chose to send because the app read it wrong (`POST /v1/captures/report`). Every digit was
-/// replaced on the phone before it went, and it isn't linked to anyone's account. Deleted after 90 days.
-model SmsReport {
-  id         String   @id @default(uuid()) @db.Uuid
-  /// The message as the person saw it before sending: digits replaced with X.
-  text       String
-  /// The bank's key (`AccountKey`), "other" or "unknown".
-  bank       String
-  /// What was wrong: missed, amount, direction, name, kind, date or other.
-  problem    String
-  /// The word lists' version it was read with (0: the app's own).
-  words      Int      @default(0)
-  appVersion String?  @map("app_version")
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
-
-  @@index([createdAt])
-  @@map("sms_reports")
-}
-
 // ---------------------------------------------------------------- plumbing
 
 /// Replays the first response for a repeated Idempotency-Key.

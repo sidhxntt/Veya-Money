@@ -143,8 +143,6 @@ enum AppSheet: Identifiable, Hashable, Sendable {
     case loanDetail(String)
     /// Put your own figure in place of one the picture worked out.
     case correctFigure(PictureFigure)
-    /// "Send this SMS?": one message someone chose to send because it was read wrong.
-    case reportSMS(SMSReportDraft)
     /// A group's history and its recently deleted expenses.
     case groupHistory(String)
     /// Groups you deleted in the last 30 days.
@@ -173,7 +171,6 @@ enum AppSheet: Identifiable, Hashable, Sendable {
         case .holdings: return "holdings"
         case .loanDetail(let id): return "loan-\(id)"
         case .correctFigure(let figure): return "correct-\(figure.rawValue)"
-        case .reportSMS(let draft): return "report-sms-\(Txn.alertHash(draft.text))"
         case .groupHistory(let id): return "history-\(id)"
         case .deletedGroups: return "deleted-groups"
         }
