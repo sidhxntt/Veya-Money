@@ -6,27 +6,20 @@ import SwiftUI
 // turning stack of glass cards, the tiles round a wide card, the pill that runs down into two cards, and the stack
 // with a card in front. Its demo self-play and paywall are left out.
 
-/// The financial picture, behind its introduction until the introduction has been read once (or skipped). The
-/// picture can bring it back with "How this picture works".
+/// The financial picture, behind its introduction every time it is opened: Continue through it, or Skip.
 struct PictureGateView: View {
-    @AppStorage("picture.introSeen") private var seen = false
-    /// Nil: go by `seen`. Set when the introduction ends, or is asked for again from the picture.
-    @State private var showIntro: Bool?
+    @State private var showIntro = true
 
     var body: some View {
-        let intro: Bool = showIntro ?? !seen
         ZStack {
-            if intro {
+            if showIntro {
                 PictureIntroView {
-                    seen = true
                     withAnimation(.easeInOut(duration: 0.35)) { showIntro = false }
                 }
                 .transition(.opacity)
             } else {
-                PictureView(onAbout: {
-                    withAnimation(.easeInOut(duration: 0.35)) { showIntro = true }
-                })
-                .transition(.opacity)
+                PictureView()
+                    .transition(.opacity)
             }
         }
     }

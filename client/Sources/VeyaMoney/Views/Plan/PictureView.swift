@@ -1,67 +1,75 @@
 import SwiftUI
 
-/// The four parts of the financial picture, picked from the bar under its title.
-private enum PictureTab: Hashable {
+/// The four parts of the financial picture, picked from the floating bar at the foot of the screen.
+private enum PictureTab: String, CaseIterable, Hashable {
     /// Net worth and what only you can say.
-    case overview
+    case overview = "Overview"
     /// What comes in, goes out and is kept each month.
-    case monthly
-    case have
-    case owe
+    case monthly = "Monthly"
+    case have = "You have"
+    case owe = "You owe"
+
+    var symbol: String {
+        switch self {
+        case .overview: return "square.stack.3d.up.fill"
+        case .monthly: return "calendar"
+        case .have: return "banknote.fill"
+        case .owe: return "creditcard.fill"
+        }
+    }
 }
 
-/// Your financial picture (`docs/edge-cases.md`, section V), in four parts under its own bar: an overview with net
+/// Your financial picture (`docs/edge-cases.md`, section V), in four parts on its own floating bar: an overview with net
 /// worth, what comes in, goes out and is kept each month, what you have, and what you owe. Each figure says whether it's known, estimated or something you
 /// said, and since when; tap one to put your own figure in its place. Both plans read from it.
 struct PictureView: View {
     @Environment(AppStore.self) private var store
-    /// Shows the introduction again (what the picture is, how it's built and used, and what's an estimate).
-    var onAbout: (() -> Void)? = nil
     @State private var tab: PictureTab = .overview
 
     var body: some View {
         let p = store.picture
-        VStack(spacing: 0) {
-            // The screen's own bar, pinned under the title: there's a lot here, so it's split four ways.
-            SegmentedPills(options: [(PictureTab.overview, "Overview"), (PictureTab.monthly, "Monthly"),
-                                     (PictureTab.have, "You have"), (PictureTab.owe, "You owe")],
-                           selection: $tab, height: 40, fontSize: 14)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 10)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    switch tab {
-                    case .overview:
-                        hero(p)
-                        asks(p)
-                        if p.premiumsSeen || p.goalsTarget > 0 { more(p) }
-                    case .monthly:
-                        comingIn(p)
-                        goingOut(p)
-                        kept(p)
-                    case .have:
-                        have(p)
-                    case .owe:
-                        owe(p)
-                    }
-                    Text("Worked out again each time from what Veya Money has logged, so it moves with you. SMS show only part of the picture: balances go stale and some payments send none, so estimates are marked. What you hold stays yours: it's kept with your account and never shared. A guide, not financial advice.")
-                        .font(Knead.font(11))
-                        .foregroundStyle(Theme.subtle)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
-                    if tab == .overview, let onAbout {
-                        SmallButton(title: "How this picture works", style: .outline, height: 36, action: onAbout)
-                            .frame(maxWidth: .infinity)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                switch tab {
+                case .overview:
+                    hero(p)
+                    asks(p)
+                    if p.premiumsSeen || p.goalsTarget > 0 { more(p) }
+                case .monthly:
+                    comingIn(p)
+                    goingOut(p)
+                    kept(p)
+                case .have:
+                    have(p)
+                case .owe:
+                    owe(p)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 60)
+                Text("Worked out again each time from what Veya Money has logged, so it moves with you. SMS show only part of the picture: balances go stale and some payments send none, so estimates are marked. What you hold stays yours: it's kept with your account and never shared. A guide, not financial advice.")
+                    .font(Knead.font(11))
+                    .foregroundStyle(Theme.subtle)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
             }
-            // Each part starts at its top.
-            .id(tab)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            // Room for the floating bar.
+            .padding(.bottom, 120)
+            .animation(.snappy, value: tab)
+        }
+        // Each part starts at its top.
+        .id(tab)
+        // The screen's own bar, floating at the foot like Add's: there's a lot here, so it's split four ways.
+        .overlay(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                LinearGradient(colors: [Knead.ground.opacity(0), Knead.ground], startPoint: .top, endPoint: .center)
+                    .frame(height: 110)
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                PictureBar(tab: $tab)
+                    .padding(.bottom, 8)
+            }
         }
         .kneadScreen("Your money")
     }
@@ -233,6 +241,50 @@ struct PictureView: View {
     }
 
     private func signed(_ amount: Int) -> String { (amount < 0 ? "−" : "") + store.inr(amount) }
+}
+
+// MARK: - The bar
+
+/// The floating bar of the Add screen and the Logger's insights pages: the picked part grows into a white pill.
+private struct PictureBar: View {
+    @Binding var tab: PictureTab
+    /// One thumb shared by every option, so a switch slides it across instead of fading.
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(PictureTab.allCases, id: \.self) { item($0) }
+        }
+        .padding(6)
+        .background(Capsule().fill(Color(hex: 0x1C1C21).opacity(0.94)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+    }
+
+    private func item(_ option: PictureTab) -> some View {
+        let selected = tab == option
+        return Button {
+            withAnimation(.snappy) { tab = option }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: LineIcon.line(option.symbol)).font(.system(size: 17, weight: .semibold))
+                if selected {
+                    Text(option.rawValue)
+                        .font(Knead.font(14, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
+                }
+            }
+            .foregroundStyle(selected ? Till.ground : Till.ink2)
+            .padding(.horizontal, selected ? 18 : 0)
+            .frame(minWidth: 56, minHeight: 52)
+            .background { if selected { Capsule().fill(Till.ink).matchedGeometryEffect(id: "thumb", in: thumb) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
 }
 
 // MARK: - Pieces
