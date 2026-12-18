@@ -93,8 +93,8 @@ struct AddByNameField: View {
 }
 
 /// Joining someone else's group with the code from their invite, or the whole link pasted: an alert asks for it,
-/// then the join sheet opens as if the link had been tapped. The caller draws the button (group settings' Share
-/// row). The other way in is the Create a group drawer (`StartGroupSheet`).
+/// then the join sheet opens as if the link had been tapped. The caller draws the button (the chip beside the
+/// Groups card's name). The other way in is the Create a group drawer (`StartGroupSheet`).
 struct InviteCodeEntry<Label: View>: View {
     @Environment(AppStore.self) private var store
     @ViewBuilder var label: Label

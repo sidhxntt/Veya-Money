@@ -123,7 +123,9 @@ struct GroupsHomeView: View {
 
     private func card(_ i: Int, width: CGFloat, height: CGFloat, space: OpenRoom) -> some View {
         let isOpen = open == i
-        return AlmanacCard(index: i, name: name(i), sub: sub(i), open: isOpen, width: width, height: height) {
+        // The Groups card carries Join beside its name: someone else's group, from the code in their invite.
+        return AlmanacCard(index: i, name: name(i), sub: sub(i), open: isOpen, width: width, height: height,
+                           join: i == 4 && AppConfig.shared.invites) {
             switch i {
             case 0: balanceDrawing(isOpen, width: width, space: space)
             case 1: personDrawing(isOpen, width: width, space: space)
@@ -636,19 +638,41 @@ private struct AlmanacCard<Content: View>: View {
     let open: Bool
     let width: CGFloat
     let height: CGFloat
+    /// Join with a code, beside the name (the Groups card).
+    var join = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Almanac.radius, style: .continuous)
         ZStack(alignment: .topLeading) {
             content()
-            Text(name)
-                .font(Almanac.font(26, .bold))
-                .tracking(-0.57)
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .padding(.leading, 24)
-                .padding(.top, 17)
+            HStack(spacing: 12) {
+                Text(name)
+                    .font(Almanac.font(26, .bold))
+                    .tracking(-0.57)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if join {
+                    // Asks for the code (or the link pasted), then the join sheet opens.
+                    InviteCodeEntry {
+                        HStack(spacing: 6) {
+                            Image(systemName: "ticket").font(.system(size: 12, weight: .bold))
+                            Text("Join with a code").font(Almanac.font(14, .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Capsule().fill(.white.opacity(0.16)))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .accessibilityLabel("Join a group with a code")
+                }
+            }
+            .padding(.leading, 24)
+            .padding(.top, join ? 15 : 17)
             Text(sub)
                 .font(Almanac.font(14, .medium))
                 .tracking(-0.04)

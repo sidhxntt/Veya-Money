@@ -206,7 +206,7 @@ ${storeUrl ? `<a class="vm-btn vm-ghost" href="${escape(storeUrl)}">Get the app<
 <li><span class="vm-n">3</span><span>You&#39;re in the group, with your share of what&#39;s been added.</span></li>
 </ol>
 <div class="vm-rule"></div>
-<p class="vm-sub">Or enter this code in the app: in Groups, tap Create a group, then Join with a code.</p>
+<p class="vm-sub">Or enter this code in the app: in Groups, tap Join with a code.</p>
 <div class="vm-code" aria-label="Invite code ${escape(code)}">${[...code].map((c) => `<b>${escape(c)}</b>`).join('')}</div>
 </section>
 </div>`
