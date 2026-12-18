@@ -8,7 +8,7 @@ import { mergeAccounts } from '../services/merge.js';
 import { forgetSessions } from '../lib/sessionCache.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import { deletePrefix } from '../lib/s3.js';
+import { deleteKeys, deletePrefix } from '../lib/s3.js';
 import { seal, unseal } from '../lib/seal.js';
 import { passOwnership } from '../services/groups.js';
 import { authLimiter } from '../middleware/rateLimit.js';
@@ -120,15 +120,39 @@ meRouter.delete('/', async (req, res) => {
   const appleToken = account?.appleRefreshToken ? unseal(account.appleRefreshToken) : null;
   if (appleToken) await revokeAppleToken(appleToken);
   const sessions = await prisma.session.findMany({ where: { userId }, select: { id: true } });
+  const orphanReceipts: string[] = [];
   await prisma.$transaction(async (tx) => {
     const owned = await tx.groupMember.findMany({ where: { userId, role: 'owner', leftAt: null }, select: { id: true, groupId: true } });
     for (const m of owned) await passOwnership(tx, m.groupId, m.id);
+    const groupIds = (await tx.groupMember.findMany({ where: { userId }, select: { groupId: true }, distinct: ['groupId'] })).map((m) => m.groupId);
+    // A place with nothing owed is closed (it has left), so it can't be put in new expenses; one with a balance
+    // stays open until someone settles it.
     await tx.$executeRaw`
       UPDATE group_members SET user_id = NULL, name = 'Deleted user', phone = NULL, upi = NULL, role = 'deleted',
+        left_at = CASE WHEN net = 0 AND left_at IS NULL THEN now() ELSE left_at END,
         seq = nextval('group_seq'), updated_at = now()
       WHERE user_id = ${userId}::uuid`;
+    // Their receipt photos are deleted below: expenses stop pointing at them, so nobody is shown a broken photo.
+    await tx.$executeRaw`
+      UPDATE expenses SET receipt_key = NULL, version = version + 1, seq = nextval('group_seq'), updated_at = now()
+      WHERE receipt_key LIKE ${`receipts/${userId}/%`}`;
+    // Links they made for one named person stop working with the account.
+    await tx.invite.deleteMany({ where: { createdBy: userId, memberId: { not: null } } });
+    // A group nobody with the app is left in, and nobody can still join: nothing can ever open it again, so it
+    // goes, with the names and numbers typed into it.
+    const orphans = await tx.group.findMany({
+      where: {
+        id: { in: groupIds },
+        members: { none: { userId: { not: null }, leftAt: null } },
+        invites: { none: { expiresAt: { gt: new Date() } } },
+      },
+      select: { id: true, expenses: { where: { receiptKey: { not: null } }, select: { receiptKey: true } } },
+    });
+    orphanReceipts.push(...orphans.flatMap((g) => g.expenses.flatMap((e) => (e.receiptKey ? [e.receiptKey] : []))));
+    if (orphans.length) await tx.group.deleteMany({ where: { id: { in: orphans.map((g) => g.id) } } });
     await tx.user.delete({ where: { id: userId } });
   });
+  await deleteKeys(orphanReceipts).catch((err) => logger.error({ err, userId }, 'deleting receipts of emptied groups failed'));
   await forgetSessions(sessions.map((s) => s.id));
   // After the account is gone, so a storage hiccup can't block deletion. Logged, not retried.
   await deletePrefix(`receipts/${userId}/`).catch((err) => logger.error({ err, userId }, 'deleting receipts failed'));

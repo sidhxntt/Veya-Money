@@ -59,6 +59,10 @@ model Session {
   /// The refresh token issued at that rotation (sealed), handed back as it was to a retry in the grace
   /// period: a retry mints nothing new, so a phone and a copy of its token can't drift apart unseen.
   graceRefresh String?   @map("grace_refresh")
+  /// When an access token from the latest rotation was first used: proof the phone received that rotation's
+  /// reply. While it is null the previous refresh token can still be retried, however late (the phone may
+  /// never have had its replacement); after it, only for the short grace period.
+  confirmedAt  DateTime? @map("confirmed_at") @db.Timestamptz
   deviceName  String?   @map("device_name")
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz

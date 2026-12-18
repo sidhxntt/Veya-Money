@@ -51,7 +51,13 @@ final class AppLock {
         }
     }
 
-    /// Follows the setting as it loads from the server (on a new phone, say). Doesn't lock by itself.
+    /// The setting as it loads from the server. It can turn the lock on here (a new phone picks it up), never
+    /// off: the lock is this iPhone's own, and switching it off takes Settings on this iPhone, behind the lock.
+    func followSynced(_ on: Bool) {
+        if on, !enabled { follow(true) }
+    }
+
+    /// Sets the lock on this iPhone. Doesn't lock by itself.
     func follow(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.key)
         if !on { locked = false }

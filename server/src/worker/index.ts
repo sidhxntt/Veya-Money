@@ -19,8 +19,20 @@ const connection = redis;
 
 const push = new Worker<PushJob>(QUEUES.push, async (job) => sendPush(job.data), { connection, concurrency: 10 });
 
+/** Today's date in India, and the hour there. */
+const india = (now = new Date()) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+    .formatToParts(now).map((p) => [p.type, p.value]));
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+};
+const REMINDED_KEY = 'reminders:last-day';
+
 const reminders = new Worker(QUEUES.reminders, async () => {
+  // Once a day, however it was started (the 9 am schedule, or the catch-up below after a restart).
+  const today = india().date;
+  if ((await connection.get(REMINDED_KEY)) === today) return { count: 0, skipped: true };
   const due = await runDailyReminders();
+  await connection.set(REMINDED_KEY, today);
   logger.info({ count: due.length }, 'daily reminders queued');
   return { count: due.length };
 }, { connection });
@@ -34,6 +46,14 @@ const cleanup = new Worker(QUEUES.cleanup, async () => {
 // 9 am India time, every day. Upserting keeps exactly one schedule however many times the worker restarts.
 const reminderQueue = new Queue(QUEUES.reminders, { connection });
 await reminderQueue.upsertJobScheduler('daily-bills', { pattern: '0 9 * * *', tz: 'Asia/Kolkata' }, { name: 'daily' });
+// The worker was down at 9 am (a deploy, a crash): the schedule doesn't run a missed day, so today's reminders
+// are sent now. The very first run only notes the day, since it can't tell whether 9 am was missed.
+{
+  const { date, hour } = india();
+  const last = await connection.get(REMINDED_KEY);
+  if (last === null) await connection.set(REMINDED_KEY, hour >= 9 ? date : '');
+  else if (hour >= 9 && last !== date) await reminderQueue.add('catch-up', {}, { jobId: `catch-up-${date}`, removeOnComplete: 10, removeOnFail: 10 });
+}
 // Housekeeping at 3:30 am India time, when hardly anyone is using the app.
 const cleanupQueue = new Queue(QUEUES.cleanup, { connection });
 await cleanupQueue.upsertJobScheduler('daily-cleanup', { pattern: '30 3 * * *', tz: 'Asia/Kolkata' }, { name: 'daily' });

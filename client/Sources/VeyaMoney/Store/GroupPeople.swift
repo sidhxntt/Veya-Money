@@ -138,9 +138,17 @@ extension AppStore {
     /// An invite code from what was typed or pasted: the code itself, or the link it came in.
     static func inviteCode(from text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Codes never use O, I, 0 or 1 (they read alike), so one with any of them is a typing slip: it isn't
+        // sent, and doesn't count towards the tries allowed.
+        let valid = { (code: String) -> Bool in (6...12).contains(code.count) && !code.contains(where: { "OI01".contains($0) }) }
+        // A whole message was pasted, with words after the link: the code is what follows "/invite/".
+        if let range = trimmed.range(of: "/invite/", options: [.caseInsensitive, .backwards]) {
+            let code = String(trimmed[range.upperBound...].prefix(while: { $0.isLetter || $0.isNumber })).uppercased()
+            if valid(code) { return code }
+        }
         let last = trimmed.split(whereSeparator: { $0 == "/" || $0 == " " || $0 == "\n" }).last.map(String.init) ?? trimmed
         let code = last.uppercased().filter { $0.isLetter || $0.isNumber }
-        return (6...12).contains(code.count) ? code : nil
+        return valid(code) ? code : nil
     }
 
     /// The message that goes with someone's own invite link.

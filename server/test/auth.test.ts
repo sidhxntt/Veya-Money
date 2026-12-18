@@ -75,6 +75,8 @@ describe('auth', () => {
     const s = await signIn();
     const r1 = await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
     expect(r1.body.refreshToken).not.toBe(s.refreshToken);
+    // The phone uses its new access token: it has the reply, so the first refresh token is retired.
+    await api().get('/v1/me').set({ Authorization: `Bearer ${r1.body.accessToken}` }).expect(200);
     // Past the grace period, replaying the first token looks like theft: every session is revoked.
     await prisma.session.updateMany({
       where: { userId: s.userId },
@@ -101,6 +103,20 @@ describe('auth', () => {
     // The retried pair keeps working, and so does the session's next rotation.
     const next = await api().post('/v1/auth/refresh').send({ refreshToken: retry.body.refreshToken }).expect(200);
     await api().get('/v1/me').set({ Authorization: `Bearer ${next.body.accessToken}` }).expect(200);
+  });
+
+  // AC9: the reply to a refresh never reached the phone, and the app was closed before it could retry. Hours
+  // later it sends the token it still has. Nothing was ever used from the refresh it missed, so it's the same
+  // phone: it gets the pair that refresh issued, and nobody is signed out.
+  it('takes the previous refresh token again, however late, while the new one was never used', async () => {
+    const s = await signIn();
+    const lost = await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
+    await prisma.session.updateMany({ where: { userId: s.userId }, data: { rotatedAt: new Date(Date.now() - 6 * 3600_000) } });
+    const retry = await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(200);
+    expect(retry.body.refreshToken).toBe(lost.body.refreshToken);
+    await api().get('/v1/me').set({ Authorization: `Bearer ${retry.body.accessToken}` }).expect(200);
+    // Now the phone has shown it holds the new pair: the old token is a replay.
+    await api().post('/v1/auth/refresh').send({ refreshToken: s.refreshToken }).expect(401);
   });
 
   it('logs out', async () => {

@@ -19,7 +19,12 @@ void seedOnBoot();
 
 async function shutdown(signal: string) {
   logger.info({ signal }, 'shutting down');
-  server.close();
+  // Stop taking new requests and let the ones in flight finish (10 s at most), so no save is cut off halfway.
+  await new Promise<void>((resolve) => {
+    const giveUp = setTimeout(resolve, 10_000);
+    server.close(() => { clearTimeout(giveUp); resolve(); });
+    server.closeIdleConnections();
+  });
   await Promise.allSettled([prisma.$disconnect(), redis?.quit(), closeSentry()]);
   process.exit(0);
 }

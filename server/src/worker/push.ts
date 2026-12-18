@@ -37,36 +37,53 @@ export function mutes(settings: Record<string, unknown>, topic: PushJob['topic']
   return !!groupId && Array.isArray(muted) && muted.includes(groupId);
 }
 
-/** People who switched this kind of notification, or this group, off in the app's settings. */
-async function mutedUsers(userIds: string[], topic: PushJob['topic'], groupId?: string): Promise<Set<string>> {
-  if (!topic && !groupId) return new Set();
+/**
+ * People who switched this kind of notification, or this group, off in the app's settings (`muted`), and people
+ * who hide amounts in the app (`hidden`): their pushes say what happened without the figure, since a
+ * notification shows on a locked phone.
+ */
+async function settingsOf(userIds: string[], topic: PushJob['topic'], groupId?: string): Promise<{ muted: Set<string>; hidden: Set<string> }> {
   const rows = await prisma.record.findMany({
     where: { userId: { in: userIds }, entity: 'settings', id: 'me', deleted: false },
     select: { userId: true, data: true },
   });
-  return new Set(rows.filter((r) => mutes(r.data as Record<string, unknown>, topic, groupId)).map((r) => r.userId));
+  const data = (r: (typeof rows)[number]) => (r.data ?? {}) as Record<string, unknown>;
+  return {
+    muted: new Set(rows.filter((r) => mutes(data(r), topic, groupId)).map((r) => r.userId)),
+    hidden: new Set(rows.filter((r) => data(r).hideAmounts === true).map((r) => r.userId)),
+  };
 }
 
+/** The same text with every rupee amount covered ("Asha paid ₹1,200" → "Asha paid ₹•••"). */
+export const withoutAmounts = (text: string) => text.replace(/₹\s?[\d,]+(\.\d+)?/g, '₹•••');
+
 /**
- * A phone whose app schedules its own bill and EMI reminders (40 days ahead) and has opened in the last three
- * weeks gets them from itself, not from here: otherwise every reminder would come twice. One that hasn't
- * opened for longer may have run out of them, so the push goes to it again.
+ * A phone whose app schedules its own bill and EMI reminders (40 days ahead) and has opened in the last 40
+ * days gets them from itself, not from here: otherwise every reminder would come twice. One that hasn't
+ * opened for longer has run out of them, so the push goes to it again.
  */
-const REMINDS_ITSELF_FOR = 21 * 24 * 3600_000;
-export function remindsItself(device: { localReminders: boolean; updatedAt: Date }, topic: PushJob['topic']): boolean {
+const REMINDS_ITSELF_FOR = 40 * 24 * 3600_000;
+export function remindsItself(device: { localReminders: boolean; updatedAt: Date }, topic: PushJob['topic'], changedAt?: number): boolean {
+  // The bill changed (on another phone, say) after this one last opened: what it scheduled is for the old bill.
+  if (changedAt && device.updatedAt.getTime() < changedAt) return false;
   return topic === 'Bills' && device.localReminders && Date.now() - device.updatedAt.getTime() < REMINDS_ITSELF_FOR;
 }
 
 export async function sendPush(job: PushJob): Promise<{ sent: number; failed: number }> {
-  const muted = await mutedUsers(job.userIds, job.topic, job.groupId);
-  const devices = (await prisma.device.findMany({ where: { userId: { in: job.userIds.filter((u) => !muted.has(u)) } } }))
-    .filter((d) => !remindsItself(d, job.topic));
+  const { muted, hidden } = await settingsOf(job.userIds, job.topic, job.groupId);
+  // Only someone still signed in somewhere: a phone whose session ended (signed out everywhere, expired) keeps
+  // its token registered until the app next opens, and must not go on showing this account's money.
+  const signedIn = new Set((await prisma.session.findMany({
+    where: { userId: { in: job.userIds }, revokedAt: null, expiresAt: { gt: new Date() } }, select: { userId: true }, distinct: ['userId'],
+  })).map((s) => s.userId));
+  const devices = (await prisma.device.findMany({ where: { userId: { in: job.userIds.filter((u) => !muted.has(u) && signedIn.has(u)) } } }))
+    .filter((d) => !remindsItself(d, job.topic, job.changedAt));
   if (devices.length === 0) return { sent: 0, failed: 0 };
 
   let sent = 0;
   let failed = 0;
-  for (const env of ['sandbox', 'production'] as const) {
-    const tokens = devices.filter((d) => d.environment === env).map((d) => d.token);
+  for (const [env, hide] of [['sandbox', false], ['sandbox', true], ['production', false], ['production', true]] as const) {
+    const tokens = devices.filter((d) => d.environment === env && hidden.has(d.userId) === hide).map((d) => d.token);
     if (tokens.length === 0) continue;
     const p = provider(env);
     if (!p) {
@@ -75,7 +92,7 @@ export async function sendPush(job: PushJob): Promise<{ sent: number; failed: nu
     }
     const note = new apn.Notification();
     note.topic = config.APPLE_BUNDLE_ID;
-    note.alert = { title: job.title, body: job.body };
+    note.alert = hide ? { title: withoutAmounts(job.title), body: withoutAmounts(job.body) } : { title: job.title, body: job.body };
     note.sound = 'default';
     note.threadId = job.collapseId ?? 'veyamoney';
     if (job.collapseId) note.collapseId = job.collapseId;

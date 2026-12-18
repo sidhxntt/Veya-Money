@@ -20,10 +20,13 @@ struct SharedPeople {
     private var memberOfUser: [String: String] = [:]
     /// The row of whoever made the group.
     private var maker: String?
+    /// The account reading this, to tell its own expenses from other people's.
+    private let myUserID: String?
 
     /// `known`: who each account is on this iPhone, so the same friend is one person in every group.
     init(members: [JSON], myMemberID: String?, myUserID: String?, kittyID: String, known: [String: String] = [:]) {
         rows = members.filter { $0["id"] is String }.sorted { Self.rank($0) < Self.rank($1) }
+        self.myUserID = myUserID
         var owner: String?
         for row in rows {
             guard let memberID = row["id"] as? String else { continue }
@@ -139,6 +142,7 @@ struct SharedPeople {
         expense.repeatMonthly = extra.repeatMonthly
         expense.repeatOf = extra.repeatOf
         expense.receiptKey = e["receiptKey"] as? String
+        if !writer.isEmpty, let mine = myUserID, writer != mine { expense.addedByOther = true }
         return expense
     }
 

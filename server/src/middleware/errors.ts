@@ -17,6 +17,10 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     if (err.code === 'P2002') return res.status(409).json({ error: { code: 'conflict', message: 'That already exists' } });
     if (err.code === 'P2025') return res.status(404).json({ error: { code: 'not_found', message: 'Not found' } });
   }
+  // express.json's size limit: the app halves the batch and tries again, so it must not look like a crash.
+  if (typeof err === 'object' && err !== null && (err as { type?: string }).type === 'entity.too.large') {
+    return res.status(413).json({ error: { code: 'too_large', message: 'That is too much to save at once' } });
+  }
   if (err instanceof SyntaxError && 'body' in (err as object)) {
     return res.status(400).json({ error: { code: 'bad_json', message: 'Body is not valid JSON' } });
   }

@@ -270,7 +270,9 @@ enum SessionStore {
         guard let session, let data = try? JSONEncoder().encode(session) else { return }
         var item = query
         item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        // This iPhone only: a session copied to a new phone (Quick Start, a backup) would be one refresh token on
+        // two phones, and the second to renew it reads as a stolen token.
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(item as CFDictionary, nil)
     }
 }

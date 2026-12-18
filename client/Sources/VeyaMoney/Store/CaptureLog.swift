@@ -359,6 +359,9 @@ struct PendingCapture: Codable, Equatable, Sendable {
     var kind: Kind
     /// When it arrived.
     var received = Date()
+    /// The account signed in when it arrived, so it's never logged into someone else's. Nil: before the first
+    /// unlock, signed out, or queued by a version before this.
+    var account: String? = nil
 
     /// Logs it the way its action would have. Returns the line for Shortcuts.
     @MainActor

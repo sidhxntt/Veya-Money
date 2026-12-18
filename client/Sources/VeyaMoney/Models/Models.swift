@@ -548,6 +548,9 @@ struct GroupExpense: Codable, Identifiable, Hashable, Sendable {
     var repeatMonthly: Bool? = nil
     /// For a month's copy: the expense it repeats.
     var repeatOf: String? = nil
+    /// Someone else in the group added it (from the server, on load). Deleting your own payment tied to it
+    /// leaves the expense where it is.
+    var addedByOther: Bool? = nil
 
     /// What each person paid towards this expense.
     var paidAmounts: [String: Int] {

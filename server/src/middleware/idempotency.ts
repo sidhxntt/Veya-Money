@@ -1,6 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../lib/db.js';
-import { badRequest, conflict } from '../lib/errors.js';
+import { badRequest, HttpError } from '../lib/errors.js';
+
+/** How long a key may sit at "still running" before a retry takes it over (the server was restarted mid-request). */
+const STUCK_MS = 60_000;
+const stillSaving = () => new HttpError(409, 'still_saving', 'That change is still being saved. Try again in a moment.');
 
 /**
  * With an `Idempotency-Key` header, the first response for that key is stored and replayed for
@@ -19,15 +23,16 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
     ON CONFLICT (user_id, key) DO NOTHING RETURNING key`;
   if ((await claim()).length === 0) {
     const saved = await prisma.idempotencyKey.findUnique({ where: { userId_key: { userId, key } } });
-    if (saved && Date.now() - saved.createdAt.getTime() >= 24 * 3600_000) {
-      // An old key used again: a new request.
+    const age = saved ? Date.now() - saved.createdAt.getTime() : 0;
+    if (saved && (age >= 24 * 3600_000 || (saved.status === 0 && age >= STUCK_MS))) {
+      // An old key used again, or one a restart left at "still running": a new request.
       await prisma.idempotencyKey.delete({ where: { userId_key: { userId, key } } }).catch(() => undefined);
-      if ((await claim()).length === 0) return next(conflict('That change is still being saved. Try again in a moment.'));
+      if ((await claim()).length === 0) return next(stillSaving());
     } else if (saved) {
       if (saved.method !== req.method || saved.path !== req.originalUrl) {
         return next(badRequest('This Idempotency-Key was used for a different request'));
       }
-      if (saved.status === 0) return next(conflict('That change is still being saved. Try again in a moment.'));
+      if (saved.status === 0) return next(stillSaving());
       res.setHeader('Idempotent-Replay', 'true');
       return res.status(saved.status).json(saved.body);
     }
@@ -38,7 +43,8 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
   const json = res.json.bind(res);
   res.json = (payload: unknown) => {
     settled = true;
-    if (res.statusCode < 500) {
+    // "Too many tries" passes with time, so it is never the stored answer.
+    if (res.statusCode < 500 && res.statusCode !== 429) {
       const body = JSON.parse(JSON.stringify(payload, (_k, v) => (typeof v === 'bigint' ? Number(v) : v)));
       void prisma.idempotencyKey
         .update({ where: { userId_key: { userId, key } }, data: { status: res.statusCode, body } })

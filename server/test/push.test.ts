@@ -11,8 +11,10 @@ describe('bill reminders: the phone or the server, never both', () => {
     const recent = { localReminders: true, updatedAt: new Date(now - 2 * 24 * 3600_000) };
     expect(remindsItself(recent, 'Bills')).toBe(true);
     expect(remindsItself(recent, 'Groups')).toBe(false);
-    // Hasn't opened for three weeks: its own reminders may have run out, so the server sends them again.
-    expect(remindsItself({ localReminders: true, updatedAt: new Date(now - 22 * 24 * 3600_000) }, 'Bills')).toBe(false);
+    // Three weeks without opening: its own reminders run for 40 days, so the server still leaves it alone (RP4).
+    expect(remindsItself({ localReminders: true, updatedAt: new Date(now - 22 * 24 * 3600_000) }, 'Bills')).toBe(true);
+    // Past the 40 days: its own reminders have run out, so the server sends them again.
+    expect(remindsItself({ localReminders: true, updatedAt: new Date(now - 41 * 24 * 3600_000) }, 'Bills')).toBe(false);
     // An older app that doesn't schedule its own.
     expect(remindsItself({ localReminders: false, updatedAt: new Date(now) }, 'Bills')).toBe(false);
   });

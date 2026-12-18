@@ -184,9 +184,12 @@ struct PlanAlertTests {
         #expect(store.goals[0].contributions.first?.month == DayCalendar.monthText(DayCalendar.anchor))
         store.saveFirstNow()
         #expect(store.goals.map(\.saved) == [5_000, 6_000])
-        // The "Add to goals" button on the reminder does the same through its link.
+        // The "Add to goals" button on the reminder does the same through its link, once you say yes: any link,
+        // web page or QR code can open that address, so it never adds by itself (RP10).
         let other = saveFirstStore()
         other.handle(URL(string: "veyamoney://payday/save")!)
+        #expect(!other.saveFirstDone)
+        other.confirm?.action()
         #expect(other.goals.map(\.saved) == [5_000, 6_000])
     }
 

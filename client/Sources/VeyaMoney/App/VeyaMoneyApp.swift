@@ -37,6 +37,13 @@ struct VeyaMoneyApp: App {
                     } }
                     // "Gone quiet" nudges follow the switches (on, off, or changed on another iPhone).
                     if new == .background { Task { await CaptureLog.shared.reconcileNudges(store.settings) } }
+                    // Leaving the screen: what changed goes to this iPhone's copy now and to the server with a
+                    // little background time, so swiping the app away right after a change loses nothing.
+                    if new == .background { SyncEngine.shared.leaving() }
+                }
+                // Midnight, or the clock was changed: a new month has every "months ago" counted again.
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                    Task { await SyncEngine.shared.dateChanged() }
                 }
                 // Face ID (Settings › Privacy): locked on open, and covered whenever the app isn't in front.
                 // Bill and EMI reminders follow the bills, the EMIs and their switch (here or from another iPhone).

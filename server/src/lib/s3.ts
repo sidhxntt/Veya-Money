@@ -49,6 +49,17 @@ export async function copyPrefix(from: string, to: string): Promise<number> {
   return copied;
 }
 
+/** Deletes these files (receipts of groups deleted for good). Returns how many it asked storage to remove. */
+export async function deleteKeys(keys: string[]): Promise<number> {
+  if (!serverClient || keys.length === 0) return 0;
+  for (let i = 0; i < keys.length; i += 1000) {
+    await serverClient.send(new DeleteObjectsCommand({
+      Bucket: config.S3_BUCKET, Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+    }));
+  }
+  return keys.length;
+}
+
 /** Deletes every file under a folder, e.g. `receipts/<userId>/` when an account is deleted. Returns how many. */
 export async function deletePrefix(prefix: string): Promise<number> {
   if (!serverClient) return 0;

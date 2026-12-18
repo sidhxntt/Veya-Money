@@ -82,7 +82,7 @@ enum Capture {
     /// into yet, it's kept on this iPhone, logged the next time the account loads, and a notification says so
     /// (an automation's reply may never be seen).
     static func log(_ kind: PendingCapture.Kind, host: Host = .live) async -> String {
-        let item = PendingCapture(kind: kind)
+        var item = PendingCapture(kind: kind)
         let channel = kind.channel
         let background = host.inBackground()
         // After a restart, before the first unlock, nothing can be read or written: not the session, not the
@@ -92,6 +92,8 @@ enum Capture {
             host.notify("A payment wasn\u{2019}t logged", lockedLine)
             return lockedLine
         }
+        // Whose it is, so it's never logged into another account that signs in on this iPhone later.
+        item.account = APIClient.shared.userID
         // On disk first: if iOS stops the action while the account loads or saves, the next run logs it.
         host.queue.add(item)
         Log.capture.info("Received a \(channel, privacy: .public) capture (\(background ? "background" : "foreground", privacy: .public)), item \(item.id, privacy: .public), queued")
@@ -222,18 +224,23 @@ struct LogExpenseIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Checked before anything is logged: a negative or zero amount, or one too large to be a whole number.
+        guard amount.isFinite, amount >= 1, amount <= Double(Txn.saveLimit) else {
+            return .result(dialog: "That amount can\u{2019}t be logged. It has to be between ₹1 and ₹10 crore.")
+        }
         if let line = Capture.notReady(await Capture.prepare()) { return .result(dialog: "\(line)") }
         let store = AppStore.shared
+        let title = String(what.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         var entry = ManualEntry()
         entry.kind = .expense
-        entry.title = what
+        entry.title = title
         entry.amount = Int(amount.rounded())
-        entry.category = category?.category ?? MerchantNames.category(for: what) ?? .other
+        entry.category = category?.category ?? MerchantNames.category(for: title) ?? .other
         entry.method = cash ? "Cash" : "UPI"
         entry.day = store.today
         store.saveManual(entry)
         await SyncEngine.shared.saveNow()
-        return .result(dialog: "Logged \(store.inr(entry.amount)) for \(what).")
+        return .result(dialog: "Logged \(store.inr(entry.amount)) for \(title).")
     }
 }
 
@@ -249,12 +256,15 @@ struct LogIncomeIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard amount.isFinite, amount >= 1, amount <= Double(Txn.saveLimit) else {
+            return .result(dialog: "That amount can\u{2019}t be logged. It has to be between ₹1 and ₹10 crore.")
+        }
         if let line = Capture.notReady(await Capture.prepare()) { return .result(dialog: "\(line)") }
         let store = AppStore.shared
         var entry = ManualEntry()
         entry.kind = .income
         entry.incomeType = kind.type
-        entry.title = from.map { "\(kind.type.label) · \($0)" } ?? kind.type.label
+        entry.title = from.map { "\(kind.type.label) · \(String($0.prefix(100)))" } ?? kind.type.label
         entry.amount = Int(amount.rounded())
         entry.method = "Bank"
         entry.day = store.today

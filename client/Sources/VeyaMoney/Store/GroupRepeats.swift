@@ -42,6 +42,8 @@ extension AppStore {
         for template in groupExpenses where template.repeatMonthly == true && template.monthsAgo > 0 {
             guard let group = groups[template.groupID], min(template.day, days) <= today else { continue }
             let id = Self.repeatID(of: template.id, month: month)
+            // Someone deleted this month's copy (rent wasn't due): that's "not this month", for everyone.
+            guard !deletedGroupExpenseIDs.contains(id) else { continue }
             guard !groupExpenses.contains(where: { $0.id == id || ($0.repeatOf == template.id && $0.monthsAgo == 0) }) else { continue }
             // Everyone in the split still has to be in the group.
             let people = Set(template.splits.filter { $0.value > 0 }.keys).union(template.paidAmounts.keys)

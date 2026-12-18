@@ -96,7 +96,20 @@ struct AddGroupExpenseView: View {
         members + ((group?.hasKitty ?? false) ? [store.kittyID(groupID)] : [])
     }
 
-    private func decimal(_ text: String) -> Double { Double(text.filter { "0123456789.".contains($0) }) ?? 0 }
+    /// A typed number. The keypad follows the iPhone's region: digits in any script become 0 to 9, and the
+    /// region's decimal mark (a comma in much of Europe) counts as the decimal point, so "12,5" is 12.5, not 125.
+    private func decimal(_ text: String) -> Double {
+        let mark: String = Locale.current.decimalSeparator ?? "."
+        var plain = ""
+        for character in text {
+            if let digit = character.wholeNumberValue, (0...9).contains(digit) {
+                plain += String(digit)
+            } else if String(character) == mark || (character == "." && mark != ",") {
+                plain += "."
+            }
+        }
+        return Double(plain) ?? 0
+    }
 
     private var rate: Double { currency == "INR" ? 1 : decimal(rateText) }
     private var symbol: String { Currency.symbol(currency) }
