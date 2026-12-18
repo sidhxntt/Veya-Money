@@ -110,6 +110,16 @@ struct InvestView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(basic.title).font(Knead.font(15, .semibold)).fixedSize(horizontal: false, vertical: true)
                     Text(basic.detail).font(Knead.font(13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                    if basic.said {
+                        // Like the financial picture's asked figures: this rests on the person's answer.
+                        Text(FigureBasis.asked.label)
+                            .font(Knead.font(11, .bold))
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(Capsule().fill(Theme.ink.opacity(0.06)))
+                            .fixedSize()
+                            .padding(.top, 4)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -298,7 +308,9 @@ struct InvestView: View {
                 Text(goal.name).font(Knead.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
                 Text("\(Planner.monthYear(goal.date)), \(GrowMath.awayText(goal.monthsAway))")
                     .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
-                Text("Needs \(store.inr(goal.perMonth)) a month" + (goal.shared ? " from the group" : ""))
+                Text(goal.shared
+                     ? "\(store.inr(goal.perMonth)) a month between \(goal.people) of you · your share \(store.inr(goal.yourShare))"
+                     : "Needs \(store.inr(goal.perMonth)) a month")
                     .font(Knead.font(12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
                 Text(onTrack ? "On track" : "Behind by \(store.inr(goal.behindBy)) this month")
                     .font(Knead.font(12, .semibold)).foregroundStyle(onTrack ? Theme.green : Theme.amber)

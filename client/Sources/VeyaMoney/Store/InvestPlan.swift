@@ -164,6 +164,8 @@ struct GrowBasic: Identifiable, Hashable, Sendable {
     /// True: in place. False: the next thing to sort out. Nil: needs an answer first.
     var inPlace: Bool?
     var action: Action
+    /// It rests on the person's own answer, not on balances or loans the app knows: shown as "You said".
+    var said = false
 
     var id: String { kind.rawValue }
 }
@@ -180,8 +182,11 @@ struct GrowGoal: Identifiable, Hashable, Sendable {
     var perMonth: Int
     /// Still to add this month to stay on track. 0: on track.
     var behindBy: Int
-    /// A group goal: `perMonth` is the whole group's.
-    var shared: Bool
+    /// People in on a group goal (1: your own). With more than one, `perMonth` is the whole group's.
+    var people: Int = 1
+    var shared: Bool { people > 1 }
+    /// Your part of `perMonth`.
+    var yourShare: Int { perMonth / max(1, people) }
 }
 
 /// What was kept in one earlier month: money in minus spending.
@@ -307,11 +312,12 @@ extension AppStore {
         let covers: String = have.map { "\(inr($0)) set aside covers \(GrowMath.monthsText(covered)) of your costs." }
             ?? "You said your savings cover \(saidText) of your costs."
         if covered >= Double(GrowMath.cushionMonths) {
-            return GrowBasic(kind: .cushion, title: "About six months of costs set aside", detail: covers, inPlace: true, action: .none)
+            return GrowBasic(kind: .cushion, title: "About six months of costs set aside", detail: covers, inPlace: true, action: .none,
+                             said: have == nil)
         }
         let goal: String = cushionTarget > 0 ? " Six months is \(inr(cushionTarget))." : ""
         return GrowBasic(kind: .cushion, title: "Set aside six months of costs first", detail: covers + goal, inPlace: false,
-                         action: emergencyFund == nil && cushionTarget > 0 ? .startEmergencyFund : .openGoals)
+                         action: emergencyFund == nil && cushionTarget > 0 ? .startEmergencyFund : .openGoals, said: have == nil)
     }
 
     private func costlyBasic(_ p: FinancialPicture, answer: Int?) -> GrowBasic {
@@ -344,11 +350,11 @@ extension AppStore {
         }
         if answer == 0 {
             return GrowBasic(kind: .costlyDebt, title: "No costly interest", detail: "You said you carry no costly debt.",
-                             inPlace: true, action: .none)
+                             inPlace: true, action: .none, said: true)
         }
         return GrowBasic(kind: .costlyDebt, title: "Clear costly interest first",
                          detail: "You said you carry costly debt. Clearing it comes before growing money. Add each loan's rate to your financial picture to see it here.",
-                         inPlace: false, action: .openPicture)
+                         inPlace: false, action: .openPicture, said: true)
     }
 
     private func coverBasic(health: Int?, term: Int?, premiumsSeen: Bool) -> GrowBasic {
@@ -363,13 +369,13 @@ extension AppStore {
         if !noHealth && !noTerm {
             var detail: String = term == 0 ? "You have health cover and term cover." : "You have health cover, and no one depends on your income."
             if health == 0 { detail += " Cover through work ends when the job does." }
-            return GrowBasic(kind: .cover, title: "Cover in place", detail: detail, inPlace: true, action: .none)
+            return GrowBasic(kind: .cover, title: "Cover in place", detail: detail, inPlace: true, action: .none, said: true)
         }
         var parts: [String] = []
         if noHealth { parts.append("There's no health cover yet. One hospital stay without it can undo years of saving.") }
         if noTerm { parts.append("People depend on your income, and there's no term cover yet.") }
         let title: String = noHealth && noTerm ? "Health and term cover are missing" : noHealth ? "Health cover is missing" : "Term cover is missing"
-        return GrowBasic(kind: .cover, title: title, detail: parts.joined(separator: " "), inPlace: false, action: .answer)
+        return GrowBasic(kind: .cover, title: title, detail: parts.joined(separator: " "), inPlace: false, action: .answer, said: true)
     }
 
     // MARK: The whole screen
@@ -419,7 +425,7 @@ extension AppStore {
             let away = max(0, schedule.months - 1)
             growGoals.append(GrowGoal(id: goal.id, name: goal.name, date: schedule.date, monthsAway: away,
                                       band: GrowBand(monthsAway: away), perMonth: schedule.perMonth,
-                                      behindBy: max(0, schedule.perMonth - schedule.thisMonth), shared: people > 1))
+                                      behindBy: max(0, schedule.perMonth - schedule.thisMonth), people: max(1, people)))
         }
 
         return GrowPlan(basics: basics, kept: p.saving?.amount, keptMonths: pastLoggedMonths.filter { $0 <= 3 }.count, keptByMonth: series,

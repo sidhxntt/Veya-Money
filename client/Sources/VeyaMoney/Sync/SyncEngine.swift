@@ -1128,7 +1128,13 @@ final class SyncEngine {
         }
         put("plan", "me", Wire.object(PlanDoc(store.planner)))
         // Holdings, loan details and corrections: the user's own, sent only once there's something in it.
-        if !store.planner.picture.isEmpty { put("picture", "me", Wire.object(store.planner.picture)) }
+        if !store.planner.picture.isEmpty {
+            // Term cover is always sent, null when not answered: the server keeps the saved answer only when an older
+            // app (which doesn't know the field) leaves it out.
+            var picture = Wire.object(store.planner.picture) as? [String: Any] ?? [:]
+            if picture["termCover"] == nil { picture["termCover"] = NSNull() }
+            put("picture", "me", picture)
+        }
 
         var extras = SettingsExtras()
         extras.setAccounts(store.accountDigits, balances: store.balances, included: store.accountIncluded)

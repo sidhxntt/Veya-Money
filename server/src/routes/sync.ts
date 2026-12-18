@@ -108,7 +108,13 @@ syncRouter.post('/push', async (req, res) => {
         ${latest.map((c) => JSON.stringify(c.op === 'delete' ? {} : c.data))}::text[], ${latest.map((c) => c.op === 'delete')}::boolean[]
       ) AS k(entity, id, data, deleted)
       ON CONFLICT (user_id, entity, id) DO UPDATE SET
-        data = CASE WHEN EXCLUDED.deleted THEN records.data ELSE EXCLUDED.data END,
+        data = CASE
+          WHEN EXCLUDED.deleted THEN records.data
+          -- An app version from before term cover saves the picture without the key: keep the answer it didn't know.
+          -- Newer versions always send it (null when cleared).
+          WHEN EXCLUDED.entity = 'picture' AND NOT (EXCLUDED.data ? 'termCover') AND (records.data ? 'termCover')
+            THEN EXCLUDED.data || jsonb_build_object('termCover', records.data -> 'termCover')
+          ELSE EXCLUDED.data END,
         deleted = EXCLUDED.deleted,
         version = records.version + 1,
         seq = nextval('records_seq'),

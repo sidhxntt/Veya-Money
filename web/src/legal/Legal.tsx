@@ -52,8 +52,8 @@ const DOCS: Record<LegalKey, Doc> = {
     title: "Not financial advice",
     lead: "What Veya Money's plans, numbers and Wren are, and what they aren't.",
     sections: [
-      ["General information", "Money plans, budgets, insights, the investment split, The Money Edit and Wren's answers are general information to help you see your own money. They are not financial, investment, tax or legal advice."],
-      ["The investment split", "The Invest guide is worked out from your plan and your answers, by type of asset only. It isn't investment advice. Returns aren't guaranteed, and equity can fall in the short term. Check with a SEBI-registered adviser before big decisions."],
+      ["General information", "Money plans, budgets, insights, Grow, The Money Edit and Wren's answers are general information to help you see your own money. They are not financial, investment, tax or legal advice."],
+      ["Grow", "Grow shows the basics to sort out first, what you keep each month, and when each goal's money is needed: under 3 years (keep it safe), 3 to 7 years (part safe, part growth) or 7 years or more (room to grow). It names a kind of risk for each goal, never a fund, stock or product, and never how to split money between kinds of investment. It isn't investment advice. Returns aren't guaranteed, and money in equity can fall in the short term. Check with a SEBI-registered adviser before big decisions."],
       ["Your numbers", "Figures come from the alerts you send and what you enter, and can be incomplete or misread. Check them against your bank before you act on them."],
       ["Your decisions", "What you do with your money is your decision. Veya Money is not a bank, an adviser or a party to any payment."],
     ],
