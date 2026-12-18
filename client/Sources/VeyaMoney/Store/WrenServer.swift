@@ -55,6 +55,8 @@ extension AppStore {
             "groupBalances": balancesAcrossGroups().filter { $0.net != 0 }.map { ["person": name($0.person), "theyOweYou": $0.net] },
         ]
         if planner.plan != nil { context["safeToSpend"] = safeToSpend }
+        // The financial picture: net worth, cash, what's kept, card dues, loans and holdings by type.
+        context["picture"] = pictureContext
         if let age = age(in: settings) { context["age"] = age }
         return context
     }
@@ -73,6 +75,7 @@ extension AIAction {
         case .addGoal: return "addGoal"
         case .openRecurring: return "openRecurring"
         case .openInsights: return "openInsights"
+        case .openPicture: return "openPicture"
         }
     }
 
@@ -88,6 +91,7 @@ extension AIAction {
         case "addGoal": self = .addGoal
         case "openRecurring": self = .openRecurring
         case "openInsights": self = .openInsights
+        case "openPicture": self = .openPicture
         default: return nil
         }
     }

@@ -87,6 +87,9 @@ extension AppStore {
         case .openInsights:
             goTab(.logger)
             push(.monthInsights)
+        case .openPicture:
+            goTab(.logger)
+            push(.picture)
         }
     }
 

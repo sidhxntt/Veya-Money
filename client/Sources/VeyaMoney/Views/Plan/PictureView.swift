@@ -9,6 +9,16 @@ private enum PictureTab: String, CaseIterable, Hashable {
     case have = "You have"
     case owe = "You owe"
 
+    /// The part Wren is asked about (`AppStore.pictureTopic`).
+    var wrenPart: String {
+        switch self {
+        case .overview: return "overview"
+        case .monthly: return "monthly"
+        case .have: return "have"
+        case .owe: return "owe"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .overview: return "square.stack.3d.up.fill"
@@ -44,6 +54,8 @@ struct PictureView: View {
                 case .owe:
                     owe(p)
                 }
+                // Wren on each part, as on every other insight screen.
+                if let topic = store.pictureTopic(tab.wrenPart) { AskWrenCard(topic: topic) }
                 Text("Worked out again each time from what Veya Money has logged, so it moves with you. SMS show only part of the picture: balances go stale and some payments send none, so estimates are marked. What you hold stays yours: it's kept with your account and never shared. A guide, not financial advice.")
                     .font(Knead.font(11))
                     .foregroundStyle(Theme.subtle)

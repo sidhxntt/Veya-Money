@@ -23,11 +23,14 @@ struct LoggerMonthsView: View {
                             MonthsTrendCard(months: months)
                             PastMonthsOverview(months: months)
                             FixedTrendCard(months: months)
+                            if let topic = store.pastMonthsTopic(months) { AskWrenCard(topic: topic) }
                         case .categories:
                             CategoryHeatmap(months: months)
                             CategoryMovers(months: months)
+                            if let topic = store.pastCategoriesTopic(months) { AskWrenCard(topic: topic) }
                         case .cashFlow:
                             PastCashFlow(months: months)
+                            if let topic = store.pastCashFlowTopic(months) { AskWrenCard(topic: topic) }
                         case .months:
                             FormCard(title: "Months") {
                                 ForEach(months, id: \.self) { ago in

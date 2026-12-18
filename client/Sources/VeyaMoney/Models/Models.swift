@@ -971,7 +971,7 @@ struct AppSettings: Codable, Hashable, Sendable {
 // MARK: - Wren
 
 enum AIAction: Hashable, Sendable {
-    case openGroups, openBudgets, openBills, openGoals, openPlan, openInvest, addGoal, openRecurring, openInsights
+    case openGroups, openBudgets, openBills, openGoals, openPlan, openInvest, addGoal, openRecurring, openInsights, openPicture
 
     var label: String {
         switch self {
@@ -984,6 +984,7 @@ enum AIAction: Hashable, Sendable {
         case .addGoal: return "Add a goal"
         case .openRecurring: return "See repeats"
         case .openInsights: return "Month insights"
+        case .openPicture: return "Your financial picture"
         }
     }
 }

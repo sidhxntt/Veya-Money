@@ -19,6 +19,7 @@ export const aiRouter = Router();
  */
 export const AI_ACTIONS = [
   'openGroups', 'openBudgets', 'openBills', 'openGoals', 'openPlan', 'openInvest', 'addGoal', 'openRecurring', 'openInsights',
+  'openPicture',
 ] as const;
 export type AIActionName = (typeof AI_ACTIONS)[number];
 
@@ -29,6 +30,9 @@ Only use the numbers in the context you are given. If something isn't there, say
 You may explain general ideas (what an emergency fund is, how equity differs from debt) and point to the
 app's Invest tab, but never recommend specific funds, stocks or products, and never give tax or legal advice;
 suggest a SEBI-registered adviser for those.
+The context's "picture" is the user's financial picture: net worth, cash, what they keep each month, card dues
+(carried or not), loans with what's left and their rates, and holdings by type. Use it for questions about where
+they stand, and offer openPicture for it.
 Always answer in text. When a screen in the app would help, also call open_screen once with it.`;
 
 const TOOLS: Anthropic.Beta.Messages.BetaTool[] = [{
