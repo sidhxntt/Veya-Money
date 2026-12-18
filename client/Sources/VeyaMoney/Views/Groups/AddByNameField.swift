@@ -109,14 +109,14 @@ struct InviteCodeEntry<Label: View>: View {
             label
         }
         .buttonStyle(.plain)
-        .alert("Join with a code", isPresented: $asking) {
+        .alert("Join a group with a code", isPresented: $asking) {
             TextField("Code or link", text: $text)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
             Button("Join") { join() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The 8 characters at the end of an invite link, or the whole link.")
+            Text("Someone invited you to their group? Type the 8-character code they sent you, or paste the whole invite link.")
         }
     }
 
@@ -211,8 +211,8 @@ struct StartGroupSheet: View {
     /// The code, typed or pasted, and Join.
     private var joinCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Join with a code").font(Almanac.font(16, .semibold)).foregroundStyle(Theme.ink)
-            Text("The 8 characters at the end of an invite link, or the whole link.")
+            Text("Join a group with a code").font(Almanac.font(16, .semibold)).foregroundStyle(Theme.ink)
+            Text("Someone invited you to their group? Type the 8-character code they sent you, or paste the whole invite link.")
                 .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("Code or link", text: $text)
