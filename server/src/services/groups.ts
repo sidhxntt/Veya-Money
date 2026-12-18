@@ -22,12 +22,16 @@ export async function lockGroup(db: Tx, groupId: string) {
   await db.$queryRaw`SELECT 1 FROM groups WHERE id = ${groupId}::uuid FOR UPDATE`;
 }
 
-/** When the owner leaves or deletes their account, the longest-standing member with the app takes over. */
+/**
+ * When the owner leaves or deletes their account, the longest-standing member with the app takes over: someone
+ * who joined or kept the group before anyone put in without asking who hasn't said yes (GP5).
+ */
 export async function passOwnership(db: Tx, groupId: string, fromMemberId: string) {
-  const heir = await db.groupMember.findFirst({
+  const heirs = await db.groupMember.findMany({
     where: { groupId, leftAt: null, userId: { not: null }, id: { not: fromMemberId } },
     orderBy: { createdAt: 'asc' },
   });
+  const heir = heirs.find((m) => m.addedBy === null || m.acceptedAt !== null) ?? heirs[0];
   if (!heir) return;
   await db.$executeRaw`
     UPDATE group_members SET role = 'owner', seq = nextval('group_seq'), updated_at = now() WHERE id = ${heir.id}::uuid`;
@@ -124,8 +128,13 @@ export async function groupEvent(
 ) {
   await db.groupEvent.create({ data: { groupId, actorId, kind, payload: payload as object } });
   if (!push) return;
+  // Someone put in without asking who hasn't kept the group hears only that they were added, not everything
+  // after it (GP5): they decide from the group itself.
   const others = await db.groupMember.findMany({
-    where: { groupId, leftAt: null, userId: { not: null, notIn: [actorId] } },
+    where: {
+      groupId, leftAt: null, userId: { not: null, notIn: [actorId] },
+      ...(kind === 'group.created' ? {} : { OR: [{ addedBy: null }, { acceptedAt: { not: null } }] }),
+    },
     select: { userId: true },
   });
   const job: PushJob = {

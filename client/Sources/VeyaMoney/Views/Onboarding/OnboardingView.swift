@@ -26,6 +26,9 @@ struct OnboardingView: View {
     @State private var upiState: UPIState = .idle
     @State private var upiName: String?
     @State private var upiSkipped = false
+    /// An invite's code, typed on the first screen after signing in: for a link opened in another app's browser,
+    /// where the button to open the app didn't work (GP16). The group opens once onboarding is done.
+    @State private var inviteText = ""
 
     enum UPIState { case idle, verifying, verified, invalid }
 
@@ -328,6 +331,7 @@ struct OnboardingView: View {
                 OnboardingField(label: "First name", text: $first, placeholder: "Aarav", content: .givenName)
                 OnboardingField(label: "Last name", text: $last, placeholder: "Kapoor", content: .familyName)
             }
+            inviteField
         case .gender:
             question("Your picture", "Which one is you?", "This sets your profile picture. You can change it any time.")
             VStack(spacing: 8) {
@@ -416,6 +420,29 @@ struct OnboardingView: View {
         }
     }
 
+    /// "Got an invite code?": the code from an invite link's page, or the whole link pasted. Optional.
+    private var inviteField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Got an invite code? (optional)").font(Almanac.font(13, .semibold)).foregroundStyle(.white.opacity(0.72))
+            TextField("", text: $inviteText, prompt: Text("Code or link from a friend").foregroundStyle(.white.opacity(0.45)))
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .font(Almanac.font(17, .medium))
+                .foregroundStyle(.white)
+                .tint(.white)
+                .padding(.horizontal, 16)
+                .frame(height: 54)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1))
+            Text("Opened a group invite and the app didn\u{2019}t open? Type its code here, and the group opens when you\u{2019}re in.")
+                .font(Almanac.font(13, .medium))
+                .opacity(0.72)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 8)
+        .onAppear { if inviteText.isEmpty, let waiting = PendingInvite.code { inviteText = waiting } }
+    }
+
     @ViewBuilder
     private var stepButtons: some View {
         HStack(spacing: 10) {
@@ -489,6 +516,14 @@ struct OnboardingView: View {
             return
         }
         if step == .age { ageSkipped = false }
+        if step == .name, !inviteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let code = AppStore.inviteCode(from: inviteText) else {
+                store.showToast("That doesn\u{2019}t look like an invite code. It has 8 letters and numbers")
+                return
+            }
+            // Waits for the app's main screens, like a link opened before signing in (`openPendingInvite`).
+            PendingInvite.code = code
+        }
         if let following = step(after: step) { go(following) } else { finish() }
     }
 

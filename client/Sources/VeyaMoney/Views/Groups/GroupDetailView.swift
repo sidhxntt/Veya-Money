@@ -23,6 +23,10 @@ struct GroupDetailView: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             VStack(spacing: 12) {
+                                // Put in by someone else, without an invite: keep it or leave (GP5).
+                                if let adder = SyncEngine.shared.addedBy[groupID] {
+                                    UnkeptGroupCard(group: group, adder: adder)
+                                }
                                 switch store.groupTab {
                                 case .activity: ActivityTab(group: group)
                                 case .balances: BalancesTab(group: group)
@@ -257,6 +261,78 @@ struct GroupDetailView: View {
             .accessibilityLabel(heroCollapsed ? "Show group card" : "Hide group card")
         }
         .padding(.bottom, 11)
+    }
+}
+
+// MARK: - Put in without asking
+
+/// Someone put you in this group without you opening an invite (GP5). Keep it, or leave, whatever it says you owe:
+/// your place stays for the others with its balance. Leaving can block them too, so they can't do it again.
+private struct UnkeptGroupCard: View {
+    @Environment(AppStore.self) private var store
+    let group: FinGroup
+    let adder: SyncEngine.AddedBy
+    @State private var busy = false
+
+    private var first: String { adder.name.split(separator: " ").first.map(String.init) ?? adder.name }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(adder.name) added you to this group")
+                .font(Almanac.font(16, .semibold)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("You didn\u{2019}t open an invite for it. Keep it, or leave: you can leave whatever it says you owe, and your place stays for the others with its balance.")
+                .font(Almanac.font(13, .medium)).foregroundStyle(Theme.body)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                SmallButton(title: "Keep it", style: .dark, height: 36) { keep() }
+                SmallButton(title: "Leave", style: .outline, height: 36) { leave(block: false) }
+            }
+            .disabled(busy)
+            Button { leave(block: true) } label: {
+                Text("Leave and block \(first)")
+                    .font(Almanac.font(13, .semibold)).foregroundStyle(Theme.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Theme.card))
+        .sticker(shape)
+    }
+
+    private func keep() {
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                try await SyncEngine.shared.keepGroup(group.id)
+                store.showToast("\(group.name) is yours to keep")
+            } catch { store.showToast(SyncEngine.describe(error)) }
+        }
+    }
+
+    private func leave(block: Bool) {
+        let net = store.myNet(group.id)
+        let owed = abs(net) < 1 ? "" : net < 0 ? " It says you owe \(store.inr(-net)); that stays with your place, not with you."
+            : " It says you\u{2019}re owed \(store.inr(net)); that stays with your place."
+        store.ask(block ? "Leave and block \(first)?" : "Leave \(group.name)?",
+                  (block ? "You leave the group, and \(first) can\u{2019}t put you in a group again. Unblock them in People." : "You leave the group.") + owed,
+                  action: block ? "Leave and block" : "Leave") {
+            busy = true
+            Task { @MainActor in
+                defer { busy = false }
+                do {
+                    try await SyncEngine.shared.leaveUnkept(group.id, block: block)
+                    store.pop()
+                    store.showToast(block ? "You left \(group.name) and blocked \(first)" : "You left \(group.name)")
+                } catch { store.showToast(SyncEngine.describe(error)) }
+            }
+        }
     }
 }
 
@@ -1765,9 +1841,16 @@ private struct GroupSettingsTab: View {
                 let addable = store.contacts.filter { !group.members.contains($0.id) }
                 VStack(alignment: .leading, spacing: 10) {
                     // Anyone can be added by name: they're a full member at once and join later from their own link.
-                    Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
-                    AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
-                        store.addByName(name, as: existing, to: group.id)
+                    if store.groupIsFull(group.id) {
+                        // The server's limit, said before anyone tries (GP10).
+                        Text("This group has \(AppStore.maxGroupMembers) people, the most a group can have. Remove someone to add another.")
+                            .font(Almanac.font(13, .medium)).foregroundStyle(Theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Add someone by name").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                        AddByNameField(taken: Set(group.members), placeholder: "Their name") { name, existing in
+                            store.addByName(name, as: existing, to: group.id)
+                        }
                     }
                     Text("They don\u{2019}t need the app. They\u{2019}re in every split from now on, and their share becomes theirs if they join from the link you send them.")
                         .font(Almanac.font(12.5, .medium)).foregroundStyle(Theme.subtle)
@@ -2062,12 +2145,18 @@ private struct GroupSettingsTab: View {
         .frame(minHeight: 62)
     }
 
-    /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one.
+    /// Under a member's name: "Not joined yet" for someone added by name, with their UPI ID if they have one. Two
+    /// people of one name also say what tells them apart (GP11).
     private func memberNote(_ member: String) -> String {
         let upi = store.upi(member)
-        if member == "me" || store.isKitty(member) || store.hasJoined(member, in: group.id) { return upi }
+        let twin = member != "me" && group.members.contains { $0 != member && AppStore.nameKey(store.name($0)) == AppStore.nameKey(store.name(member)) }
+        // Their UPI ID already tells them apart; without one, say so.
+        let apart: String? = twin && upi.isEmpty ? "Same name as someone else here" : nil
+        if member == "me" || store.isKitty(member) || store.hasJoined(member, in: group.id) {
+            return apart.map { "\($0) \u{00B7} on the app" } ?? upi
+        }
         let waiting = store.hasApp(member) ? "Hasn\u{2019}t joined this group yet" : "Not joined yet"
-        return upi.isEmpty ? waiting : "\(waiting) \u{00B7} \(upi)"
+        return apart.map { "\(waiting) \u{00B7} \($0)" } ?? (upi.isEmpty ? waiting : "\(waiting) \u{00B7} \(upi)")
     }
 
     /// Only people who are settled can leave, so nobody's money goes missing.

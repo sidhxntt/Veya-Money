@@ -93,6 +93,16 @@ final class SyncEngine {
     @ObservationIgnored private var groupSummaries: [JSON] = []
     /// Everyone with the app you've ever been in a group with (`/v1/people`).
     @ObservationIgnored private var peopleCache: [JSON] = []
+
+    /// Someone who put you in a group without an invite: their account and their name in that group.
+    struct AddedBy: Equatable { var userID: String; var name: String }
+    /// Groups you were put in without opening an invite and haven't kept yet (GP5), from each load's group list:
+    /// you keep it, or leave whatever it says you owe.
+    private(set) var addedBy: [String: AddedBy] = [:]
+    /// Someone you've blocked: they can't put you in a group.
+    struct Blocked: Identifiable, Equatable { var id: String; var name: String }
+    /// People you've blocked, as the server last said (`loadBlocked`).
+    private(set) var blocked: [Blocked] = []
     /// Personal changes not sent before the app last closed ("entity/id" → the change to push).
     @ObservationIgnored private var pendingOverlay: [String: JSON] = [:]
     /// Group changes not sent before the app last closed: each group as this iPhone had it (or that it was
@@ -332,7 +342,11 @@ final class SyncEngine {
 
     /// What an invite is for: the group, and the people in it nobody has joined as yet.
     struct InvitePreview {
-        struct Member: Identifiable { var id: String; var name: String; var claimed: Bool }
+        struct Member: Identifiable {
+            var id: String; var name: String; var claimed: Bool
+            /// Beside a name another place shares: "phone ending 42", "UPI ra…@okaxis", "added 4 Mar" (GP11).
+            var hint: String? = nil
+        }
         var groupID: String
         var groupName: String
         var colorIndex: Int
@@ -359,7 +373,9 @@ final class SyncEngine {
     /// A link that joins the group: https once the backend has a domain for them, veyamoney:// until then.
     /// Anyone holding it can join until it ends.
     func inviteLink(group groupID: String) async throws -> String {
-        if let saved = inviteLinks[groupID], saved.made.timeIntervalSinceNow > -7 * 86_400 { return saved.link }
+        if let saved = inviteLinks[groupID], saved.made.timeIntervalSinceNow > -7 * 86_400, await stillWorks(saved.link, group: groupID) {
+            return saved.link
+        }
         await save()  // a group made a moment ago has to be on the server first
         let reply = try await api.send("POST", "/v1/groups/\(groupID)/invites")
         let link = try Self.link(in: reply)
@@ -383,7 +399,9 @@ final class SyncEngine {
     /// the day gives the same link; after that a new one, which ends the one before.
     func personalInviteLink(group groupID: String, person personID: String) async throws -> String {
         let key = groupID + "|" + personID
-        if let saved = personalLinks[key], saved.made.timeIntervalSinceNow > -86_400 { return saved.link }
+        if let saved = personalLinks[key], saved.made.timeIntervalSinceNow > -86_400, await stillWorks(saved.link, group: groupID) {
+            return saved.link
+        }
         await save()  // someone added a moment ago has to be on the server first
         guard let memberID = memberIDs[groupID]?[personID] else {
             throw APIError(status: 0, code: "not_saved", message: "This person hasn\u{2019}t been saved yet. Check your connection, then try again.")
@@ -392,6 +410,81 @@ final class SyncEngine {
         let link = try Self.link(in: reply)
         personalLinks[key] = (link, Date())
         return link
+    }
+
+    /// Whether a link made earlier still works, asked before it's shared again (GP12): someone may have reset the
+    /// group's link, or the person a personal one was for has joined since. Unsure (offline, an older server): no.
+    private func stillWorks(_ link: String, group groupID: String) async -> Bool {
+        guard let code = AppStore.inviteCode(from: link),
+              let reply = try? await api.send("GET", "/v1/groups/\(groupID)/invites/\(code)") else { return false }
+        return reply["live"] as? Bool == true
+    }
+
+    // MARK: - Put in a group without asking, and blocks
+
+    /// Who put you in each group you haven't kept yet, from the group list (`/v1/groups`).
+    static func addedBy(in summaries: [JSON]) -> [String: AddedBy] {
+        var out: [String: AddedBy] = [:]
+        for summary in summaries {
+            guard let id = summary["id"] as? String, let by = summary["addedBy"] as? JSON, let user = by["userId"] as? String else { continue }
+            out[id] = AddedBy(userID: user, name: by["name"] as? String ?? "Someone")
+        }
+        return out
+    }
+
+    /// Keeps a group someone put you in: it stays, like any group you joined.
+    func keepGroup(_ groupID: String) async throws {
+        _ = try await api.send("POST", "/v1/groups/\(groupID)/keep")
+        addedBy[groupID] = nil
+    }
+
+    /// Leaves a group someone put you in without asking, whatever it says you owe; `block` also blocks them. Your
+    /// place stays in the group with its balance, without your account.
+    func leaveUnkept(_ groupID: String, block: Bool) async throws {
+        _ = try await api.send("POST", "/v1/groups/\(groupID)/leave", ["block": block])
+        // Gone on the server: nothing to send for it from here.
+        sentGroups[groupID] = nil
+        memberIDs[groupID] = nil
+        groupCache[groupID] = nil
+        addedBy[groupID] = nil
+        groupSummaries.removeAll { $0["id"] as? String == groupID }
+        await refresh()
+        if block { await loadBlocked() }
+    }
+
+    /// The people you've blocked, from the server. Offline, the list stays as it was.
+    func loadBlocked() async {
+        guard let reply = try? await api.send("GET", "/v1/people/blocked") else { return }
+        blocked = (reply["people"] as? [JSON] ?? []).compactMap { row in
+            (row["userId"] as? String).map { Blocked(id: $0, name: row["name"] as? String ?? "Someone") }
+        }
+    }
+
+    /// Blocks someone you've shared a group with: they can't put you in a group again. Groups you share stay.
+    func block(_ userID: String) async throws {
+        _ = try await api.send("PUT", "/v1/people/\(userID)/block")
+        await loadBlocked()
+    }
+
+    func unblock(_ userID: String) async throws {
+        _ = try await api.send("DELETE", "/v1/people/\(userID)/block")
+        blocked.removeAll { $0.id == userID }
+    }
+
+    /// The last time someone else changed this person's UPI ID or phone number (GP6): who, by name ("you" for you),
+    /// and when. In one group, or the latest in any you share. Older than 90 days isn't worth a word.
+    func contactChange(of personID: String, in groupID: String? = nil) -> (by: String, at: Date)? {
+        var latest: (by: String, at: Date)?
+        for (id, members) in memberIDs where groupID == nil || id == groupID {
+            guard let memberID = members[personID], let row = groupCache[id]?.members[memberID],
+                  let changer = row["contactChangedBy"] as? String,
+                  let at = (row["contactChangedAt"] as? String).flatMap(Self.serverDate),
+                  at.timeIntervalSinceNow > -90 * 86_400 else { continue }
+            let who = members.first { $0.value == changer }?.key
+            let name = who == "me" ? "you" : who.map { store.name($0) } ?? (groupCache[id]?.members[changer]?["name"] as? String ?? "someone")
+            if latest.map({ at > $0.at }) ?? true { latest = (name, at) }
+        }
+        return latest
     }
 
     /// The group's owner undoes a join that reached the wrong person: the place goes back to "not joined yet", with
@@ -415,7 +508,7 @@ final class SyncEngine {
             colorIndex: group["colorIndex"] as? Int ?? 0,
             members: (reply["members"] as? [JSON] ?? []).compactMap { m in
                 guard let id = m["id"] as? String else { return nil }
-                return .init(id: id, name: m["name"] as? String ?? "Someone", claimed: m["claimed"] as? Bool ?? false)
+                return .init(id: id, name: m["name"] as? String ?? "Someone", claimed: m["claimed"] as? Bool ?? false, hint: m["hint"] as? String)
             },
             alreadyMember: reply["alreadyMember"] as? Bool ?? false,
             forMember: (reply["for"] as? JSON).flatMap { m in
@@ -560,10 +653,20 @@ final class SyncEngine {
             for id in ids { since[id] = groupCache[id]?.cursor ?? 0 }
             // Only for suggestions: a server without it, or a miss, keeps what was there.
             if let reply = try? await api.send("GET", "/v1/people") { peopleCache = reply["people"] as? [JSON] ?? peopleCache }
-            let changes = ids.isEmpty ? [:] : try await api.send("POST", "/v1/groups/changes", ["since": since])["groups"] as? [String: JSON] ?? [:]
+            // A page at a time: a group with years of history never comes down in one reply (GE12).
+            var answered: Set<String> = []
+            if !ids.isEmpty {
+                let api = self.api
+                try await Self.pagedGroupChanges(since.compactMapValues { $0 as? Int }, ask: { cursors in
+                    try await api.send("POST", "/v1/groups/changes", ["since": cursors, "limit": Self.groupPage])["groups"] as? [String: JSON] ?? [:]
+                }, each: { id, reply in
+                    _ = self.mergeGroup(id, reply)
+                    answered.insert(id)
+                })
+            }
             for summary in groupSummaries {
-                guard let id = summary["id"] as? String, let reply = changes[id] else { continue }
-                groupRows.append((summary, mergeGroup(id, reply)))
+                guard let id = summary["id"] as? String, answered.contains(id), let cache = groupCache[id] else { continue }
+                groupRows.append((summary, Self.changes(cache)))
             }
             let listed = Set(groupRows.compactMap { $0.summary["id"] as? String })
             groupCache = groupCache.filter { listed.contains($0.key) }
@@ -806,6 +909,7 @@ final class SyncEngine {
         store.refill(\.people, people)
         store.refill(\.groups, groups)
         store.refill(\.notJoinedIn, notJoinedIn)
+        addedBy = Self.addedBy(in: groupSummaries)
         store.refill(\.groupOrder, extras.groupOrder.filter { groups[$0] != nil } + groups.keys.filter { !extras.groupOrder.contains($0) }.sorted())
         store.refill(\.groupExpenses, expenses.sorted { ($0.monthsAgo, -$0.day) < ($1.monthsAgo, -$1.day) })
         store.refill(\.settlements, settlements)
@@ -1000,6 +1104,29 @@ final class SyncEngine {
         }
         if !changes.isEmpty { Log.sync.info("Sent \(changes.count, privacy: .public) changes made offline") }
         pendingOverlay = [:]
+    }
+
+    /// How many expenses and settle-ups one page of a group's changes holds.
+    static let groupPage = 500
+
+    /// Every group's changes since its cursor, a page at a time (GE12). A group whose reply says `more` is asked again
+    /// from the cursor it returned, until none does; a server without pages answers once, with everything. `ask`
+    /// sends one request for these cursors; `each` takes each group's page as it comes.
+    static func pagedGroupChanges(_ since: [String: Int], ask: ([String: Int]) async throws -> [String: JSON],
+                                  each: (String, JSON) -> Void) async throws {
+        var cursors = since
+        for _ in 0..<1_000 where !cursors.isEmpty {
+            let replies = try await ask(cursors)
+            var next: [String: Int] = [:]
+            for (id, reply) in replies.sorted(by: { $0.key < $1.key }) {
+                each(id, reply)
+                // Another page only while the cursor moves on: a reply that doesn't can't loop.
+                if reply["more"] as? Bool == true, let cursor = reply["cursor"] as? Int, cursor > cursors[id] ?? 0 {
+                    next[id] = cursor
+                }
+            }
+            cursors = next
+        }
     }
 
     private static func changes(_ cache: GroupCache) -> JSON {
@@ -1699,13 +1826,15 @@ final class SyncEngine {
             for personID in people {
                 let person = store.people[personID]
                 let isKitty = store.isKitty(personID)
-                let name = String((person?.name ?? (isKitty ? "Kitty" : "Someone")).prefix(60))
+                // A name the server takes: no hidden characters, a letter or a number, 60 at most (GP11).
+                let name = AppStore.memberName(person?.name ?? (isKitty ? "Kitty" : "Someone")) ?? "Someone"
                 var row: JSON = [
-                    "name": name.isEmpty ? "Someone" : name,
+                    "name": name,
                     "role": isKitty ? "kitty" : (person?.isGuest == true ? "guest" : "member"),
                     "extra": Wire.object(MemberExtra(personId: personID, initials: person?.initials, gender: person?.gender)),
                 ]
-                if let upi = person?.mainUPI, !upi.isEmpty { row["upi"] = upi }
+                // Only a UPI ID the server would take: one it turns down would hold up the whole group.
+                if let upi = person?.mainUPI, !upi.isEmpty, AppStore.looksLikeUPI(upi) { row["upi"] = upi }
                 // Someone you already share a group with, added here from People, is in straight away. A place
                 // nobody has joined as never carries an account: it's joined from this group's own invite link.
                 if let account = person?.accountID, store.hasJoined(personID, in: groupID) { row["userId"] = account }

@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { logger } from '../lib/logger.js';
 import { deleteKeys } from '../lib/s3.js';
 import { body, day, paise, query, uuid } from '../lib/validate.js';
+import { UPI_PATTERN } from './upi.js';
 import { me } from '../middleware/auth.js';
 import { inviteLimiter } from '../middleware/rateLimit.js';
 import { groupBalances, groupEvent, groupTransaction, inr, lockGroup, memberOf, notify, passOwnership, recomputeBalances } from '../services/groups.js';
@@ -19,9 +20,19 @@ type Table = 'groups' | 'group_members' | 'expenses' | 'settlements';
 const bump = (db: Tx | typeof prisma, table: Table, id: string) =>
   db.$executeRawUnsafe(`UPDATE ${table} SET seq = nextval('group_seq'), updated_at = now() WHERE id = $1::uuid`, id);
 
-const memberShape = (m: { id: string; name: string; userId: string | null; phone: string | null; upi: string | null; role: string; extra: unknown; leftAt: Date | null }) => ({
+const memberShape = (m: {
+  id: string; name: string; userId: string | null; phone: string | null; upi: string | null; role: string; extra: unknown; leftAt: Date | null;
+  contactChangedBy?: string | null; contactChangedAt?: Date | null;
+}) => ({
   id: m.id, name: m.name, userId: m.userId, phone: m.phone, upi: m.upi, role: m.role, extra: m.extra, leftAt: m.leftAt, hasApp: m.userId !== null,
+  /** Someone else changed this place's UPI ID or phone number: who (a member id) and when, shown before paying (GP6). */
+  contactChangedBy: m.contactChangedBy ?? null, contactChangedAt: m.contactChangedAt ?? null,
 });
+
+/** Put into the group by someone else (no invite opened) and not kept yet: they can still walk away (GP5). */
+const unanswered = (m: { addedBy: string | null; acceptedAt: Date | null }) => m.addedBy !== null && m.acceptedAt === null;
+/** The same as a query: rows that joined by themselves, or were added and kept. */
+const answered = { OR: [{ addedBy: null }, { acceptedAt: { not: null } }] };
 
 /** Details only the app reads. Kept small so nobody can park megabytes in a group. */
 const extra = z.record(z.string(), z.unknown()).refine((v) => JSON.stringify(v).length <= 20_000, 'Too much extra data');
@@ -34,20 +45,32 @@ const method = z.string().trim().max(30).nullable().optional();
 const memberRole = z.enum(['member', 'guest', 'kitty']).default('member');
 /** A phone number or UPI ID typed for someone else: any format (people type them loosely), but never long. */
 const contact = z.string().trim().max(100);
+/** A phone number typed for someone: digits with the usual spaces, dashes, brackets and a leading +; 7 to 15 digits. */
+const phoneField = contact.refine((v) => v === '' || (/^\+?[\d\s\-()]+$/.test(v) && (v.match(/\d/g)?.length ?? 0) >= 7 && (v.match(/\d/g)?.length ?? 0) <= 15),
+  'Enter a phone number like 98765 43210');
+/** A UPI ID typed for someone: checked as your own is on your profile (GP11). Empty clears it. */
+const upiField = contact.refine((v) => v === '' || UPI_PATTERN.test(v), 'Enter a UPI ID like name@okhdfc');
+/** A person's name in a group: no control characters or line breaks, and something to read once trimmed (GP11). */
+const memberName = z.string().trim().min(1).max(60)
+  .refine((v) => !/[\p{Cc}\u2028\u2029]/u.test(v), 'A name can\'t have line breaks or hidden characters')
+  .refine((v) => /[\p{L}\p{N}]/u.test(v), 'A name needs a letter or a number');
 /** The most people one group holds: the same number an expense can name. */
 const MAX_MEMBERS = 100;
 const memberInput = z.object({
-  id: uuid, name: z.string().trim().min(1).max(60), phone: contact.optional(), upi: contact.optional(),
+  id: uuid, name: memberName, phone: phoneField.optional(), upi: upiField.optional(),
   role: memberRole, extra: extra.default({}),
   /** Someone with the app you've shared a group with: they're in straight away, without the invite link. */
   userId: uuid.optional(),
 });
 type MemberInput = z.infer<typeof memberInput>;
 
-/** Of these accounts, the ones that are, or once were, in a group with you (even one since left or deleted). */
+/**
+ * Of these accounts, the ones that are, or once were, in a group with you (even one since left or deleted), and
+ * haven't blocked you (GP5: someone who blocked you is told the same as a stranger, so the block isn't given away).
+ */
 const known = async (userId: string, others: string[]) => {
   const rows = others.length ? await prisma.groupMember.findMany({
-    where: { userId: { in: others }, group: { members: { some: { userId } } } },
+    where: { userId: { in: others }, group: { members: { some: { userId } } }, user: { blocks: { none: { blockedId: userId } } } },
     distinct: ['userId'],
     select: { user: { select: { id: true, name: true, phone: true, upi: true } } },
   }) : [];
@@ -67,8 +90,10 @@ async function memberRows(groupId: string, userId: string, members: MemberInput[
     if (m.userId && !user) throw forbidden(`Send ${m.name} the invite link: you haven't shared a group yet`);
     return {
       id: m.id, groupId, extra: m.extra as object,
-      userId: user?.id ?? null, name: user?.name || m.name, phone: user ? user.phone : m.phone ?? null, upi: user ? user.upi : m.upi ?? null,
+      userId: user?.id ?? null, name: user?.name || m.name, phone: user ? user.phone : m.phone || null, upi: user ? user.upi : m.upi || null,
       role: user ? 'member' : m.role,
+      // Put in without opening an invite: theirs to keep or leave (GP5).
+      addedBy: user ? userId : null,
     };
   });
 }
@@ -105,11 +130,22 @@ groupsRouter.get('/', async (req, res) => {
     include: { group: { include: { _count: { select: { members: { where: { leftAt: null } } } } } } },
     orderBy: { group: { updatedAt: 'desc' } },
   });
-  const groups = mine.map((m) => ({
-    id: m.group.id, name: m.group.name, colorIndex: m.group.colorIndex, tripMode: m.group.tripMode,
-    memberCount: m.group._count.members, myMemberId: m.id, myNet: Number(m.net),
-    total: Number(m.group.total), updatedAt: m.group.updatedAt,
-  }));
+  // Groups someone put you in without an invite, not kept yet: who did, by their name in that group (GP5).
+  const waiting = mine.filter(unanswered);
+  const adders = waiting.length ? await prisma.groupMember.findMany({
+    where: { OR: waiting.map((m) => ({ groupId: m.groupId, userId: m.addedBy! })) },
+    select: { groupId: true, userId: true, name: true },
+  }) : [];
+  const groups = mine.map((m) => {
+    const by = unanswered(m) ? adders.find((a) => a.groupId === m.groupId && a.userId === m.addedBy) : undefined;
+    return {
+      id: m.group.id, name: m.group.name, colorIndex: m.group.colorIndex, tripMode: m.group.tripMode,
+      memberCount: m.group._count.members, myMemberId: m.id, myNet: Number(m.net),
+      total: Number(m.group.total), updatedAt: m.group.updatedAt,
+      /** Put in by someone else and not kept yet: keep it (POST /:id/keep) or leave, whatever it says you owe. */
+      addedBy: unanswered(m) ? { userId: m.addedBy, name: by?.name ?? 'Someone' } : null,
+    };
+  });
   res.json({ groups });
 });
 
@@ -288,6 +324,14 @@ groupsRouter.post('/:groupId/members', async (req, res) => {
       await tx.groupMember.create({ data: data! });
       await groupEvent(tx, groupId, userId, 'member.added', { memberId: input.id, name: data!.name },
         { title: group.name, body: `${data!.name} was added` });
+      // Someone with the app put in straight away hears it from the one who did, and that it's theirs to keep (GP5).
+      if (data!.userId) {
+        const actor = await tx.groupMember.findFirst({ where: { groupId, userId, leftAt: null }, select: { name: true } });
+        notify(tx, {
+          userIds: [data!.userId], title: group.name, body: `${actor?.name ?? 'Someone'} added you to ${group.name}. Open it to keep it or leave.`,
+          link: `veyamoney://group/${groupId}`, collapseId: `group-${groupId}`, topic: 'Groups', groupId,
+        });
+      }
     });
   }
   const id = existing?.id ?? input.id;
@@ -299,7 +343,7 @@ groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
   const { groupId, memberId } = req.params as { groupId: string; memberId: string };
   const { group, member: actor } = await memberOf(groupId, userId);
   const input = body(req, z.object({
-    name: z.string().trim().min(1).max(60), phone: contact.nullable(), upi: contact.nullable(), extra,
+    name: memberName, phone: phoneField.nullable(), upi: upiField.nullable(), extra,
     /** `member` makes a one-off guest a full member of the group. Nothing else changes a role here. */
     role: z.enum(['member', 'guest', 'kitty']),
   }).partial());
@@ -307,7 +351,7 @@ groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
   if (!target) throw notFound('Member not found');
   // An account never goes onto a row here: a place in a group is joined from that group's own invite, nowhere else.
   const role = input.role;
-  const details = { name: input.name, phone: input.phone, upi: input.upi, extra: input.extra };
+  const details = { name: input.name, phone: input.phone === '' ? null : input.phone, upi: input.upi === '' ? null : input.upi, extra: input.extra };
   if (target.userId && target.userId !== userId) throw forbidden('People with the app edit their own details');
   // Settle-ups pay to these, so on someone else's row only the owner can change them. Sending the same value is fine.
   if (target.userId !== userId && actor.role !== 'owner') {
@@ -327,7 +371,11 @@ groupsRouter.patch('/:groupId/members/:memberId', async (req, res) => {
     await lockGroup(tx, groupId);
     const row = await tx.groupMember.update({
       where: { id: memberId },
-      data: { ...details, extra: extraNow as object | undefined, ...(promote ? { role: 'member' } : {}) },
+      data: {
+        ...details, extra: extraNow as object | undefined, ...(promote ? { role: 'member' } : {}),
+        // Shown beside the UPI ID before anyone pays it: "changed by Asha on 12 Dec" (GP6).
+        ...(payTo ? { contactChangedBy: actor.id, contactChangedAt: new Date() } : {}),
+      },
     });
     await bump(tx, 'group_members', memberId);
     // Settle-ups pay to these: everyone hears when they change on someone else's row, and it stays in the history.
@@ -363,7 +411,7 @@ groupsRouter.post('/:groupId/members/:memberId/unclaim', async (req, res) => {
     const row = await tx.groupMember.update({
       where: { id: memberId },
       data: {
-        userId: null, extra: rest as object,
+        userId: null, extra: rest as object, addedBy: null, acceptedAt: null, contactChangedBy: null, contactChangedAt: null,
         ...(was ? { name: was.name || target.name, phone: was.phone ?? null, upi: was.upi ?? null } : { phone: null, upi: null }),
       },
     });
@@ -385,6 +433,8 @@ groupsRouter.post('/:groupId/members/:memberId/unclaim', async (req, res) => {
  * - The owner can remove anyone else. When the owner leaves, the longest-standing member with the app takes over.
  * - Anyone can remove people without the app: guests, the kitty, people who haven't joined yet.
  * - Someone with the app is removed only by the owner, or leaves themselves.
+ * - Someone put in without an invite who never kept the group can leave whatever it says they owe (GP5): with a
+ *   balance, their account comes off the place, which stays with its name and balance for the others to sort out.
  */
 async function removeMember(groupId: string, memberId: string, actorId: string, leaving = false) {
   const { group, member: actor } = await memberOf(groupId, actorId);
@@ -403,6 +453,20 @@ async function removeMember(groupId: string, memberId: string, actorId: string, 
     const now = await tx.groupMember.findFirst({ where: { id: memberId, groupId, leftAt: null } });
     if (!now) return;
     const net = Number(now.net);
+    if (net !== 0 && leaving && target.id === actor.id && unanswered(now)) {
+      await tx.groupMember.update({
+        where: { id: memberId },
+        data: {
+          userId: null, phone: null, upi: null, addedBy: null, acceptedAt: null, contactChangedBy: null, contactChangedAt: null,
+          ...(now.role === 'owner' ? { role: 'member' } : {}),
+        },
+      });
+      await bump(tx, 'group_members', memberId);
+      if (now.role === 'owner') await passOwnership(tx, groupId, memberId);
+      await groupEvent(tx, groupId, actorId, 'member.declined', { memberId, name: now.name, net },
+        { title: group.name, body: `${now.name} left ${group.name}: they never agreed to be in it. Their place stays, with its balance.` });
+      return;
+    }
     if (net !== 0) throw conflict(`Settle up first: ${net > 0 ? 'they are owed' : 'they owe'} ${inr(Math.abs(net))}`, { net });
     await tx.groupMember.update({ where: { id: memberId }, data: { leftAt: new Date() } });
     await bump(tx, 'group_members', memberId);
@@ -426,11 +490,30 @@ groupsRouter.delete('/:groupId/members/:memberId', async (req, res) => {
 });
 
 groupsRouter.post('/:groupId/leave', async (req, res) => {
+  const userId = me(req);
   const groupId = req.params.groupId!;
-  const { member } = await memberOf(groupId, me(req));
-  await removeMember(groupId, member.id, me(req), true);
-  res.json({ left: true });
+  const { member } = await memberOf(groupId, userId);
+  /** `block`: also block whoever put you in (only for a group you never kept). */
+  const { block } = body(req, z.object({ block: z.boolean().default(false) }).default({ block: false }));
+  const adder = unanswered(member) ? member.addedBy : null;
+  await removeMember(groupId, member.id, userId, true);
+  if (block && adder && adder !== userId) {
+    await prisma.block.upsert({ where: { userId_blockedId: { userId, blockedId: adder } }, create: { userId, blockedId: adder }, update: {} });
+  }
+  res.json({ left: true, blocked: Boolean(block && adder) });
 });
+
+/** Keeps a group someone put you in: from then on it's like any group you joined (GP5). */
+groupsRouter.post('/:groupId/keep', async (req, res) => {
+  const { member } = await memberOf(req.params.groupId!, me(req));
+  if (unanswered(member)) await prisma.groupMember.update({ where: { id: member.id }, data: { acceptedAt: new Date() } });
+  res.json({ kept: true });
+});
+
+/** Adding an expense or a settle-up yourself is keeping the group. */
+const keepOnUse = async (db: Tx, member: { id: string; addedBy: string | null; acceptedAt: Date | null }) => {
+  if (unanswered(member)) await db.groupMember.update({ where: { id: member.id }, data: { acceptedAt: new Date() } });
+};
 
 // ---------------------------------------------------------------- expenses
 
@@ -518,6 +601,7 @@ groupsRouter.post('/:groupId/expenses', async (req, res) => {
     });
     await tx.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } });
     await recomputeBalances(tx, groupId);
+    await keepOnUse(tx, member);
     await groupEvent(tx, groupId, userId, 'expense.added', { expenseId: input.id, title: input.title, amount: input.amount },
       { title: group.name, body: `${member.name} added ${input.title} · ${inr(input.amount)}` });
   });
@@ -654,6 +738,7 @@ groupsRouter.post('/:groupId/settlements', async (req, res) => {
     });
     await tx.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } });
     await recomputeBalances(tx, groupId);
+    await keepOnUse(tx, member);
     await groupEvent(tx, groupId, userId, 'settlement.added', { settlementId: s.id, from: from.name, to: to.name, amount: input.amount },
       // Its own slot on the lock screen: a later "edited Chai" in the same group doesn't replace it.
       { title: group.name, body: `${from.name} paid ${to.name} ${inr(input.amount)}${member.id === from.id || member.id === to.id ? '' : ` (added by ${member.name})`}`, collapse: `settle-${s.id}` });
@@ -729,40 +814,67 @@ groupsRouter.get('/:groupId/balances', async (req, res) => {
 groupsRouter.get('/:groupId/changes', async (req, res) => {
   const groupId = req.params.groupId!;
   const { group } = await memberOf(groupId, me(req));
-  const { since } = query(req, z.object({ since: z.coerce.number().int().min(0).default(0) }));
-  res.json(await groupChanges(group, since));
+  const { since, limit } = query(req, z.object({ since: z.coerce.number().int().min(0).default(0), limit: pageLimit.optional() }));
+  res.json(await groupChanges(group, since, limit));
 });
+
+/** At most this many expenses and settle-ups in one reply, when the app asks for pages (GE12). */
+const pageLimit = z.coerce.number().int().min(1).max(2000);
 
 /**
  * The same for several groups in one request (the app sends each group's cursor): `{ groups: { id: changes } }`.
  * Groups you're not in (any more) are left out.
  */
 groupsRouter.post('/changes', async (req, res) => {
-  const { since } = body(req, z.object({ since: z.record(uuid, z.number().int().min(0)).refine((v) => Object.keys(v).length <= 200) }));
+  const { since, limit } = body(req, z.object({
+    since: z.record(uuid, z.number().int().min(0)).refine((v) => Object.keys(v).length <= 200),
+    /** Pages: each group's reply holds at most this many expenses and settle-ups, and says `more` (GE12). */
+    limit: pageLimit.optional(),
+  }));
   const mine = await prisma.groupMember.findMany({
     where: { userId: me(req), leftAt: null, groupId: { in: Object.keys(since) }, group: { deleted: false } },
     include: { group: true },
   });
   const out: Record<string, unknown> = {};
-  await Promise.all(mine.map(async (m) => { out[m.groupId] = await groupChanges(m.group, since[m.groupId] ?? 0); }));
+  await Promise.all(mine.map(async (m) => { out[m.groupId] = await groupChanges(m.group, since[m.groupId] ?? 0, limit); }));
   res.json({ groups: out });
 });
 
-async function groupChanges(group: Awaited<ReturnType<typeof memberOf>>['group'], since: number) {
+/**
+ * Without `limit`, everything at once (older apps). With it, a page: every changed member (a group holds at most
+ * 100), and the first `limit` changed expenses and settle-ups in feed order; `more` says there's another page, from
+ * the returned cursor. A group's history from three years back comes down in pieces, never in one reply (GE12).
+ */
+async function groupChanges(group: Awaited<ReturnType<typeof memberOf>>['group'], since: number, limit?: number) {
   const groupId = group.id;
   const after = { gt: BigInt(since) };
-  const [members, expenses, settles] = await Promise.all([
+  const page: { orderBy?: { seq: 'asc' }; take?: number } = limit === undefined ? {} : { orderBy: { seq: 'asc' }, take: limit + 1 };
+  const [members, allExpenses, allSettles] = await Promise.all([
     prisma.groupMember.findMany({ where: { groupId, seq: after } }),
-    prisma.expense.findMany({ where: { groupId, seq: after }, include: expenseInclude }),
-    prisma.settlement.findMany({ where: { groupId, seq: after } }),
+    prisma.expense.findMany({ where: { groupId, seq: after }, include: expenseInclude, ...page }),
+    prisma.settlement.findMany({ where: { groupId, seq: after }, ...page }),
   ]);
+  let expenses = allExpenses, settles = allSettles, more = false, last: number | undefined;
+  if (limit !== undefined) {
+    // The first `limit` of the two, by their place in the feed: anything after the last one waits for the next page.
+    const order = [...allExpenses.map((e) => Number(e.seq)), ...allSettles.map((x) => Number(x.seq))].sort((a, b) => a - b);
+    more = order.length > limit;
+    if (more) {
+      last = order[limit - 1]!;
+      expenses = allExpenses.filter((e) => Number(e.seq) <= last!);
+      settles = allSettles.filter((x) => Number(x.seq) <= last!);
+    }
+  }
   const seqs = [group.seq, ...members.map((m) => m.seq), ...expenses.map((e) => e.seq), ...settles.map((s) => s.seq)].map(Number);
   return {
     group: Number(group.seq) > since ? { id: group.id, name: group.name, colorIndex: group.colorIndex, tripMode: group.tripMode, simplifyDebts: group.simplifyDebts, defaultSplit: group.defaultSplit, countInSpending: group.countInSpending, hasKitty: group.hasKitty, budget: group.budget === null ? null : Number(group.budget), extra: group.extra, deleted: group.deleted } : null,
     members: members.map(memberShape),
     expenses: expenses.map(expenseShape),
     settlements: settles.map((s) => ({ id: s.id, fromMember: s.fromMember, toMember: s.toMember, amount: Number(s.amount), method: s.method, note: s.note, extra: s.extra, deleted: s.deleted, createdAt: s.createdAt })),
-    cursor: Math.max(since, ...seqs),
+    // With more to come, the cursor stops at the page's last expense or settle-up; members and the group row past it
+    // come again with the next page, which does no harm.
+    cursor: last ?? Math.max(since, ...seqs),
+    ...(limit === undefined ? {} : { more }),
   };
 }
 
@@ -802,6 +914,39 @@ peopleRouter.get('/', async (req, res) => {
   });
   const people = rows.flatMap((r) => (r.user ? [{ userId: r.user.id, name: r.user.name || 'Someone' }] : []));
   res.json({ people: people.sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId)) });
+});
+
+/** The account named in the path, or a 400. */
+const personId = (params: { userId: string }) => {
+  const parsed = uuid.safeParse(params.userId);
+  if (!parsed.success) throw badRequest('That person was not found');
+  return parsed.data;
+};
+
+/** People you've blocked: they can't put you into a group (GP5). */
+peopleRouter.get('/blocked', async (req, res) => {
+  const rows = await prisma.block.findMany({
+    where: { userId: me(req) }, orderBy: { createdAt: 'desc' },
+    select: { blockedId: true, createdAt: true, blocked: { select: { name: true } } },
+  });
+  res.json({ people: rows.map((r) => ({ userId: r.blockedId, name: r.blocked.name || 'Someone', blockedAt: r.createdAt })) });
+});
+
+/** Blocks someone you've shared a group with. Groups you're both in stay as they are. */
+peopleRouter.put('/:userId/block', async (req, res) => {
+  const userId = me(req);
+  const other = personId(req.params as { userId: string });
+  if (other === userId) throw badRequest("You can't block yourself");
+  const shared = await prisma.groupMember.findFirst({ where: { userId: other, group: { members: { some: { userId } } } }, select: { id: true } });
+  if (!shared) throw notFound("That's not someone you've shared a group with");
+  await prisma.block.upsert({ where: { userId_blockedId: { userId, blockedId: other } }, create: { userId, blockedId: other }, update: {} });
+  res.json({ blocked: true });
+});
+
+peopleRouter.delete('/:userId/block', async (req, res) => {
+  const other = personId(req.params as { userId: string });
+  await prisma.block.deleteMany({ where: { userId: me(req), blockedId: other } });
+  res.json({ blocked: false });
 });
 
 // ---------------------------------------------------------------- invites
@@ -853,12 +998,40 @@ groupsRouter.post('/:groupId/invites/reset', async (req, res) => {
   res.status(201).json(inviteShape(invite));
 });
 
+/**
+ * Whether a link made earlier still works: the app asks before sharing one again (GP12). A group's link stops when
+ * it expires or someone resets it; a personal one also once its person has joined or left.
+ */
+groupsRouter.get('/:groupId/invites/:code', async (req, res) => {
+  const { groupId, code } = req.params as { groupId: string; code: string };
+  await memberOf(groupId, me(req));
+  const invite = await prisma.invite.findUnique({ where: { code: code.toUpperCase() } });
+  let live = Boolean(invite && invite.groupId === groupId && invite.expiresAt > new Date());
+  if (live && invite!.memberId) {
+    const target = await prisma.groupMember.findFirst({ where: { id: invite!.memberId, groupId, leftAt: null }, select: { userId: true } });
+    live = Boolean(target && target.userId === null);
+  }
+  res.json({ live, expiresAt: live ? invite!.expiresAt : null });
+});
+
 export const invitesRouter = Router();
 
 /** Member rows nobody can join as: the group's pot, and people who deleted their account. */
 const UNCLAIMABLE = ['kitty', 'deleted'];
 /** Where a row keeps the name, phone number and UPI ID it had before someone joined as it (in its `extra`). */
 const BEFORE_JOIN = '_beforeJoin';
+
+/**
+ * What tells one place from another of the same name, without giving its details away: the phone's last two digits,
+ * the start and bank of a UPI ID, or when it was added.
+ */
+export function sameNameHint(m: { phone: string | null; upi: string | null; createdAt: Date }) {
+  const digits = (m.phone ?? '').replace(/\D/g, '');
+  if (digits.length >= 4) return `phone ending ${digits.slice(-2)}`;
+  const upi = (m.upi ?? '').split('@');
+  if (upi.length === 2 && upi[0]!.length >= 2) return `UPI ${upi[0]!.slice(0, 2)}\u2026@${upi[1]}`;
+  return `added ${m.createdAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}`;
+}
 
 async function liveInvite(code: string) {
   const invite = await prisma.invite.findUnique({ where: { code: code.toUpperCase() }, include: { group: true } });
@@ -879,9 +1052,15 @@ invitesRouter.get('/:code', inviteLimiter, async (req, res) => {
     if (meant.userId) throw notFound('This invite has already been used. Ask for a new one.');
   }
   const inviter = invite.createdBy ? members.find((m) => m.userId === invite.createdBy) : undefined;
+  // Two places with one name can't be told apart on "which one are you?": each gets a hint (GP11).
+  const named = new Map<string, number>();
+  for (const m of members) named.set(m.name.trim().toLowerCase(), (named.get(m.name.trim().toLowerCase()) ?? 0) + 1);
   res.json({
     group: { id: invite.group.id, name: invite.group.name, colorIndex: invite.group.colorIndex },
-    members: members.map((m) => ({ id: m.id, name: m.name, claimed: m.userId !== null })),
+    members: members.map((m) => ({
+      id: m.id, name: m.name, claimed: m.userId !== null,
+      hint: (named.get(m.name.trim().toLowerCase()) ?? 0) > 1 ? sameNameHint(m) : null,
+    })),
     alreadyMember,
     /** The person this link is for, when it is a personal one: "Is this you?" */
     for: meant && !meant.userId ? { id: meant.id, name: meant.name } : null,
@@ -919,10 +1098,18 @@ invitesRouter.post('/:code/accept', inviteLimiter, async (req, res) => {
       // stays with it, so undoing the join can put it back.
       const kept = { ...((target.extra ?? {}) as Record<string, unknown>), [BEFORE_JOIN]: { name: target.name, phone: target.phone, upi: target.upi } };
       const role = owned === 0 ? 'owner' : target.role === 'guest' ? 'member' : target.role;
-      await tx.groupMember.update({ where: { id: memberId }, data: { userId, name: user.name || target.name, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role, extra: kept as object } });
+      await tx.groupMember.update({
+        where: { id: memberId },
+        // Their own UPI ID from now: an earlier "changed by" no longer applies to it.
+        data: { userId, name: user.name || target.name, phone: user.phone ?? target.phone, upi: user.upi ?? target.upi, role, extra: kept as object, contactChangedBy: null, contactChangedAt: null },
+      });
       await bump(tx, 'group_members', memberId);
       id = memberId;
     } else {
+      // A new place counts towards the group's limit, as one added by name does (GP10).
+      if (await tx.groupMember.count({ where: { groupId, leftAt: null } }) >= MAX_MEMBERS) {
+        throw badRequest(`This group is full: a group can have up to ${MAX_MEMBERS} people`);
+      }
       id = randomUUID();
       await tx.groupMember.create({ data: { id, groupId, userId, name: user.name || 'New member', phone: user.phone, upi: user.upi, ...(owned === 0 ? { role: 'owner' } : {}) } });
     }

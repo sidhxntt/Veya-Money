@@ -326,6 +326,8 @@ struct PayPerson: Identifiable, Equatable {
     let upi: String
     /// Positive: they owe you. Negative: you owe them.
     let net: Int
+    /// Someone else changed their UPI ID lately: "upi id changed by asha on 12 dec", said before paying it (GP6).
+    var upiChanged: String? = nil
 }
 
 struct PayScreen: View {
@@ -628,6 +630,12 @@ struct PayScreen: View {
                     .foregroundStyle(busy ? onTone.opacity(0.72) : dim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                if mode == .send, let changed = person?.upiChanged, !(person?.upi ?? "").isEmpty {
+                    Text(changed)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(busy ? onTone : tone)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .foregroundStyle(busy ? onTone : paper)
@@ -923,7 +931,10 @@ struct PayScreen: View {
             let full = store.name(id)
             return PayPerson(id: id, name: full.lowercased(),
                              short: (full.split(separator: " ").first.map(String.init) ?? full).lowercased(),
-                             mono: store.initials(id).lowercased(), upi: store.upi(id), net: nets[id] ?? 0)
+                             mono: store.initials(id).lowercased(), upi: store.upi(id), net: nets[id] ?? 0,
+                             upiChanged: SyncEngine.shared.contactChange(of: id, in: groupID).map { change in
+                                 "upi id changed by \(change.by.lowercased()) on \(change.at.formatted(.dateTime.day().month(.abbreviated)).lowercased())"
+                             })
         }
         if let current, let at = people.firstIndex(where: { $0.id == current }) { who = at }
         guard fill else {

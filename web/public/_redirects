@@ -1,5 +1,0 @@
-/legal/*  /index.html  200
-# Group invites (with the app, iOS opens the app instead, from the apple-app-site-association file here). The page
-# is the server's (server/src/lib/invitePage.ts: the group's name, who's joined, the code), proxied so the link stays
-# on this domain, the one the app is set to open.
-/invite/*  https://api-production-7c7d2de7.up.railway.app/invite/:splat  200
