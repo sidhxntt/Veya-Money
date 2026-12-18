@@ -2509,7 +2509,8 @@ private struct CSVFile: Transferable {
     }
 }
 
-/// Who owes whom, as a card on the group's pattern. Plain values only so it renders to an image.
+/// Who owes whom, as a card in the app's own dark look: the group's cover with its name on it, and the payments
+/// on a near-black panel. Plain values only so it renders to an image; nothing on it is cut short, a long name wraps.
 struct BalanceShareCard: View {
     struct Line: Hashable {
         let from: String
@@ -2524,52 +2525,80 @@ struct BalanceShareCard: View {
     let upiLine: String?
 
     var body: some View {
-        let inner = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let outer = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("BALANCES").font(Almanac.font(11, .bold)).tracking(1.2).foregroundStyle(Theme.subtle)
-                Text(groupName).font(Almanac.font(24, .bold)).tracking(-0.6)
-                Text("Total spent \(total)").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+        let outer = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let panel = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let soft = Color.white.opacity(0.82)
+        VStack(alignment: .leading, spacing: 16) {
+            // On the cover: what this is, whose, and how much went through it.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Balances").font(Almanac.font(13, .medium)).foregroundStyle(soft)
+                Text(groupName)
+                    .font(Almanac.font(28, .bold)).tracking(-0.6)
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Total spent \(total)").font(Almanac.font(14, .medium)).foregroundStyle(soft)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if lines.isEmpty {
-                Text("Everyone's settled up 🎉").font(Almanac.font(16, .semibold))
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(lines, id: \.self) { line in
-                        HStack(spacing: 8) {
-                            Text(line.from).font(Almanac.font(15, .semibold)).lineLimit(1)
-                            Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold))
-                            Text(line.to).font(Almanac.font(15, .semibold)).lineLimit(1)
-                            Spacer(minLength: 6)
+            .padding(.horizontal, 6)
+            .padding(.top, 22)
+
+            VStack(alignment: .leading, spacing: 0) {
+                if lines.isEmpty {
+                    Text("Everyone\u{2019}s settled up 🎉")
+                        .font(Almanac.font(16, .semibold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 16)
+                } else {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        if index > 0 { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            // Who pays whom, as one line of words that wraps when the names are long.
+                            Text("\(line.from) \(Text("\u{2192}").foregroundStyle(Color.white.opacity(0.5))) \(line.to)")
+                                .font(Almanac.font(15, .semibold))
+                                .foregroundStyle(.white)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
                             Text(line.amount)
-                                .font(Almanac.font(14, .bold)).monospacedDigit()
-                                .padding(.horizontal, 10)
-                                .frame(height: 28)
-                                .background(Capsule().fill(Theme.lime))
-                                .overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
+                                .font(Almanac.font(16, .bold)).monospacedDigit()
+                                .foregroundStyle(.white)
+                                .fixedSize()
+                                .layoutPriority(1)
                         }
+                        .padding(.vertical, 14)
                     }
                 }
+                if let upiLine {
+                    Text(upiLine)
+                        .font(Almanac.font(12.5, .semibold))
+                        .foregroundStyle(soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+                        .padding(.top, 2)
+                        .padding(.bottom, 14)
+                }
             }
-            if let upiLine {
-                Text(upiLine)
-                    .font(Almanac.font(12, .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.chip))
-            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(panel.fill(Color(hex: 0x141416).opacity(0.94)))
+            .overlay(panel.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+
+            // Where it came from, for whoever gets the picture.
+            Text("Veya Money")
+                .font(Almanac.font(12, .semibold))
+                .foregroundStyle(Color.white.opacity(0.7))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 6)
         }
-        .foregroundStyle(Theme.ink)
-        .padding(16)
-        .background(inner.fill(Theme.card))
-        .sticker(inner)
-        .padding(18)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AlmanacTintFill(group: pattern).clipShape(outer))
-        .sticker(outer)
-        // A card made to be shared as a picture: it keeps the light look in every theme.
-        .environment(\.colorScheme, .light)
+        .overlay(outer.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        // A card made to be shared as a picture: it keeps the app's dark look in every theme.
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -2796,7 +2825,8 @@ struct BalanceCardSheet: View {
             }
         }
         .task {
-            let renderer = ImageRenderer(content: card.frame(width: 360).padding(12).background(Theme.bg))
+            // On black, so the picture is the card and nothing else.
+            let renderer = ImageRenderer(content: card.frame(width: 360).padding(12).background(Color.black))
             renderer.scale = 3
             image = renderer.uiImage
         }
