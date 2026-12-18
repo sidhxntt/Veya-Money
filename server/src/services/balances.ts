@@ -52,16 +52,9 @@ export function pairwise(
     owed.set(`${from}>${to}`, (owed.get(`${from}>${to}`) ?? 0) + v);
   };
   for (const e of expenses) {
-    const total = e.payers.reduce((s, p) => s + p.amount, 0);
-    if (total === 0) continue;
     for (const s of e.splits) {
-      // Hand out this share across payers; give rounding leftovers to the last payer.
-      let left = s.amount;
-      e.payers.forEach((p, k) => {
-        const part = k === e.payers.length - 1 ? left : Math.floor((s.amount * p.amount) / total);
-        left -= part;
-        add(s.memberId, p.memberId, part);
-      });
+      // This share across the payers, the same way the app does it (GE4).
+      for (const [payer, part] of apportion(s.amount, e.payers)) add(s.memberId, payer, part);
     }
   }
   for (const s of settlements) add(s.to, s.from, s.amount);
@@ -78,4 +71,33 @@ export function pairwise(
     else if (diff < 0) out.push({ from: b, to: a, amount: -diff });
   }
   return out.sort((x, y) => y.amount - x.amount);
+}
+
+/**
+ * One person's share of an expense, owed to its payers in proportion to what each paid (GE4). The app does the same
+ * (`AppStore.apportion`), so both sides show the same debts: round each part down, then hand out what is left one
+ * unit at a time, biggest remainder first (then whoever paid more, then the payers' order). Whole rupees when every
+ * figure is whole rupees, as group amounts are (GE11); paise only for an older row that has them. The parts always
+ * add up to the share.
+ */
+export function apportion(share: number, payers: Flow[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const total = payers.reduce((s, p) => s + p.amount, 0);
+  if (total <= 0 || share === 0) return out;
+  const unit = share % 100 === 0 && payers.every((p) => p.amount % 100 === 0) ? 100 : 1;
+  const s = BigInt(share / unit);
+  const t = BigInt(total / unit);
+  const rows = payers.map((p, order) => {
+    const exact = s * BigInt(p.amount / unit);
+    return { id: p.memberId, part: exact / t, rest: exact % t, paid: p.amount, order };
+  });
+  let left = s - rows.reduce((sum, r) => sum + r.part, 0n);
+  const ranked = [...rows].sort((a, b) => (a.rest !== b.rest ? (b.rest > a.rest ? 1 : -1) : b.paid - a.paid || a.order - b.order));
+  for (const r of ranked) {
+    if (left <= 0n) break;
+    r.part += 1n;
+    left -= 1n;
+  }
+  for (const r of rows) out.set(r.id, (out.get(r.id) ?? 0) + Number(r.part) * unit);
+  return out;
 }

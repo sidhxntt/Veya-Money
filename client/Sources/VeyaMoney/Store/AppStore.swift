@@ -58,6 +58,8 @@ final class AppStore {
     var reminded: Set<String> = []
     /// "Looks recurring" suggestions you said no to, by merchant.
     var dismissedRecurring: Set<String> = []
+    /// Someone else's group expenses whose row you deleted from Home: your share isn't logged for them again (GE1).
+    var unloggedShares: Set<String> = []
     /// Wallets, FASTags and prepaid cards whose top-ups count as spending (their own payments then don't), by
     /// `ParsedAlert.wallet` name. The rest: a top-up moves your money, and what's paid from it is the spending.
     var walletsSpentOnTopUp: Set<String> = []
@@ -129,6 +131,7 @@ final class AppStore {
         memberSince = nil
         reminded = []
         dismissedRecurring = []
+        unloggedShares = []
         walletsSpentOnTopUp = []
         notOwnDigits = []
         personAliases = [:]
@@ -446,13 +449,11 @@ final class AppStore {
         var owe: [String: Int] = [:]
         func add(_ a: String, _ b: String, _ value: Int) { owe["\(a)|\(b)", default: 0] += value }
         for expense in groupExpenses where expense.groupID == groupID {
-            // Each person's share is owed to the payers in proportion to what they paid.
+            // Each person's share is owed to the payers in proportion to what they paid, in whole rupees that add
+            // up to the share, rounded the way the server does it (GE4).
             let paid = expense.paidAmounts
-            let total = max(1, paid.values.reduce(0, +))
             for (person, part) in expense.splits {
-                for (payer, amount) in paid where payer != person {
-                    add(person, payer, Int((Double(part) * Double(amount) / Double(total)).rounded()))
-                }
+                for (payer, amount) in Self.apportion(part, among: paid) where payer != person { add(person, payer, amount) }
             }
         }
         for s in settlements where s.groupID == groupID { add(s.from, s.to, -s.amount) }
@@ -837,6 +838,8 @@ final class AppStore {
             // An expense someone else added stays in the group: only your payment comes off it.
             let someoneElses = groupExpenses.first { $0.id == expenseID }?.addedByOther == true
             if !someoneElses { groupExpenses.removeAll { $0.id == expenseID } }
+            // Not logged again on the next load (GE1).
+            if someoneElses { unloggedShares.insert(expenseID) }
         }
         // This month's row of a recurring entry: deleting it means "not this month". Without the skip, the next
         // load would log it again under the same id.
@@ -1060,15 +1063,27 @@ final class AppStore {
         for i in txns.indices where txns[i].groupExpenseID == id { txns[i].category = category }
     }
 
-    /// Money back from the shop: comes off the total, and every share and payment shrinks in proportion.
-    func refund(_ expenseID: String, amount: Int) {
+    /// Money back from the shop: comes off the total, and every share shrinks in proportion. With several payers,
+    /// `to` is who got the money back (GE6): it comes off what they paid. Without one, every payment shrinks too.
+    /// The whole amount back is deleting the expense, which the refund sheet offers instead.
+    func refund(_ expenseID: String, amount: Int, to receiver: String? = nil) {
         guard let index = groupExpenses.firstIndex(where: { $0.id == expenseID }) else { return }
         var expense = groupExpenses[index]
         let refund = min(amount, expense.amount)
-        guard refund > 0 else { return }
+        guard refund > 0, refund < expense.amount else { return }
         let remaining = expense.amount - refund
         expense.splits = scaled(expense.splits, to: remaining)
-        if !expense.payments.isEmpty {
+        if let receiver, !expense.payments.isEmpty, (expense.paidAmounts[receiver] ?? 0) >= refund {
+            // Their payments, last first, give the money back until it's covered.
+            var left = refund
+            for i in expense.payments.indices.reversed() where expense.payments[i].person == receiver && left > 0 {
+                let back = min(left, expense.payments[i].amount)
+                expense.payments[i].amount -= back
+                left -= back
+            }
+            expense.payments.removeAll { $0.amount == 0 }
+            if let biggest = expense.payers.first { expense.paidBy = biggest }
+        } else if !expense.payments.isEmpty {
             let parts = scaled(Dictionary(uniqueKeysWithValues: expense.payments.map { ($0.id, $0.amount) }), to: remaining)
             for i in expense.payments.indices { expense.payments[i].amount = parts[expense.payments[i].id] ?? 0 }
         }
@@ -1397,6 +1412,8 @@ final class AppStore {
     }
 
     func deleteGroup(_ id: String) {
+        let leaving = groups[id]?.leaveOnly == true
+        let groupName = groups[id]?.name ?? "the group"
         groups[id] = nil
         groupOrder.removeAll { $0 == id }
         groupExpenses.removeAll { $0.groupID == id }
@@ -1407,7 +1424,7 @@ final class AppStore {
         }
         selectedGroupID = groupOrder.first
         goTab(.groups)
-        showToast("Group deleted")
+        showToast(leaving ? "You left \(groupName)" : "Group deleted")
     }
 
     // MARK: - Plan actions

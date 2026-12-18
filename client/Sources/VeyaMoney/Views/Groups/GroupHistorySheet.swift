@@ -27,7 +27,7 @@ struct GroupHistorySheet: View {
                                 if item.id != deleted.last?.id { RowDivider() }
                             }
                         }
-                        HistoryNote(text: "Deleted expenses can be brought back for 30 days, by anyone in the group.")
+                        HistoryNote(text: "Deleted expenses and settle-ups can be brought back for 30 days, by anyone in the group.")
                     }
                     SectionLabel("Changes")
                     if events.isEmpty { HistoryNote(text: "Nothing yet.") }
@@ -60,7 +60,11 @@ struct GroupHistorySheet: View {
         restoring = item.id
         Task {
             do {
-                try await SyncEngine.shared.restoreExpense(groupID, item.id)
+                if item.settleUp {
+                    try await SyncEngine.shared.restoreSettlement(groupID, item.id)
+                } else {
+                    try await SyncEngine.shared.restoreExpense(groupID, item.id)
+                }
                 store.showToast("\(item.title) is back")
                 await load()
             } catch {

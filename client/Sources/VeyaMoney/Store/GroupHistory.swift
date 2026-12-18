@@ -9,12 +9,14 @@ struct GroupEventLine: Identifiable, Hashable, Sendable {
     let expenseID: String?
 }
 
-/// An expense deleted in the last 30 days, or a group you deleted.
+/// An expense or settle-up deleted in the last 30 days, or a group you deleted.
 struct DeletedItem: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let amount: Int
     let deletedAt: Date?
+    /// A settle-up (GE8), brought back by its own route.
+    var settleUp = false
 }
 
 extension AppStore {
@@ -32,6 +34,7 @@ extension AppStore {
             let to = payload["to"] as? String ?? "someone"
             return "\(actor) recorded \(from) paying \(to)\(money)"
         case "settlement.deleted": return "\(actor) undid a settle-up"
+        case "settlement.restored": return "\(actor) brought back a settle-up\(money)"
         case "member.added": return "\(actor) added \(payload["name"] as? String ?? "someone")"
         case "member.joined": return "\(payload["name"] as? String ?? actor) joined"
         case "member.left": return "\(actor) took someone out of the group"
@@ -60,10 +63,22 @@ extension SyncEngine {
         }
     }
 
-    /// Expenses deleted from the group in the last 30 days.
+    /// Expenses and settle-ups (GE8) deleted from the group in the last 30 days, newest first.
     func deletedExpenses(_ groupID: String) async throws -> [DeletedItem] {
         let reply = try await APIClient.shared.send("GET", "/v1/groups/\(groupID)/deleted")
-        return Self.deletedItems(reply["expenses"])
+        let settles: [DeletedItem] = (reply["settlements"] as? [JSON] ?? []).compactMap { row in
+            guard let id = row["id"] as? String else { return nil }
+            let from = row["from"] as? String ?? "Someone", to = row["to"] as? String ?? "someone"
+            return DeletedItem(id: id, title: "\(from) paid \(to)", amount: Paise.rupees(row["amount"]),
+                               deletedAt: (row["deletedAt"] as? String).flatMap(Self.serverDate), settleUp: true)
+        }
+        return (Self.deletedItems(reply["expenses"]) + settles).sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+    }
+
+    /// Brings a settle-up back (with the other half of a "paid on behalf"), then reloads (GE8).
+    func restoreSettlement(_ groupID: String, _ settlementID: String) async throws {
+        try await APIClient.shared.send("POST", "/v1/groups/\(groupID)/settlements/\(settlementID)/restore")
+        await refresh()
     }
 
     /// Groups you made and deleted in the last 30 days.

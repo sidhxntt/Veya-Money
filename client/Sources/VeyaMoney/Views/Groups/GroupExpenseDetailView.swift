@@ -56,6 +56,10 @@ struct GroupExpenseDetailView: View {
                                 InfoRow(label: "Your share", value: "Paid back by work")
                                 RowDivider()
                             }
+                            if expense.addedByOther == true, let name = expense.addedByName, !name.isEmpty {
+                                InfoRow(label: "Added by", value: name)
+                                RowDivider()
+                            }
                             if !expense.note.isEmpty {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Note").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
@@ -151,6 +155,20 @@ struct GroupExpenseDetailView: View {
                                   subtitle: template.map { "Added on the \(Planner.ordinalDay($0.day)) of every month, split the same way" }
                                       ?? "Add it again on the \(Planner.ordinalDay(expense.day)) of every month, split the same way",
                                   isOn: Binding(get: { template?.repeatMonthly == true }, set: { store.setExpenseRepeats(expense.id, $0) }))
+                        // Someone in its split has left: it waits until the group says how to carry on (RP3).
+                        let leavers: [String] = template.map { store.repeatLeavers($0) } ?? []
+                        if let template, template.repeatMonthly == true, !leavers.isEmpty {
+                            let names: String = leavers.map { store.name($0) }.joined(separator: " and ")
+                            Text("\(names) left the group, so it doesn't repeat for now.")
+                                .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.bottom, 10)
+                            RowDivider()
+                            ActionRow(label: "Carry on without \(names)", color: Theme.ink) {
+                                store.repeatWithoutLeavers(template.id)
+                            }
+                        }
                         RowDivider()
                         ActionRow(label: "Record a refund", color: Theme.ink) {
                             store.sheet = .refund(expense.id)
@@ -178,33 +196,59 @@ struct GroupExpenseDetailView: View {
 
     private func hasDetails(_ expense: GroupExpense) -> Bool {
         (expense.method != nil && expense.payments.isEmpty) || expense.currency != nil || expense.refunded > 0
-            || expense.reimbursed || !expense.note.isEmpty
+            || expense.reimbursed || !expense.note.isEmpty || (expense.addedByOther == true && expense.addedByName?.isEmpty == false)
     }
 }
 
 // MARK: - Refund sheet
 
-/// Money back from the shop: comes off the total and every share shrinks to match.
+/// Money back from the shop: comes off the total and every share shrinks to match. With several payers it asks who got
+/// the money back; all of it back offers to delete the expense instead (GE6).
 struct RefundSheet: View {
     @Environment(AppStore.self) private var store
     let expenseID: String
     @State private var amountText = ""
+    @State private var receiver = ""
 
     var body: some View {
         let expense = store.groupExpenses.first { $0.id == expenseID }
         let amount = rupees(amountText)
         let total = expense?.amount ?? 0
+        let paid = expense?.paidAmounts ?? [:]
+        let payers = expense?.payers ?? []
+        let asks = payers.count > 1
+        let all = amount == total && total > 0
+        let theirs = paid[receiver] ?? 0
+        let error: String? = amount > total ? "That's more than the \(store.inr(total)) expense"
+            : asks && !all && amount > theirs ? "\(store.name(receiver)) paid \(store.inr(theirs)) of it" : nil
         SheetForm(title: "Record a refund",
-                  subtitle: "Like a cancelled booking. It goes back to whoever paid, and every share shrinks to match.",
-                  primary: "Record refund", enabled: amount > 0 && amount <= total,
-                  error: amount > total ? "That's more than the \(store.inr(total)) expense" : nil,
-                  onSave: { store.refund(expenseID, amount: amount) }) {
+                  subtitle: all ? "All of it back: there's nothing left to split, so the expense can go. It can be brought back for 30 days."
+                      : asks ? "Like a cancelled booking. It comes off what that person paid, and every share shrinks to match."
+                      : "Like a cancelled booking. It goes back to whoever paid, and every share shrinks to match.",
+                  primary: all ? "Delete the expense" : "Record refund", enabled: amount > 0 && error == nil,
+                  error: error,
+                  onSave: {
+                      if all {
+                          store.pop()
+                          store.deleteGroupExpense(expenseID)
+                      } else {
+                          store.refund(expenseID, amount: amount, to: asks ? receiver : nil)
+                      }
+                  }) {
             SheetTextField(label: "Refund amount (₹)", text: $amountText, placeholder: "0", numeric: true)
+            if asks && !all {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Who got the money back").font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    ChipPicker(options: payers.map { ($0, store.name($0)) }, selection: $receiver)
+                }
+            }
             if let expense {
-                Text("\(expense.title) is \(store.inr(total)) now\(amount > 0 && amount <= total ? ", \(store.inr(total - amount)) after this" : "").")
+                Text("\(expense.title) is \(store.inr(total)) now\(amount > 0 && amount < total ? ", \(store.inr(total - amount)) after this" : "").")
                     .font(Almanac.font(13, .medium)).foregroundStyle(Theme.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onAppear { if receiver.isEmpty { receiver = payers.first ?? "" } }
     }
 }
 

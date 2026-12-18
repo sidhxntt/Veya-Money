@@ -1752,7 +1752,9 @@ private struct GroupSettingsTab: View {
                 Button {
                     store.askDeleteGroup(group.id)
                 } label: {
-                    Label("Delete group", systemImage: "trash")
+                    // Someone else's group is left, not deleted (GE14).
+                    Label(group.leaveOnly == true ? "Leave group" : "Delete group",
+                          systemImage: group.leaveOnly == true ? "rectangle.portrait.and.arrow.right" : "trash")
                         .font(Almanac.font(15, .semibold))
                         .foregroundStyle(Theme.red)
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -1760,9 +1762,11 @@ private struct GroupSettingsTab: View {
                         .sticker(Capsule())
                 }
                 .buttonStyle(.plain)
-                Text("Your share of its expenses stays on Home as personal spending.")
+                Text(group.leaveOnly == true ? "It stays for everyone else. Your share of its expenses stays on Home as personal spending."
+                        : "Your share of its expenses stays on Home as personal spending.")
                     .font(Almanac.font(12, .medium)).foregroundStyle(Theme.subtle)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 12)
         }

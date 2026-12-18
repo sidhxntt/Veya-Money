@@ -121,8 +121,15 @@ struct AddGroupExpenseView: View {
 
     /// The amount as typed (or added up from the items), in the chosen currency.
     private var entered: Double { mode == .items ? itemsTotal : decimal(amountText) }
-    /// The amount in ₹, which is what balances use.
-    private var amount: Int { Int((entered * rate).rounded()) }
+    /// The amount in ₹, which is what balances use. Anything absurdly long is held at a figure far past the limit,
+    /// so it's refused rather than overflowing (GE10).
+    private var amount: Int {
+        let value: Double = entered * rate
+        return value.isFinite ? Int(min(max(value, 0), 1e12).rounded()) : 0
+    }
+
+    /// Characters the amount can take: ₹10 crore is nine digits; a foreign amount may have decimals (GE10).
+    private static let amountLength = 12
 
     private var paymentsCovered: Int { payments.reduce(0) { $0 + rupees($1.amountText) } }
 
@@ -143,23 +150,28 @@ struct AddGroupExpenseView: View {
 
     private func number(_ member: String) -> Double { decimal(values[member] ?? "") }
 
-    /// Splits weights into whole rupees that add up to `total`, keeping proportions.
+    /// Splits weights into whole rupees that add up to `total`, keeping proportions. Equal remainders go by the
+    /// group's order, from a place that turns with each expense, so the same split comes out the same each time and
+    /// the extra rupee doesn't always land on one person (GE7).
     private func proportional(_ weights: [String: Double], total: Int) -> [String: Int] {
-        let sum = weights.values.reduce(0, +)
-        guard sum > 0 else { return [:] }
-        var out: [String: Int] = [:]
-        var fractions: [(String, Double)] = []
-        for (person, weight) in weights {
-            let exact = Double(total) * weight / sum
-            out[person] = Int(exact.rounded(.down))
-            fractions.append((person, exact - exact.rounded(.down)))
+        let seed: String = expenseID ?? "\(groupID)#\(store.groupExpenses.filter { $0.groupID == groupID }.count)"
+        return AppStore.wholeParts(weights, total: total, order: members, rotate: AppStore.rotation(for: seed))
+    }
+
+    /// What the split is in proportion to, for every way but exact amounts: one each, percents, shares, or what
+    /// each person had.
+    private var splitWeights: [String: Double]? {
+        var weights: [String: Double] = [:]
+        switch mode {
+        case .exact: return nil
+        case .equal: for m in members where included.contains(m) { weights[m] = 1 }
+        case .percent, .shares: for m in members where number(m) > 0 { weights[m] = number(m) }
+        case .items:
+            for item in items where decimal(item.priceText) > 0 && !item.people.isEmpty {
+                for person in item.people { weights[person, default: 0] += decimal(item.priceText) / Double(item.people.count) }
+            }
         }
-        var left = total - out.values.reduce(0, +)
-        for (person, _) in fractions.sorted(by: { $0.1 > $1.1 }) where left > 0 {
-            out[person, default: 0] += 1
-            left -= 1
-        }
-        return out
+        return weights
     }
 
     /// Computes each person's share and whether the split adds up.
@@ -291,6 +303,9 @@ struct AddGroupExpenseView: View {
             // On trips, leave out whoever wasn't there that day.
             guard expenseID == nil, group?.tripMode == true else { return }
             included = Set(members.filter(present))
+        }
+        .onChange(of: amountText) { _, text in
+            if text.count > Self.amountLength { amountText = String(text.prefix(Self.amountLength)) }
         }
     }
 
@@ -1164,6 +1179,7 @@ struct AddGroupExpenseView: View {
     private func bottomBar(_ computed: (splits: [String: Int], ok: Bool, status: String)) -> some View {
         let missing: String? = cleanTitle.isEmpty ? "Add a description"
             : amount == 0 ? (mode == .items ? "Add item prices" : "Add an amount")
+            : amount > Txn.saveLimit ? "Up to ₹10 crore"
             : rate <= 0 ? "Add the exchange rate"
             : !computed.ok ? "Fix the split"
             : multiPay && paymentsCovered != amount ? "Payments don't match"
@@ -1215,7 +1231,12 @@ struct AddGroupExpenseView: View {
     }
 
     private func save(_ splits: [String: Int]) {
-        guard result.ok, !cleanTitle.isEmpty, amount > 0, let group else { return }
+        guard result.ok, !cleanTitle.isEmpty, amount > 0, amount <= Txn.saveLimit, let group else { return }
+        var splits = splits
+        // Saved again without changing the split: it stays exactly as it was, not rounded afresh (GE7).
+        if let editing, let weights = splitWeights, AppStore.stillFits(editing.splits, weights: weights, total: amount) {
+            splits = editing.splits
+        }
         let when = store.dayAndMonthsAgo(date)
         var draft = ExpenseDraft(title: cleanTitle, amount: amount, paidBy: primaryPayer, splits: splits, category: category)
         draft.day = when.day
