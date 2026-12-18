@@ -1101,7 +1101,9 @@ enum UPIApp: String, CaseIterable, Identifiable, Hashable, Sendable {
     /// A payment's note as UPI apps take it (UP2): letters, digits and spaces only, at most 50 characters, ended at a
     /// word. A group named "Goa 🏖️ & co." goes as "Goa co". Nothing left: "Settle up".
     nonisolated static func note(_ text: String) -> String {
-        let kept = String(text.unicodeScalars.map { scalar -> Character in
+        // Accents come off first, so "Café" reads "Cafe" rather than losing the letter.
+        let plain: String = text.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_IN"))
+        let kept = String(plain.unicodeScalars.map { scalar -> Character in
             scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == " ") ? Character(scalar) : " "
         })
         var out = ""

@@ -131,7 +131,7 @@ struct DeepEdgeD_Tests {
         let long = UPIApp.note("The very long name of a group that goes on and on past fifty characters")
         #expect(long.count <= 50)
         #expect(long == "The very long name of a group that goes on and on")
-        #expect(UPIApp.note("Café Mocha") == "Caf Mocha")
+        #expect(UPIApp.note("Café Mocha") == "Cafe Mocha")
     }
 
     /// UP6: above one UPI payment's limit, the amount is offered as payments under it.
