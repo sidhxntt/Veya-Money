@@ -121,6 +121,20 @@ groupsRouter.get('/deleted', async (req, res) => {
   res.json({ groups: rows.map((m) => ({ id: m.group.id, name: m.group.name, total: Number(m.group.total), deletedAt: m.group.updatedAt })) });
 });
 
+/**
+ * Deletes for good every group you made and deleted: they leave Recently deleted and can't be brought back. Only
+ * groups already deleted, and only yours; everyone else stopped seeing them when you deleted them.
+ */
+groupsRouter.delete('/deleted', async (req, res) => {
+  const rows = await prisma.groupMember.findMany({
+    where: { userId: me(req), role: 'owner', leftAt: null, group: { deleted: true } },
+    select: { groupId: true },
+  });
+  const ids = rows.map((r) => r.groupId);
+  if (ids.length > 0) await prisma.group.deleteMany({ where: { id: { in: ids }, deleted: true } });
+  res.json({ removed: ids.length });
+});
+
 /** Brings back a group its owner deleted in the last 30 days, with everything in it, for everyone in it. */
 groupsRouter.post('/:groupId/restore', async (req, res) => {
   const userId = me(req);

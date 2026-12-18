@@ -12,6 +12,8 @@ struct ContentView: View {
             } else if didOnboard {
                 RootView()
                     .overlay(alignment: .top) { SyncStatusBanner() }
+                    // An invite link opened before signing in or during onboarding opens now.
+                    .onAppear { AppStore.shared.openPendingInvite() }
                     // Not loaded yet, or opened on this iPhone's copy for an automation. Only in front: started in
                     // the background for an automation, the app doesn't wait on the server (and before the first
                     // unlock it can't read the session); coming to the front loads (VeyaMoneyApp's scenePhase).

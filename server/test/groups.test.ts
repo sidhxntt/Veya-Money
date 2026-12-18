@@ -405,6 +405,17 @@ describe('restoring and history (R5, R6)', () => {
     const listed = await api().get('/v1/groups').set(sam.auth).expect(200);
     expect(listed.body.groups.map((x: { id: string }) => x.id)).toContain(g);
   });
+
+  it('lets the owner empty Recently deleted for good, and nobody else', async () => {
+    const { owner, sam, g } = await flat();
+    await api().delete(`/v1/groups/${g}`).set(owner.auth).expect(200);
+    // Someone else emptying theirs touches nothing of yours.
+    expect((await api().delete('/v1/groups/deleted').set(sam.auth).expect(200)).body.removed).toBe(0);
+    expect((await api().get('/v1/groups/deleted').set(owner.auth).expect(200)).body.groups.map((x: { id: string }) => x.id)).toContain(g);
+    expect((await api().delete('/v1/groups/deleted').set(owner.auth).expect(200)).body.removed).toBe(1);
+    expect((await api().get('/v1/groups/deleted').set(owner.auth).expect(200)).body.groups).toEqual([]);
+    await api().post(`/v1/groups/${g}/restore`).set(owner.auth).expect(404);
+  });
 });
 
 describe('invite codes', () => {

@@ -323,15 +323,25 @@ final class AppStore {
 
     /// Deletes the account on the server (everything logged, planned and shared), then logs out.
     func deleteAccount() {
-        Task { @MainActor in
-            do {
-                try await APIClient.shared.send("DELETE", "/v1/me")
-                showToast("Account and data deleted")
-                logOut()
-            } catch {
-                showToast(SyncEngine.describe(error))
-            }
+        Task { @MainActor in _ = await deleteAccountNow() }
+    }
+
+    /// The same, for a button that waits on it: true once it's gone (and logging out has started), false if the
+    /// server said no (a toast says why).
+    func deleteAccountNow() async -> Bool {
+        do {
+            try await APIClient.shared.send("DELETE", "/v1/me")
+        } catch {
+            showToast(SyncEngine.describe(error))
+            return false
         }
+        // Long enough to read "Account deleted" on the button, then out.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            showToast("Account and data deleted")
+            logOut()
+        }
+        return true
     }
 
     /// Prepare the slide direction, then switch tabs with a push.

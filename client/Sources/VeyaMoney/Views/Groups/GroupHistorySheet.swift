@@ -93,6 +93,15 @@ struct DeletedGroupsSheet: View {
                             if item.id != groups.last?.id { RowDivider() }
                         }
                     }
+                    // Empty it for good: nobody can bring these back after.
+                    ConfirmPop(label: groups.count == 1 ? "Delete for good" : "Delete all for good",
+                               confirmLabel: groups.count == 1 ? "Delete" : "Delete all") {
+                        await deleteAll()
+                    }
+                    .padding(.top, 8)
+                    HistoryNote(text: "Deleted for good, they can\u{2019}t be brought back, by you or anyone in them.")
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
                 }
             }
             .padding(20)
@@ -101,6 +110,21 @@ struct DeletedGroupsSheet: View {
             groups = (try? await SyncEngine.shared.deletedGroups()) ?? []
             loading = false
         }
+    }
+
+    /// Empties Recently deleted. The list goes once the pill has said so.
+    private func deleteAll() async -> Bool {
+        do {
+            try await SyncEngine.shared.purgeDeletedGroups()
+        } catch {
+            store.showToast("Couldn\u{2019}t delete them. Try again in a moment.")
+            return false
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.4))
+            withAnimation(.snappy) { groups = [] }
+        }
+        return true
     }
 
     private func restore(_ item: DeletedItem) {

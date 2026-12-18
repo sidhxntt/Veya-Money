@@ -97,6 +97,9 @@ const schema = z.object({
   APP_LINK_DOMAIN: z.string().optional(),
   /** Where the invite page sends people who don't have the app yet. */
   APP_STORE_URL: z.string().url().optional(),
+  /** The app's App Store id (the digits in its App Store link). Puts Safari's own banner on the invite page: "Get"
+   * without the app, "Open" with it, which opens the invite in the app. */
+  APP_STORE_ID: z.string().regex(/^\d+$/).optional(),
 
   /** Checks a UPI ID with a payment provider. "none" only checks the format. */
   UPI_PROVIDER: z.enum(['none']).default('none'),

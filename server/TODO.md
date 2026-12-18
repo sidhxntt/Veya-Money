@@ -20,7 +20,7 @@ Each item works without the key and turns on once it's set in `.env` (then `dock
         (`client/project.yml`) and in `GOOGLE_CLIENT_IDS` here, then `make up` (a plain restart doesn't re-read `.env`).
 - [x] ~~SMS for sign-in codes~~: not needed. The app signs in with Apple or Google only (2 Dec 2026), and phone
       sign-in was removed from the server (3 Dec 2026). Phone numbers stay on accounts and group members.
-- [x] **A domain for invite links**: `veyamoney.netlify.app` for now. The website serves `/invite/*` (`web/public/invite.html`) and `/.well-known/apple-app-site-association` itself, so no hosted API is needed for that. It's set in `APP_LINK_DOMAIN` in `server/.env` and in `client/project.yml`.
+- [x] **A domain for invite links**: `veyamoney.netlify.app` for now. The website serves `/.well-known/apple-app-site-association` itself and proxies `/invite/*` to the API's page (`web/public/_redirects`, `src/lib/invitePage.ts`), so the link stays on the domain the app opens. It's set in `APP_LINK_DOMAIN` in `server/.env` and in `client/project.yml`.
   - [ ] Moving to the final domain: change `APP_LINK_DOMAIN` in both places, add the domain to the Netlify site, and redeploy. The website's files don't name the domain.
 - [ ] **UPI name check provider** `TODO(upi-provider)` (optional): for example Razorpay, Cashfree or Decentro VPA validation.
 

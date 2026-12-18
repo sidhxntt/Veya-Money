@@ -726,14 +726,17 @@ struct EmberProfileScreen: View {
                         store.logOutHere()
                     }
                 }
-                // Quieter than logging out, and asks first: it can't be undone.
-                EmberRow(title: "Delete account", note: "Can't be undone", symbol: "trash") {
-                    store.ask("Delete your account?",
-                              "Your account, everything you've logged, your money plan, budgets and goals are deleted from our server. In groups your name goes but the amounts stay, so everyone's balances still add up. This can't be undone.",
-                              action: "Delete account") {
-                        store.deleteAccount()
+                // Asks by dividing in two, Keep or Delete, and says what goes before you press it. Can't be undone.
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Your account, everything you\u{2019}ve logged, your money plan, budgets and goals are deleted from our server. In groups your name goes but the amounts stay, so everyone\u{2019}s balances still add up. This can\u{2019}t be undone.")
+                        .font(.ember(13.5))
+                        .foregroundStyle(Ember.note)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ConfirmPop(label: "Delete account", doneLabel: "Account deleted") {
+                        await store.deleteAccountNow()
                     }
                 }
+                .padding(.top, 14)
             }
         }
     }

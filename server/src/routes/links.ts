@@ -52,7 +52,7 @@ linksRouter.get('/invite/:code', async (req, res) => {
     `default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
   res.type('html').set('cache-control', 'no-store').send(invitePage({
     live: Boolean(live), code, nonce, joined, groupName: invite?.group.name, colorIndex: invite?.group.colorIndex,
-    // TODO(app-store): set APP_STORE_URL once the app is listed.
-    storeUrl: config.APP_STORE_URL,
+    // TODO(app-store): set APP_STORE_URL and APP_STORE_ID once the app is listed.
+    storeUrl: config.APP_STORE_URL, storeId: config.APP_STORE_ID, pageUrl: inviteUrl(code),
   }));
 });

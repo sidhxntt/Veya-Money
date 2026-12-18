@@ -78,6 +78,11 @@ extension SyncEngine {
         await refresh()
     }
 
+    /// Deletes for good every group you made and deleted: Recently deleted, emptied.
+    func purgeDeletedGroups() async throws {
+        try await APIClient.shared.send("DELETE", "/v1/groups/deleted")
+    }
+
     func restoreGroup(_ groupID: String) async throws {
         try await APIClient.shared.send("POST", "/v1/groups/\(groupID)/restore")
         await refresh()

@@ -44,6 +44,8 @@ struct JoinGroupSheet: View {
         .padding(20)
         .fitsSheetToContent()
         .task { await load() }
+        // Answered, one way or the other: the invite isn't waiting any more.
+        .onDisappear { if PendingInvite.code == code { PendingInvite.code = nil } }
     }
 
     private func card(_ preview: SyncEngine.InvitePreview) -> some View {
@@ -141,9 +143,13 @@ struct JoinGroupSheet: View {
 
     private func open(_ groupID: String) {
         dismiss()
-        guard store.groups[groupID] != nil else { return }
-        store.selectedGroupID = groupID
-        store.goTab(.groups)
-        store.push(.group(groupID))
+        Task { @MainActor in
+            // Just after signing in the account may still be loading: give the group a moment to arrive.
+            for _ in 0..<40 where store.groups[groupID] == nil { try? await Task.sleep(for: .milliseconds(150)) }
+            store.goTab(.groups)
+            guard store.groups[groupID] != nil else { return }
+            store.selectedGroupID = groupID
+            store.push(.group(groupID))
+        }
     }
 }

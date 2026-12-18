@@ -1815,6 +1815,20 @@ extension AppStore {
 
     // MARK: - Links from widgets and Siri
 
+    /// An invite link opened. It's kept until it's answered (joined, or the sheet closed): opened before signing in,
+    /// or during onboarding, it waits and opens once the app is in (`openPendingInvite`).
+    func openInvite(_ raw: String) {
+        guard let code = AppStore.inviteCode(from: raw) else { return }
+        PendingInvite.code = code
+        sheet = .joinGroup(code)
+    }
+
+    /// The invite opened before the app was ready, if there is one. Called when the app's main screens appear.
+    func openPendingInvite() {
+        guard let code = PendingInvite.code, sheet == nil, SyncEngine.shared.isSignedIn else { return }
+        sheet = .joinGroup(code)
+    }
+
     /// A link from a notification. A tap can be what opened the app: wait for the account, so a group it points at
     /// is there to open.
     func open(_ url: URL) {
@@ -1830,13 +1844,12 @@ extension AppStore {
     func handle(_ url: URL) {
         let parts = url.pathComponents.filter { $0 != "/" }
         if url.scheme == "https", parts.first == "invite", parts.count > 1 {
-            sheet = .joinGroup(parts[1])
-            return
+            return openInvite(parts[1])
         }
         guard url.scheme == "veyamoney" else { return }
         switch url.host {
         case "invite":
-            if let code = parts.first { sheet = .joinGroup(code) }
+            if let code = parts.first { openInvite(code) }
             return
         case "group":
             guard let id = parts.first, groups[id] != nil else { return goTab(.groups) }
@@ -2114,5 +2127,24 @@ struct ReviewPushBatch {
         }
         nextSlot = now.addingTimeInterval(Self.gap)
         return nil
+    }
+}
+
+/// The code of an invite link opened but not answered yet, on this iPhone. Cleared when its sheet closes.
+enum PendingInvite {
+    private static let key = "pendingInvite"
+    /// An invite older than this is let go: the link has likely lapsed, and it would surprise.
+    private static let keep: TimeInterval = 14 * 86_400
+
+    static var code: String? {
+        get {
+            guard let saved = UserDefaults.standard.dictionary(forKey: key), let code = saved["code"] as? String,
+                  let at = saved["at"] as? Double, Date().timeIntervalSince1970 - at < keep else { return nil }
+            return code
+        }
+        set {
+            if let newValue { UserDefaults.standard.set(["code": newValue, "at": Date().timeIntervalSince1970], forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
     }
 }

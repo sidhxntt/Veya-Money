@@ -153,6 +153,10 @@ export interface InvitePage {
   colorIndex?: number;
   /** The App Store page, once the app is listed. Without it the page has no download button. */
   storeUrl?: string | null;
+  /** The app's App Store id, for Safari's own banner ("Get", or "Open" straight into the invite). */
+  storeId?: string | null;
+  /** This page's own address, handed to the app when it's opened from Safari's banner. */
+  pageUrl?: string | null;
   /** Who has joined, as avatars only: each one's avatar kind ("male", "female", anything else is the plain one).
    * No names: anyone with the link can open this page. */
   joined?: string[];
@@ -183,7 +187,7 @@ const cover = (index: number) => {
   return `background:radial-gradient(70% 60% at 92% 4%,${bright} 0,transparent 62%),radial-gradient(75% 65% at 6% 12%,${light} 0,transparent 60%),radial-gradient(120% 95% at 50% 108%,${deep} 0,transparent 68%),${main}`;
 };
 
-export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl, joined = [], nonce }: InvitePage): string {
+export function invitePage({ live, code, groupName = 'a group', colorIndex = 0, storeUrl, storeId, pageUrl, joined = [], nonce }: InvitePage): string {
   const title = live ? `Join ${groupName} on Veya Money` : 'This invite has expired';
   const body = live
     ? `<section class="vm-cover" style="${cover(colorIndex)}">
@@ -212,7 +216,8 @@ ${storeUrl ? `<a class="vm-btn vm-ghost" href="${escape(storeUrl)}">Get the app<
 </section>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark"><meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#000000">${live && storeId
+    ? `\n<meta name="apple-itunes-app" content="app-id=${escape(storeId)}${pageUrl ? `, app-argument=${escape(pageUrl)}` : ''}">` : ''}
 <title>${escape(title)}</title>
 <style>${STYLE}${live && joined.length > 0 ? FACES : ''}</style></head>
 <body><canvas id="vm-bg" aria-hidden="true"></canvas><main class="vm"><div class="vm-in ${live ? 'vm-grid' : 'vm-lone'}">
