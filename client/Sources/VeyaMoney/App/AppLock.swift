@@ -51,6 +51,10 @@ final class AppLock {
         }
     }
 
+    /// LP4: Face ID falls back to the iPhone's passcode, and with no passcode there's nothing to check, so the lock
+    /// lets anyone in. Settings says so while the lock is on.
+    var passcodeSet: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
     /// The setting as it loads from the server. It can turn the lock on here (a new phone picks it up), never
     /// off: the lock is this iPhone's own, and switching it off takes Settings on this iPhone, behind the lock.
     func followSynced(_ on: Bool) {
@@ -128,7 +132,13 @@ final class AppLock {
 /// Covering the app switcher, it shows only the name and the padlock, and asks for nothing.
 struct AppLockCover: View {
     private var lock = AppLock.shared
+    /// The one over the whole app taps when it opens; the copies over drawers and covers stay quiet.
+    private let haptics: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(haptics: Bool = true) {
+        self.haptics = haptics
+    }
 
     var body: some View {
         if lock.locked || lock.covered {
@@ -204,11 +214,19 @@ struct AppLockCover: View {
                 .padding(.bottom, 10)
             }
             .preferredColorScheme(.dark)
-            .sensoryFeedback(.success, trigger: lock.opening) { _, opened in opened }
+            .sensoryFeedback(.success, trigger: lock.opening) { [haptics] _, opened in opened && haptics }
             .transition(.opacity)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(lock.locked ? "Veya Money is locked" : "Veya Money")
         }
+    }
+}
+
+extension View {
+    /// LP9: drawers and full-screen covers sit above the app's own cover, so each carries one too. Without it, the
+    /// app switcher's picture (and the screen on coming back) shows an open drawer over the lock.
+    func lockCovered() -> some View {
+        overlay { AppLockCover(haptics: false).animation(.easeOut(duration: 0.2), value: AppLock.shared.locked) }
     }
 }
 

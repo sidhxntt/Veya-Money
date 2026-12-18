@@ -332,6 +332,7 @@ struct AutoLoggingSettingsView: View {
         .animation(.easeOut(duration: 0.25), value: on)
         .fullScreenCover(item: $guide) { guide in
             SetupGuideView(guide, then: SetupGuide.allCases.filter { $0.isOn(store.settings) })
+                .lockCovered()
         }
         // Straight from onboarding's "Set it up": the first guide opens by itself.
         .task {
@@ -813,7 +814,9 @@ struct PrivacySettingsView: View {
         SettingsScroll(title: "Privacy") {
             FormCard {
                 // Turning it on checks Face ID works here first, so you can't lock yourself out.
-                ToggleRow(label: AppLock.shared.method.name, subtitle: "When you open the app", isOn: Binding(
+                ToggleRow(label: AppLock.shared.method.name,
+                          subtitle: AppLock.shared.enabled && !AppLock.shared.passcodeSet
+                            ? "The lock needs a passcode on this iPhone" : "When you open the app", isOn: Binding(
                     // The lock is this iPhone's own: another phone switching its lock off doesn't switch this one.
                     // (Reading the setting keeps the row fresh when it changes.)
                     get: { _ = store.settings.faceID; return AppLock.shared.enabled },
@@ -1165,8 +1168,10 @@ private struct ProfileSignInRow: View {
             } catch is CancellationError {
             } catch let needed as SyncEngine.MergeNeeded {
                 // That sign-in has its own account: offer to bring it into this one.
+                // What it would bring over, show twice or drop, when the server says (AC6).
+                let what = needed.preview.map { " " + $0.summary } ?? ""
                 store.ask("Merge the two accounts?",
-                          "\(needed.errorDescription ?? "") Merge it into this one? Its payments, plans and groups move here, and the other account is deleted. This can't be undone.",
+                          "\(needed.errorDescription ?? "")\(what) Merge it into this one? Its payments, plans and groups move here, and the other account is deleted. This can't be undone.",
                           action: "Merge") {
                     Task { @MainActor in
                         do {

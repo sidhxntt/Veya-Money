@@ -69,7 +69,7 @@ struct MonthInsightsView: View {
     private var counted: [Txn] { store.txns.filter { $0.monthsAgo == monthsAgo && store.isCounted($0) } }
 
     private func weekdayNumber(_ day: Int) -> Int {
-        Calendar(identifier: .gregorian).component(.weekday, from: store.date(day: day, monthsAgo: monthsAgo))
+        Calendar.india.component(.weekday, from: store.date(day: day, monthsAgo: monthsAgo))
     }
 
     var body: some View {

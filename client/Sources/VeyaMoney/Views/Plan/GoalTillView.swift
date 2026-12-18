@@ -346,7 +346,7 @@ struct GoalTillView: View {
 
     private func below(_ goal: Goal) -> some View {
         let schedule = store.goalSchedule(goal)
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let recorded = goal.contributions.reduce(0) { $0 + $1.amount }
         let earlier = max(0, goal.saved - recorded)
         return VStack(alignment: .leading, spacing: 0) {

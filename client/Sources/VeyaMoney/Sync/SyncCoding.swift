@@ -79,7 +79,7 @@ enum DayCalendar {
 
     /// The month a date falls in on the phone's calendar.
     nonisolated static func index(of date: Date) -> Int {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
+        let parts = Calendar.india.dateComponents([.year, .month], from: date)
         return (parts.year ?? 2000) * 12 + (parts.month ?? 1) - 1
     }
 

@@ -631,7 +631,7 @@ struct MonthCalendar: View {
         let lastDay = monthsAgo == 0 ? store.today : days
         let top = max(1, byDay.values.max() ?? 1)
         // Monday-first offset of the 1st.
-        let weekday = Calendar(identifier: .gregorian).component(.weekday, from: store.date(day: 1, monthsAgo: monthsAgo))
+        let weekday = Calendar.india.component(.weekday, from: store.date(day: 1, monthsAgo: monthsAgo))
         let offset = (weekday + 5) % 7
         let noSpend = (1...lastDay).filter { (byDay[$0] ?? 0) == 0 }.count
         FormCard(title: "Day by day") {

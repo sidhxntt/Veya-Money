@@ -73,7 +73,7 @@ extension AppStore {
     /// A new date for an overdue goal, `months` from this month.
     func moveGoalDate(_ goalID: String, monthsFromNow months: Int) {
         let start = AppCalendar.startOfMonth(todayDate)
-        let date = Calendar(identifier: .gregorian).date(byAdding: .month, value: max(0, months), to: start) ?? start
+        let date = Calendar.india.date(byAdding: .month, value: max(0, months), to: start) ?? start
         planner.goalDates[goalID] = date
         showToast("New date: \(Planner.monthYear(date))")
     }
@@ -116,7 +116,7 @@ extension AppStore {
     func addedThisMonth(_ goal: Goal, at index: Int) -> Bool {
         guard goal.contributions.indices.contains(index) else { return false }
         if let date = goal.contributions[index].date {
-            return Calendar(identifier: .gregorian).isDate(date, equalTo: Date(), toGranularity: .month)
+            return Calendar.india.isDate(date, equalTo: Date(), toGranularity: .month)
         }
         let thisMonth = planner.savings.filter { $0.goalID == goal.id }.count
         return index >= goal.contributions.count - thisMonth
@@ -127,7 +127,8 @@ extension AppStore {
         guard let date = contribution.date else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_IN")
-        let calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = IndiaTime.zone
+        let calendar = Calendar.india
         formatter.dateFormat = calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? "d MMM" : "d MMM yyyy"
         return formatter.string(from: date)
     }

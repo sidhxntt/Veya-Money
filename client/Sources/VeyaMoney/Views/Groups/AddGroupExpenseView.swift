@@ -43,6 +43,7 @@ struct AddGroupExpenseView: View {
     }
 
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let groupID: String
     /// Set when editing an existing expense.
     var expenseID: String? = nil
@@ -235,8 +236,10 @@ struct AddGroupExpenseView: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 24)
-            .animation(.snappy, value: multiPay)
-            .animation(.snappy, value: mode)
+            // Reduce Motion (IN6): sections appear and go at once.
+            .transaction { if reduceMotion { $0.animation = nil } }
+            .animation(reduceMotion ? nil : .snappy, value: multiPay)
+            .animation(reduceMotion ? nil : .snappy, value: mode)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(computed) }
@@ -386,7 +389,7 @@ struct AddGroupExpenseView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 CategoryIcon(category: category, size: 40, selected: true)
-                    .animation(.snappy, value: category)
+                    .animation(reduceMotion ? nil : .snappy, value: category)
                 TextField("What was it for?", text: $title)
                     .font(Almanac.font(17, .semibold))
                     .foregroundStyle(Theme.ink)
@@ -479,12 +482,12 @@ struct AddGroupExpenseView: View {
     /// Dates you can pick: the last two months up to today.
     private var dateRange: ClosedRange<Date> {
         let today = store.todayDate
-        let earliest = Calendar(identifier: .gregorian).date(byAdding: .month, value: -2, to: today) ?? today
+        let earliest = Calendar.india.date(byAdding: .month, value: -2, to: today) ?? today
         return earliest...today
     }
 
     private var dateRow: some View {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let today = store.todayDate
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
         let isToday = calendar.isDate(date, inSameDayAs: today)
@@ -816,6 +819,7 @@ struct AddGroupExpenseView: View {
                 withAnimation(.snappy) { receipt = scan.data }
                 fill(from: scan.found)
             }
+            .lockCovered()
         }
     }
 
@@ -1125,7 +1129,7 @@ struct AddGroupExpenseView: View {
 
     private func extraField(_ label: String, text: Binding<String>, suffix: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(Almanac.font(11, .semibold)).foregroundStyle(Theme.subtle).lineLimit(1)
+            Text(label).font(Almanac.font(11, .semibold)).foregroundStyle(Theme.subtle).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 3) {
                 TextField("0", text: text)
                     .keyboardType(.decimalPad)
@@ -1175,8 +1179,7 @@ struct AddGroupExpenseView: View {
                 Text(missing ?? "Your share")
                     .font(Almanac.font(12, .medium))
                     .foregroundStyle(missing == nil ? Theme.subtle : Theme.red)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(store.inr(computed.splits["me"] ?? 0))
                     .font(Almanac.font(20, .bold)).tracking(-0.4).monospacedDigit()
                     .foregroundStyle(Theme.ink)
@@ -1341,12 +1344,12 @@ struct AppCalendar: View {
     let range: ClosedRange<Date>
 
     static func startOfMonth(_ date: Date) -> Date {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         return calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
     }
 
     private var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar.india
         calendar.locale = Locale(identifier: "en_IN")
         return calendar
     }
@@ -1424,7 +1427,7 @@ struct AppCalendar: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel(day.formatted(date: .complete, time: .omitted) + (isToday ? ", today" : ""))
+        .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, time: .omitted, calendar: .india, timeZone: IndiaTime.zone)) + (isToday ? ", today" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

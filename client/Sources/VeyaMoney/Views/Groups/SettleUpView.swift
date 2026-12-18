@@ -152,8 +152,10 @@ struct SettleUpView: View {
             Text(title)
                 .font(Almanac.font(14, .semibold))
                 .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 46)
                 .background(Capsule().fill(Theme.chip)).overlay(Capsule().strokeBorder(Theme.outlineColor, lineWidth: 1.5))
         }

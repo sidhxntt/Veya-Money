@@ -36,12 +36,20 @@ struct NewGroupView: View {
     /// Everyone going in besides you: picked people, and those typed by name.
     private var count: Int { members.count + typed.count }
 
-    private var missing: String? { cleanName.isEmpty ? "Name the group" : nil }
+    /// The account has no name yet (AC4): asked here, before the group is made.
+    @State private var askName = false
+    @State private var myName = ""
+    private var cleanMyName: String { myName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var missing: String? {
+        cleanName.isEmpty ? "Name the group" : askName && cleanMyName.isEmpty ? "Add your name" : nil
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 preview
+                if askName { section("You") { YourNameField(text: $myName) } }
                 section("Name & look") { detailsCard }
                 section("People", trailing: count == 0 ? "" : "\(count) picked") { peopleCard }
                 section("How it works") { optionsCard }
@@ -55,6 +63,7 @@ struct NewGroupView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .almanacScreen("New group")
+        .onAppear { if YourNameField.needed(store) { askName = true } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             readExport(result)
         }
@@ -421,6 +430,7 @@ struct NewGroupView: View {
 
     private func create() {
         guard missing == nil else { return }
+        if askName, YourNameField.needed(store) { store.settings.name = cleanMyName }
         // People typed by name are made now, as full members who haven't joined yet.
         let named: [String] = typed.map { store.addPerson(named: $0) }
         let id = store.createGroup(name: cleanName, colorIndex: colorIndex, members: picked + named, tripMode: tripMode,

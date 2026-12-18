@@ -171,7 +171,7 @@ struct PlanHomeView: View {
         case .plan:
             guard let plan = store.plan else { return ("No money plan yet", "\(store.inr(store.monthlyIncome)) a month in") }
             let partial = store.partialFirstMonth.map {
-                " · first month from \(Calendar(identifier: .gregorian).component(.day, from: $0)) \(store.monthShort), spending targets scaled"
+                " · first month from \(Calendar.india.component(.day, from: $0)) \(store.monthShort), spending targets scaled"
             } ?? ""
             return ("\(plan.name) of \(store.inr(store.monthlyIncome))" + partial, "\(store.inr(store.savedThisMonth)) saved this month")
         case .goals:

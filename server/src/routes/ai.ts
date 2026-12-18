@@ -99,7 +99,7 @@ async function prepare(userId: string, input: z.infer<typeof chatInput>) {
   if (!config.ANTHROPIC_API_KEY) throw unavailable('Wren is not set up on this server');
   if (!config.FEATURE_WREN) throw unavailable('Wren is taking a short break');
   if (input.messages.at(-1)!.role !== 'user') throw badRequest('The last message must be from the user');
-  if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Try again tomorrow.');
+  if ((await tokensToday(userId)) >= config.AI_DAILY_TOKENS) throw tooMany('Wren has answered a lot today. Ask again after midnight, India time.');
   const system = [
     SYSTEM,
     input.context && `The user's numbers (JSON):\n${JSON.stringify(input.context).slice(0, 12_000)}`,

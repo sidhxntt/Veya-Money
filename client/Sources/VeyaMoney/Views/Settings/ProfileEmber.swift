@@ -458,7 +458,7 @@ struct EmberProfileScreen: View {
         .scrollIndicators(.hidden)
         .emberScreen("")
         .fullScreenCover(isPresented: $paying) {
-            MyCodeScreen()
+            MyCodeScreen().lockCovered()
         }
     }
 

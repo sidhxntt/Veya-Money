@@ -692,6 +692,9 @@ struct Recurring: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool = true
     /// Skipped for this month only; it comes back next month.
     var skipped: Bool = false
+    /// The last month ("2026-12") it was logged or skipped in. A load after months the app wasn't opened logs each
+    /// month in between (DT5).
+    var loggedThrough: String? = nil
 }
 
 /// The balance a bank alert last reported.
@@ -873,7 +876,7 @@ struct Contribution: Codable, Hashable, Sendable {
 
     var fromBank: Bool { source == "bank" }
     /// The day of the month it went in, from `date`.
-    var day: Int? { date.map { Calendar(identifier: .gregorian).component(.day, from: $0) } }
+    var day: Int? { date.map { Calendar.india.component(.day, from: $0) } }
     /// The month it went in, "2026-12", from `date`.
     var month: String? {
         date.map { (date: Date) -> String in

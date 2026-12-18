@@ -11,6 +11,8 @@ struct APIError: LocalizedError {
     var message: String
     /// The request's id (`X-Request-Id`), the same one the backend logs and tags its Sentry events with.
     var requestID: String? = nil
+    /// The error's `details`, when the server sent any (what a merge would move, for one).
+    var details: JSON? = nil
 
     var errorDescription: String? { message }
     var isUnauthorized: Bool { status == 401 }
@@ -19,7 +21,11 @@ struct APIError: LocalizedError {
 /// Talks to the Veya Money backend (see server/README.md). Holds the signed-in session.
 @MainActor
 final class APIClient {
-    static let shared = APIClient()
+    static let shared: APIClient = {
+        // AC2: the Keychain outlives deleting the app. A session found by a fresh install is the last install's.
+        SessionStore.forgetAfterReinstall(protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)
+        return APIClient()
+    }()
 
     /// "27.1" (major.minor; the patch says nothing about Shortcuts).
     static let iosVersion: String = {
@@ -66,6 +72,9 @@ final class APIClient {
         if session != nil { Log.auth.info("Session read after the first unlock") }
     }
 
+    /// The phone's clock less the server's (from the last reply's `Date` header), in seconds. DT6.
+    private(set) var clockOffset: TimeInterval?
+
     var isSignedIn: Bool {
         reloadIfLocked()
         return session != nil
@@ -74,6 +83,11 @@ final class APIClient {
         reloadIfLocked()
         return session?.userID
     }
+
+    /// The account last signed in on this iPhone, kept after signing out (LP6): a bank SMS that arrives while
+    /// signed out waits for that account and is dropped if a different one signs in.
+    static let lastAccountKey = "lastAccountID"
+    var lastAccountID: String? { userID ?? UserDefaults.standard.string(forKey: Self.lastAccountKey) }
 
     /// Whether a 401 may renew the session. Never from the background: iOS can suspend the app between the
     /// server issuing new tokens and the app keeping them, and the next renewal then reads as a stolen
@@ -143,6 +157,9 @@ final class APIClient {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let requestID = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Request-Id") ?? sentID
+        if let server = ClockCheck.serverDate(from: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date")) {
+            clockOffset = Date().timeIntervalSince(server)
+        }
         let object = (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:]
         guard (200..<300).contains(status) else {
             let error = object["error"] as? JSON
@@ -158,7 +175,7 @@ final class APIClient {
             if status >= 500 {
                 message += " (ref \(requestID.prefix(8)))"
             }
-            throw APIError(status: status, code: code, message: message, requestID: requestID)
+            throw APIError(status: status, code: code, message: message, requestID: requestID, details: error?["details"] as? JSON)
         }
         Log.network.debug("\(method, privacy: .public) \(route, privacy: .public) → \(status, privacy: .public) in \(Log.ms(since: started), privacy: .public) ms, request \(requestID, privacy: .public)")
         return object
@@ -240,6 +257,7 @@ final class APIClient {
         }
         session = Session(accessToken: access, refreshToken: refresh, userID: user)
         SessionStore.save(session)
+        UserDefaults.standard.set(user, forKey: Self.lastAccountKey)
         // The account id is an opaque UUID: fine to show in Console, and the only thing crash reports know.
         Log.auth.debug("Session for account \(user, privacy: .public)")
         Diagnostics.setUser(user)
@@ -263,6 +281,24 @@ enum SessionStore {
         var result: AnyObject?
         guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
         return try? JSONDecoder().decode(APIClient.Session.self, from: data)
+    }
+
+    /// Set once this install has started: UserDefaults go with the app when it's deleted, the Keychain doesn't.
+    static let installedKey = "installSeen"
+
+    /// AC2: on the first launch after the app is installed, forgets a session left in the Keychain by an earlier
+    /// install, so a reinstalled app asks to sign in. An update from a version before this check has used the app
+    /// already (`didOnboard` is set either way), so it stays signed in. Only while the phone's data can be read:
+    /// before the first unlock UserDefaults read as empty. True when a session was forgotten.
+    @discardableResult
+    static func forgetAfterReinstall(protectedDataAvailable: Bool, defaults: UserDefaults = .standard,
+                                     forget: () -> Void = { save(nil) }) -> Bool {
+        guard protectedDataAvailable, !defaults.bool(forKey: installedKey) else { return false }
+        defaults.set(true, forKey: installedKey)
+        guard defaults.object(forKey: onboardingDoneKey) == nil else { return false }
+        forget()
+        Log.auth.info("First launch of this install: any saved session is forgotten")
+        return true
     }
 
     static func save(_ session: APIClient.Session?) {

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 @main
@@ -28,6 +29,7 @@ struct VeyaMoneyApp: App {
                 .onChange(of: scenePhase) { old, new in
                     AppLock.shared.scene(new)
                     if old == .background, new != .background { Task {
+                        await AppleCredential.check()
                         await AppConfig.shared.load()
                         await SyncEngine.shared.refresh(ifStale: true)
                         await CaptureLog.shared.flush()
@@ -40,6 +42,22 @@ struct VeyaMoneyApp: App {
                     // Leaving the screen: what changed goes to this iPhone's copy now and to the server with a
                     // little background time, so swiping the app away right after a change loses nothing.
                     if new == .background { SyncEngine.shared.leaving() }
+                }
+                // Sign in with Apple turned off for the app in iOS Settings while it's open (AC5).
+                .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+                    Task { @MainActor in await AppleCredential.check() }
+                }
+                .task { await AppleCredential.check() }
+                // India's midnight (DT1): the day and month turn then, which on a phone west of India isn't its own
+                // midnight, so iOS's time-change notice doesn't come.
+                .task {
+                    while !Task.isCancelled {
+                        let now = Date()
+                        let next = Calendar.india.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 1),
+                                                           matchingPolicy: .nextTime) ?? now.addingTimeInterval(3_600)
+                        try? await Task.sleep(for: .seconds(max(60, next.timeIntervalSince(now))))
+                        await SyncEngine.shared.dateChanged()
+                    }
                 }
                 // Midnight, or the clock was changed: a new month has every "months ago" counted again.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in

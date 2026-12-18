@@ -191,6 +191,7 @@ struct GroupDetailView: View {
                         .buttonStyle(AlmanacPress())
                         .fullScreenCover(isPresented: $paying) {
                             PayScreen(groupID: group.id, startWith: mine.first.map { $0.from == "me" ? $0.to : $0.from })
+                                .lockCovered()
                         }
                         Button {
                             store.push(.groupSettings(group.id))
@@ -1076,7 +1077,7 @@ private struct InsightsTab: View {
     private func barDays(_ expenses: [GroupExpense]) -> [RangeBars.Day] {
         let byDay = Dictionary(grouping: expenses, by: { store.ordinal($0) })
         let end = group.tripMode ? (byDay.keys.max() ?? store.todayOrdinal) : store.todayOrdinal
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         return ((end - 59)...end).map { day in
             let items = byDay[day] ?? []
@@ -1331,6 +1332,7 @@ private struct InsightsTab: View {
         .sheet(item: $wrapImage) { item in
             ShareSheet(items: [item.image])
                 .presentationDetents([.medium, .large])
+                .lockCovered()
         }
     }
 
@@ -1966,7 +1968,7 @@ private struct GroupSettingsTab: View {
 
     /// Three months either side of today, so past and upcoming trips both work.
     private var presenceRange: ClosedRange<Date> {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         let today = store.todayDate
         return (calendar.date(byAdding: .month, value: -3, to: today) ?? today)...(calendar.date(byAdding: .month, value: 3, to: today) ?? today)
     }

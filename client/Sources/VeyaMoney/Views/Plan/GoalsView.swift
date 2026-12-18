@@ -73,7 +73,7 @@ private struct GoalCard: View {
     @ViewBuilder
     private func targetDateRow(reached: Bool) -> some View {
         let schedule = store.goalSchedule(goal)
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar.india
         StepperRow(label: "Reach it by", value: schedule.map { Planner.monthYear($0.date) } ?? "No date",
                    minus: {
                        guard let date = schedule?.date else { return }

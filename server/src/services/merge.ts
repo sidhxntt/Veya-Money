@@ -47,6 +47,57 @@ export function mergeSettings(into: Json, from: Json): Json {
   return out;
 }
 
+/**
+ * AC6: what merging `fromId` into `intoId` would do, said before it happens. Counts of what moves over; `doubled`,
+ * the other account's payments that look like ones already here (the same amount on the same day: likely the same
+ * bank SMS logged in both) and its bills, goals and the like with the same name as one here, which would then show
+ * twice; and `dropped`, its records that this account already has (its plan, its Grow answers...), where this
+ * account's are kept. Settings aren't counted as dropped: the two are combined.
+ */
+export type MergePreview = {
+  payments: number;
+  records: number;
+  groups: number;
+  doubled: { payments: number; named: number };
+  dropped: Record<string, number>;
+};
+
+export async function mergePreview(intoId: string, fromId: string): Promise<MergePreview> {
+  const [counts, dropped, doubledPayments, doubledNamed, groups] = await Promise.all([
+    prisma.$queryRaw<{ payments: bigint; records: bigint }[]>`
+      SELECT count(*) FILTER (WHERE entity = 'txn') AS payments, count(*) FILTER (WHERE entity NOT IN ('txn', 'settings')) AS records
+      FROM records WHERE user_id = ${fromId}::uuid AND NOT deleted`,
+    prisma.$queryRaw<{ entity: string; n: bigint }[]>`
+      SELECT f.entity, count(*) AS n FROM records f
+      WHERE f.user_id = ${fromId}::uuid AND NOT f.deleted AND f.entity <> 'settings'
+        AND EXISTS (SELECT 1 FROM records i WHERE i.user_id = ${intoId}::uuid AND i.entity = f.entity AND i.id = f.id AND NOT i.deleted)
+      GROUP BY f.entity`,
+    prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*) AS n FROM records f
+      WHERE f.user_id = ${fromId}::uuid AND f.entity = 'txn' AND NOT f.deleted
+        AND NOT EXISTS (SELECT 1 FROM records x WHERE x.user_id = ${intoId}::uuid AND x.entity = 'txn' AND x.id = f.id)
+        AND EXISTS (SELECT 1 FROM records i WHERE i.user_id = ${intoId}::uuid AND i.entity = 'txn' AND NOT i.deleted
+          AND i.data->>'total' = f.data->>'total' AND i.data->>'day' = f.data->>'day'
+          AND coalesce(i.data->>'inMonth', '') = coalesce(f.data->>'inMonth', ''))`,
+    prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*) AS n FROM records f
+      WHERE f.user_id = ${fromId}::uuid AND NOT f.deleted
+        AND f.entity IN ('bill', 'subscription', 'emi', 'income', 'goal', 'recurring', 'person', 'lent')
+        AND NOT EXISTS (SELECT 1 FROM records x WHERE x.user_id = ${intoId}::uuid AND x.entity = f.entity AND x.id = f.id)
+        AND EXISTS (SELECT 1 FROM records i WHERE i.user_id = ${intoId}::uuid AND i.entity = f.entity AND NOT i.deleted
+          AND lower(trim(coalesce(i.data->>'name', i.data->>'title', ''))) = lower(trim(coalesce(f.data->>'name', f.data->>'title', '')))
+          AND coalesce(f.data->>'name', f.data->>'title', '') <> '')`,
+    prisma.groupMember.count({ where: { userId: fromId, leftAt: null, group: { deleted: false } } }),
+  ]);
+  return {
+    payments: Number(counts[0]?.payments ?? 0),
+    records: Number(counts[0]?.records ?? 0),
+    groups,
+    doubled: { payments: Number(doubledPayments[0]?.n ?? 0), named: Number(doubledNamed[0]?.n ?? 0) },
+    dropped: Object.fromEntries(dropped.map((d) => [d.entity, Number(d.n)])),
+  };
+}
+
 export async function mergeAccounts(intoId: string, fromId: string) {
   const shared = await prisma.$queryRaw<{ name: string }[]>`
     SELECT g.name FROM group_members m JOIN groups g ON g.id = m.group_id

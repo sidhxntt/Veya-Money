@@ -265,7 +265,7 @@ extension AppStore {
     /// "1 – 12 Nov 2026" for this month, "1 – 31 Oct 2026" for an earlier one.
     func statementPeriod(monthsAgo: Int) -> String {
         let last = monthsAgo == 0 ? today : daysInMonth(ago: monthsAgo)
-        let year = Calendar(identifier: .gregorian).component(.year, from: date(day: 1, monthsAgo: monthsAgo))
+        let year = Calendar.india.component(.year, from: date(day: 1, monthsAgo: monthsAgo))
         return "1 – \(last) \(shortMonthName(ago: monthsAgo)) \(year)"
     }
 
@@ -274,6 +274,7 @@ extension AppStore {
         func cell(_ text: String) -> String { "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_IN")
+        formatter.timeZone = IndiaTime.zone
         formatter.dateFormat = "dd MMM yyyy"
         var rows = [["Date", "Time", "Description", "Type", "Category", "Paid with / source", "Group", "Total amount",
                      "Money out", "Money in", "Counted as spending", "Note"].map(cell).joined(separator: ",")]
@@ -309,7 +310,7 @@ extension AppStore {
         rows.append("")
         rows.append([cell("Total"), "", "", "", "", "", "", "", cell(String(out)), cell(String(moneyIn)), "", ""].joined(separator: ","))
         rows.append([cell("Counted as spending"), "", "", "", "", "", "", "", cell(String(spent)), "", "", ""].joined(separator: ","))
-        let name = "Veya-Money-statement-\(monthFullName(ago: monthsAgo))-\(Calendar(identifier: .gregorian).component(.year, from: date(day: 1, monthsAgo: monthsAgo))).csv"
+        let name = "Veya-Money-statement-\(monthFullName(ago: monthsAgo))-\(Calendar.india.component(.year, from: date(day: 1, monthsAgo: monthsAgo))).csv"
         return StatementCSV(name: name, text: rows.joined(separator: "\n"))
     }
 }

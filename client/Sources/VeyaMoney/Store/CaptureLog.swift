@@ -442,7 +442,7 @@ final class CaptureQueue {
 
         /// "3 bank SMS that came while you were signed out couldn't be kept (from 2 Nov to 20 Nov)…"
         var message: String {
-            let format = Date.FormatStyle().day().month(.abbreviated)
+            let format = Date.FormatStyle.india.day().month(.abbreviated)
             let from = first.formatted(format), to = last.formatted(format)
             let when = from == to ? "from \(from)" : "from \(from) to \(to)"
             let what = count == 1 ? "1 bank SMS that came while you were signed out wasn\u{2019}t logged"

@@ -187,6 +187,7 @@ struct MoneyPlansDeck: ViewModifier {
                      startID: store.planStyle?.rawValue ?? store.recommendedStyle.style.rawValue) { id, _ in
                 if let style = PlanStyle(rawValue: id) { store.push(.planStyle(style)) }
             }
+            .lockCovered()
         }
     }
 
