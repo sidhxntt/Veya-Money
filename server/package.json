@@ -27,7 +27,7 @@
     "@anthropic-ai/sdk": "^1.21.0",
     "@aws-sdk/client-s3": "^3.1190.0",
     "@aws-sdk/s3-request-presigner": "^3.1190.0",
-    "@parse/node-apn": "^6.4.0",
+    "@parse/node-apn": "^8.2.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@sentry/node": "11.27.0",
